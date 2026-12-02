@@ -348,6 +348,7 @@ export interface SiblingOrder {
 
 export function siblingOrder(ctx: MutationCtx): SiblingOrder {
 	let groups: GroupId[] | undefined;
+	let readyToAssign: CategoryId | undefined;
 	const savedGroupPosition = new Map<GroupId, number>();
 	const membersOf = new Map<GroupId, CategoryId[]>();
 	const savedCategory = new Map<CategoryId, { groupId: GroupId; position: number }>();
@@ -375,7 +376,9 @@ export function siblingOrder(ctx: MutationCtx): SiblingOrder {
 		return members;
 	};
 	const takeOut = <T>(list: T[], item: T) => {
-		list.splice(list.indexOf(item), 1);
+		const index = list.indexOf(item);
+		if (index === -1) throw publicError('NOT_FOUND');
+		list.splice(index, 1);
 	};
 	const groupOf = (category: Doc<'categories'>) => groupNow.get(category._id) ?? category.groupId;
 
@@ -385,7 +388,10 @@ export function siblingOrder(ctx: MutationCtx): SiblingOrder {
 		},
 		async createGroup(name) {
 			const order = await groupOrder();
-			const groupId = await insertGroup(ctx, name);
+			readyToAssign ??= await ensureReadyToAssign(ctx);
+			const position = order.length;
+			const groupId = await ctx.db.insert('categoryGroups', { name, position, kind: 'normal' });
+			savedGroupPosition.set(groupId, position);
 			order.push(groupId);
 			return groupId;
 		},
@@ -409,7 +415,14 @@ export function siblingOrder(ctx: MutationCtx): SiblingOrder {
 		},
 		async createCategory(groupId, name) {
 			const members = await membersIn(groupId);
-			const categoryId = await insertCategory(ctx, groupId, name);
+			const position = members.length;
+			const categoryId = await ctx.db.insert('categories', {
+				groupId,
+				name,
+				position,
+				kind: 'normal'
+			});
+			savedCategory.set(categoryId, { groupId, position });
 			members.push(categoryId);
 			groupNow.set(categoryId, groupId);
 			return categoryId;

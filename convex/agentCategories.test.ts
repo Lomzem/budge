@@ -323,6 +323,35 @@ describe('managing Categories through the agent', () => {
 		expect(managed.groups[0]?.categories).toHaveLength(700);
 	});
 
+	test('creates 50 Groups in one batch within Convex read limits on a 600-Group budget, starting Ready to Assign once', async () => {
+		const t = convexTest({ schema, modules, transactionLimits: true });
+		await t.run(async (ctx) => {
+			for (let position = 0; position < 600; position++) {
+				await ctx.db.insert('categoryGroups', {
+					name: `Existing ${String(position)}`,
+					position,
+					kind: 'normal'
+				});
+			}
+		});
+
+		const managed = await manage(
+			t,
+			Array.from({ length: 50 }, (_, index) => ({
+				op: 'createGroup',
+				name: `New ${String(index)}`
+			}))
+		);
+
+		const expected = [
+			...Array.from({ length: 600 }, (_, index) => `Existing ${String(index)}`),
+			...Array.from({ length: 50 }, (_, index) => `New ${String(index)}`)
+		];
+		expect(managed.created.groups.map((group) => group.name)).toEqual(expected.slice(600));
+		expect((await treeOf(t)).groups.map((group) => group.name)).toEqual(expected);
+		expect((await systemRows(t)).groups.map((group) => group.kind)).toEqual(['readyToAssign']);
+	});
+
 	test('moves 50 Categories in one batch within Convex limits on a 650-Category budget', async () => {
 		const { t, categoryIds } = await crowdedBudget();
 

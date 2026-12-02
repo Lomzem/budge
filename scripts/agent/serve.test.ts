@@ -205,7 +205,8 @@ describe('the Budge MCP server', () => {
 	});
 
 	test("sends an assignment with the owner's local date and reports Budge's refusal as an error", async () => {
-		vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 1, 23, 30) });
+		vi.stubEnv('TZ', 'America/Los_Angeles');
+		vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-02T07:30:00Z') });
 		reply = { status: 400, text: 'operations[0].categoryId names no Category.' };
 		const operations = [{ op: 'setAssigned', categoryId: 'c1', amount: -12.5 }];
 
