@@ -15,7 +15,7 @@ export default {
 		schema: [],
 		messages: {
 			comment:
-				'Move this fact into code (a name, constant, type, or helper), a test name, or an ADR or the glossary; or delete it.'
+				'Move this fact into code (a name, constant, type, or helper) or a test name, or delete it.'
 		}
 	},
 	create(context) {

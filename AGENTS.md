@@ -9,21 +9,7 @@ Work inline when the current model owns the task. Delegate when another model is
 
 Every delegate brief lists the `~/.agents/principles/` references whose triggers match the delegated work and requires the delegate to read each one in full before deciding. The delegate's report names the principles that changed a choice and the choice they changed.
 
-## Agent skills
-
-### Issue tracker
-
-Before reading, creating, or updating issues or specs, read `docs/agents/issue-tracker.md`. Issues live as local Markdown files under `.scratch/<feature>/`.
-
-### Triage labels
-
-Before triaging issues or changing their status, read `docs/agents/triage-labels.md` for the five default triage labels.
-
-### Domain docs
-
-Before exploring the codebase, read `docs/agents/domain.md` for the single-context glossary and ADR consumer rules.
-
-### Authentication
+## Authentication
 
 Before running Playwright E2E or changing Clerk setup, sign-in, or CI authentication, read `docs/agents/authentication.md`.
 
@@ -46,26 +32,24 @@ When the owner corrects a mistake, fix it and add its rule here with the stronge
 
 Before checking UI or behavior, use [verify-budge](.agents/skills/verify-budge/SKILL.md) as the required verification path. Follow its feature map, worktree-local `bun run app` lifecycle, Playwright storage state, evidence, and cleanup requirements before calling the change done.
 
-## Every ticket
+## Every change
 
 Before shipping a user-facing flow change, run the [three-judge UI review](docs/quality/ui-review/README.md) after feature checks and corrections. Documentation-only work is exempt from UI judging.
 
-Run these for each ticket, scoped to the ticket's diff. A ticket is not done until each step has run and its findings are fixed, answered, or deferred with a reason in the ticket:
+Run these scoped to the diff. A change is not done until each step has run and its findings are fixed, answered, or deferred with a reason:
 
-1. **Principles:** run `/principles` before designing, before writing tests, and before calling the ticket done, and read every matching reference in full.
-2. **Tests:** pass every test the ticket adds or changes through the `test-audit` authoring gate.
-3. **Running app:** prove the ticket's features with the `verify-budge` skill, and update its feature map when a feature changes.
-4. **Copy:** run the [copy review](docs/quality/copy-review.md) on every UI string the ticket adds or changes, and record a disposition for each finding.
-5. **Review:** run a local `code-review` and fix or answer every finding.
-6. **Corrections:** once the ticket lands on the integration branch, Sol runs `/correct` on it (analysis only). Opus decides on each suggestion, then implements the accepted ones on the same branch.
+1. **Principles:** run `/principles` before designing, before writing tests, and before calling the change done, and read every matching reference in full.
+2. **Tests:** pass every test the change adds or modifies through the `test-audit` authoring gate.
+3. **Running app:** prove affected features with the `verify-budge` skill, and update its feature map when a feature changes.
+4. **Copy:** run the [copy review](docs/quality/copy-review.md) on every UI string the change adds or edits, and record a disposition for each finding.
+5. **Review:** review the diff locally and fix or answer every finding.
+6. **Corrections:** Sol runs `/correct` on the change (analysis only). Opus decides on each suggestion and implements the accepted ones.
 
 ## Pull requests
 
-**One integration PR per spec:** every ticket of a spec, plus its corrections, lands on one integration branch, which has one PR into `main`. Docs, `.scratch/`, ticket 01 (the scaffold), dev-environment changes (tooling, lint rules, hooks, CI), and small fixes outside a ticket are committed straight to `main` after a local `code-review`.
+Docs, dev-environment changes (tooling, lint rules, hooks, CI), and small fixes may go straight to `main` after a local review. Feature changes go through a pull request.
 
-**CodeRabbit once, at the end:** request CodeRabbit only when every ticket and correction is on the integration branch, and only after the steps above pass and CI is green. Don't request it per ticket or per push.
-
-`main` has no branch protection, so this merge rule is the gate:
+Request CodeRabbit once per PR, only after the steps above pass and CI is green:
 
 1. CodeRabbit does not review automatically. Comment `@coderabbitai review` and wait for the completed review. A rate-limit or "review skipped" message is neither a review nor an approval: wait out the window, then comment `@coderabbitai review` again.
 2. Address every CodeRabbit comment with a fix or a reply. Batch the fixes, push, and request one incremental review.
@@ -79,4 +63,4 @@ When the `budget` job fails:
 
 1. Rerun every job once with `gh run rerun <run-id>`. A slow runner alone can cross the budget.
 2. If it fails again, bring the job under budget yourself: make it faster, add a Playwright shard, or split the job. These keep every test, so they need no approval.
-3. Raising the budget, changing the `budget` job, or skipping, deleting, or weakening a test to get under the budget needs the owner's approval. Finish the rest of the ticket, then ask once, with the job's time before and after the change. The change lands only after the owner approves it.
+3. Raising the budget, changing the `budget` job, or skipping, deleting, or weakening a test to get under the budget needs the owner's approval. Finish the rest of the change, then ask once, with the job's time before and after the change. The change lands only after the owner approves it.

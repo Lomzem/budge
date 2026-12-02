@@ -16,8 +16,6 @@
 # Local worktree checkouts
 /.worktrees/
 
-# .scratch/ holds the local issue tracker and stays versioned.
-
 # Dependencies and build output
 node_modules/
 /.svelte-kit/

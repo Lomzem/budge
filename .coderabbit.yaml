@@ -26,11 +26,10 @@ reviews:
         real merchant or payee names, real-looking balances or amounts copied from a bank,
         personal names, account or routing numbers, Plaid access tokens, Item IDs, or account IDs,
         and Clerk secret keys. Test data must use invented payees and amounts.
-        Follow AGENTS.md, and use the vocabulary defined in GLOSSARY.md for domain concepts.
+        Follow AGENTS.md.
     - path: 'src/**/*.svelte'
       instructions: |
-        Check the "Design plan" and "Constraints" sections of .scratch/bank-sync-ux/spec.md, which
-        supersede the UI rules in .scratch/v1-spec: shadcn-svelte components and semantic HTML;
+        Use shadcn-svelte components and semantic HTML;
         theme color tokens; status shown as color plus words; WCAG 2.2 AA in dark and light themes;
         no layout shifts; responsive from 320 px. Every control has a keyboard path and an
         accessible name that names its action and target. A "more actions" menu may show only an
@@ -43,8 +42,3 @@ reviews:
         rows. Shared UI state lives in context-provided classes in .svelte.ts modules, never
         in module-level $state. Components must not execute Effects from the `effect` package
         with `Effect.run*` APIs. This rule does not ban Svelte's `$effect` rune.
-    - path: '.scratch/**'
-      instructions: |
-        These are planning documents: the spec, tickets, and decisions. Review them lightly as
-        prose. Comment only on contradictions with other documents, broken links, or real-looking
-        financial data. Skip style and wording nitpicks.

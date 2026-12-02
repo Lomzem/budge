@@ -20,27 +20,27 @@ A journey description lists only what that journey asserts; label one-off or man
 
 ## Features
 
-| Feature map                         | User-facing coverage                                                                         | v1 tickets |
-| ----------------------------------- | -------------------------------------------------------------------------------------------- | ---------- |
-| [Budget](budget.md)                 | Assigned, Ready to Assign, month navigation, desktop/mobile entry                            | 05         |
-| [Inspector](inspector.md)           | Inspect, From/To move, Cover, manage a Category, keyboard and phone                          | 07         |
-| [Targets](targets.md)               | Monthly, By date, repeat, Assign, Upcoming                                                   | 08         |
-| [Categories](categories.md)         | Manage Categories and Groups on Budget, including visibility and history                     | 06         |
-| [Accounts](accounts.md)             | Cash/Card, starting balances, rename/order, held mapping and suggestions, setup confirmation | 03, 21     |
-| [Transactions](transactions.md)     | Dialog, CRUD, Direction, Cleared, list pagination                                            | 03, 05     |
-| [Transfers](transfers.md)           | Linked sides, edit/delete, imported candidate linking, card payments                         | 09, 22     |
-| [Credit cards](credit-cards.md)     | Payment Category, purchases/refunds, debt, waiting on                                        | 10         |
-| [Splits](splits.md)                 | Lines, remainder, unsplit, card lines                                                        | 11         |
-| [Reconciliation](reconciliation.md) | Equal/adjustment, locks, Unlock                                                              | 12         |
-| [Imports](imports.md)               | Capital One CSV/QFX, Discover CSV, preview, matching, Unmatch, Approve                       | 14         |
-| [Payees](payees.md)                 | Remembered Category, exact Bank Text rename memory, API-only global rename                   | 15         |
-| [Search](search.md)                 | Payee/memo/split/Bank Text, all filters, empty/reset                                         | 16         |
-| [Bank changes](bank-changes.md)     | Held, quiet changes/removals, accept/keep resolutions (`bank-sync`)                          | 19, 21     |
-| [Plaid](plaid.md)                   | Status, Sync now, needs-attention, consent, reconnect, webhook/daily                         | 17, 18, 20 |
-| [Settings](settings.md)             | Cutover first-of-month default, first use/change/cancel/constraints                          | 03, 23     |
-| [Auth](auth.md)                     | Sign-in/out, owner gate, expired session, GitHub/email                                       | 02, 23     |
-| [Export](export.md)                 | JSON/CSV completeness and exclusions                                                         | 13         |
-| [Shell](shell.md)                   | Routes, responsive navigation, theme, standalone iPhone checks                               | 02, 04, 23 |
+| Feature map                         | User-facing coverage                                                                         |
+| ----------------------------------- | -------------------------------------------------------------------------------------------- |
+| [Budget](budget.md)                 | Assigned, Ready to Assign, month navigation, desktop/mobile entry                            |
+| [Inspector](inspector.md)           | Inspect, From/To move, Cover, manage a Category, keyboard and phone                          |
+| [Targets](targets.md)               | Monthly, By date, repeat, Assign, Upcoming                                                   |
+| [Categories](categories.md)         | Manage Categories and Groups on Budget, including visibility and history                     |
+| [Accounts](accounts.md)             | Cash/Card, starting balances, rename/order, held mapping and suggestions, setup confirmation |
+| [Transactions](transactions.md)     | Dialog, CRUD, Direction, Cleared, list pagination                                            |
+| [Transfers](transfers.md)           | Linked sides, edit/delete, imported candidate linking, card payments                         |
+| [Credit cards](credit-cards.md)     | Payment Category, purchases/refunds, debt, waiting on                                        |
+| [Splits](splits.md)                 | Lines, remainder, unsplit, card lines                                                        |
+| [Reconciliation](reconciliation.md) | Equal/adjustment, locks, Unlock                                                              |
+| [Imports](imports.md)               | Capital One CSV/QFX, Discover CSV, preview, matching, Unmatch, Approve                       |
+| [Payees](payees.md)                 | Remembered Category, exact Bank Text rename memory, API-only global rename                   |
+| [Search](search.md)                 | Payee/memo/split/Bank Text, all filters, empty/reset                                         |
+| [Bank changes](bank-changes.md)     | Held, quiet changes/removals, accept/keep resolutions (`bank-sync`)                          |
+| [Plaid](plaid.md)                   | Status, Sync now, needs-attention, consent, reconnect, webhook/daily                         |
+| [Settings](settings.md)             | Cutover first-of-month default, first use/change/cancel/constraints                          |
+| [Auth](auth.md)                     | Sign-in/out, owner gate, expired session, GitHub/email                                       |
+| [Export](export.md)                 | JSON/CSV completeness and exclusions                                                         |
+| [Shell](shell.md)                   | Routes, responsive navigation, theme, standalone iPhone checks                               |
 
 ## Route and public API coverage
 
@@ -48,4 +48,4 @@ Route consumers: `/sign-in` → Auth; `/` → Budget/Inspector/Targets/Categorie
 
 Each feature file's Sources line names the public Convex functions it covers. `scripts/app/featureMap.test.ts`, part of `bun run check`, fails when a public query, mutation or action is named in no feature file, when a journey is missing from its feature file, or when a feature file names a journey that does not exist.
 
-Tickets 01 (scaffold) and 04 (hosting/preview setup) supply operational prerequisites rather than additional app controls. Ticket 23's production credentials, real-bank setup, usage measurements and real-iPhone checks require owner/external access and remain outside a local seeded proof. Their user journeys are mapped under Accounts, Settings, Plaid, Auth and Shell. Internal seed/migrations/cache rebuild and provisioning are setup, not alternate user entry points.
+Production credentials, real-bank setup, usage measurements and real-iPhone checks require owner/external access and remain outside a local seeded proof. Internal seed/migrations/cache rebuild and provisioning are setup, not alternate user entry points.

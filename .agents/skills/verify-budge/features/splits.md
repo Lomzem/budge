@@ -34,4 +34,4 @@ Preconditions:
 - **Manual drive:** Search finds split memos, and Category filtering finds Transactions through their split lines; assert the parent appears once, including when several lines use that Category.
 
 - 2–50 lines, sums in whole cents; a negative line reverses Direction. A split cannot also be a Transfer.
-- Sources: ticket 11; public Transaction create/update and list.
+- Sources: public Transaction create/update and list.

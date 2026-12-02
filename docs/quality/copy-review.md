@@ -1,6 +1,6 @@
 # Copy review
 
-`local/banned-copy`, `local/no-heading-lede` and `local/concise-copy` catch the phrasings and shapes a parser can see. This review covers the judgment calls they miss. Run it on every change that adds or rewrites UI text, before `code-review`.
+`local/banned-copy`, `local/no-heading-lede` and `local/concise-copy` catch the phrasings and shapes a parser can see. This review covers the judgment calls they miss. Run it on every change that adds or rewrites UI text, before review.
 
 ## Who runs it
 
@@ -42,4 +42,4 @@ Errors and destructive confirmations get more room: say what failed or what will
 
 ## Report
 
-One row per finding: `file:line`, the string, the question number it fails, and a suggested cut or rewrite. Opus records a disposition for each (cut, rewritten, kept with a reason) in the ticket.
+One row per finding: `file:line`, the string, the question number it fails, and a suggested cut or rewrite. Opus records a disposition for each (cut, rewritten, kept with a reason).

@@ -1,10 +1,10 @@
 # UI review — <feature>, round <N>
 
-Use [the protocol](../../../docs/quality/ui-review/README.md) and [rubric](../../../docs/quality/ui-review/rubric.md). These links also resolve when this template is copied into `.scratch/<feature>/issues/`; adjust them if using another depth. Replace placeholders with observed facts; leave missing proof explicitly blocked/unverified.
+Use [the protocol](README.md) and [rubric](rubric.md). Replace placeholders with observed facts; leave missing proof explicitly blocked/unverified.
 
 ## Coordinator brief
 
-- Spec/tickets and intended outcomes:
+- Intended outcomes:
 - In-scope tasks and entry points; exclusions:
 - Clean reviewed SHA and branch; final SHA if changed:
 - Feature IDs, named journeys, synthetic fixtures and extra setup:

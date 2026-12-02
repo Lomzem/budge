@@ -29,4 +29,4 @@ Preconditions:
 - **Manual drive:** an empty table still downloads a CSV, whose contents are empty (no header).
 
 - Downloads are paced to avoid Chromium’s ten-file burst limit; the first download is insufficient proof. Export is real data access even on a test path; use only invented seed.
-- Sources: ticket 13; public `export.tables/page`.
+- Sources: public `export.tables/page`.

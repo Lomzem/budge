@@ -53,4 +53,4 @@ The fixture syncs Sample Credit Union twice through the production sync mutation
 
 - `convex/bankChanges.test.ts` owns sync and resolution semantics (edited versus untouched, Transfers, reconciled rows). Drive the UI here; do not reassert backend states.
 - The fixture's bank login token never decrypts, so Sync now and Reconnect on these connections fail with `Bank sync isn't set up on this server.` (the local app has no Plaid credentials; with credentials it would be `Bank sync isn't set up on this server.`) That is expected and does not block these journeys.
-- Sources: tickets 19, 21; `convex/seedBankSync.ts`; public `imports.resolveBankChange`; `bankRowsShown` in `convex/lib/transactionRows.ts`.
+- Sources: `convex/seedBankSync.ts`; public `imports.resolveBankChange`; `bankRowsShown` in `convex/lib/transactionRows.ts`.

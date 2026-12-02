@@ -38,4 +38,4 @@ Preconditions:
 
 - At the cutover month, `Previous month` is disabled.
 - Settings also holds `Theme`, `Export` and `Sign out`; see `shell.md`, `export.md`, `auth.md`.
-- Sources: ticket 03, 05, 23, first-use-ux 01, 03, 04; public `settings.get/setCutoverDate/previewLaterCutover/applyLaterCutover/lastMove/undoLaterCutover`. The last-move query and undo mutation are API coverage. Real production setup in ticket 23 is owner work and outside this local proof.
+- Sources: public `settings.get/setCutoverDate/previewLaterCutover/applyLaterCutover/lastMove/undoLaterCutover`. The last-move query and undo mutation are API coverage. Real production setup is owner work and outside this local proof.

@@ -44,4 +44,4 @@ Preconditions:
 - **Manual drive:** keyboard-activate `Skip to content` and require focus on `#main`. In the sidebar, verify the Unapproved and Bank badges, Cash/Credit group totals and each Account balance against the `Your Accounts` disclosure at phone width.
 
 - Desktop Chromium mobile emulation does not prove iOS installation, safe areas, standalone auth or resume. No real-device proof in this run.
-- Sources: tickets 02, 04, 23; `e2e/journeys/shell.ts`; no additional public Convex API. Deployment/CI and capacity measurements in 01/04/23 are operational prerequisites, not UI paths; they remain outside local verification.
+- Sources: `e2e/journeys/shell.ts`; no additional public Convex API. Deployment/CI and capacity measurements are operational prerequisites, not UI paths; they remain outside local verification.

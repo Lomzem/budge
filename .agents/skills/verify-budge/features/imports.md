@@ -37,4 +37,4 @@ Preconditions:
 
 - Existing synthetic fixture dates may precede the cutover; use invented current dates rather than silently accepting an empty import.
 - This is browser parsing, not an upload endpoint. A preview is not saved evidence. QFX identity differs from CSV matching rules.
-- Sources: ticket 14; public `imports.preview/commit/unmatch`, `transactions.approve/approveAll`.
+- Sources: public `imports.preview/commit/unmatch`, `transactions.approve/approveAll`.

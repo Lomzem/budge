@@ -31,4 +31,4 @@ Preconditions:
 ## Gotchas
 
 - Use `e2e/journeys/reconciliation.ts` for exact dynamic bank-balance label and adjustment status; input owed balance on cards is sign-inverted.
-- Sources: ticket 12; public `reconciliation.clearedBalance/reconcile`, `transactions.unlock`.
+- Sources: public `reconciliation.clearedBalance/reconcile`, `transactions.unlock`.

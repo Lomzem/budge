@@ -37,4 +37,4 @@ Preconditions:
 
 - Search/filter changes can return short pages; use Show more before asserting global absence.
 - Bank Text matching after Unmatch is covered with imports; global Payee renaming has no UI (see Payees).
-- Sources: ticket 16; public `transactions.list`, `payees.list`, `categories.list`.
+- Sources: public `transactions.list`, `payees.list`, `categories.list`.

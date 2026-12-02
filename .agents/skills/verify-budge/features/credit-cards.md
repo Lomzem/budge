@@ -33,4 +33,4 @@ Preconditions:
 - **Manual drive:** rename the Credit Card Account and require its Credit Card Payment Category to take the same name after reload.
 
 - Assert deltas against fixture baseline; the illustrative $30/$50 case requires neutral pre-existing amounts or explicit baseline calculations.
-- Sources: ticket 10; public Accounts/Transactions/Budget operations, including `budget.assignNeeded`.
+- Sources: public Accounts/Transactions/Budget operations, including `budget.assignNeeded`.

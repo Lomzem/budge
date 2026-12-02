@@ -42,4 +42,4 @@ Preconditions:
 - `payees.rename` exists publicly but is not wired to UI. Record that missing entry point explicitly.
 - Rename-memory rows are created through real imported-Transaction edits; do not seed them through internal setters.
 - The server owns the policy: `saveTransaction` takes a required `rememberCategory`; `transactions.create/update` take `rememberCategory`, `transactions.categorize`'s Category choice takes `remember`. Taking the bank's version never remembers. The import outcomes of the policy are proved by `convex/payees.test.ts`, not by a journey.
-- Sources: ticket 15–16, first-use UX ticket 06; public `payees.list/lastCategory/rename`.
+- Sources: public `payees.list/lastCategory/rename`.

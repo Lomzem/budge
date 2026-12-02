@@ -1,14 +1,14 @@
 # Three-judge UI review
 
-Use this protocol before shipping a user-facing flow change, after feature checks and corrections. Documentation-only changes do not require a UI judging round. Feature specs define scope and journeys and link here for the gate. This protocol owns the review process; [the rubric](rubric.md) owns scoring and [the report template](report-template.md) records each round.
+Use this protocol before shipping a user-facing flow change, after feature checks and corrections. Documentation-only changes do not require a UI judging round. The review brief defines scope and journeys. This protocol owns the review process; [the rubric](rubric.md) owns scoring and [the report template](report-template.md) records each round.
 
-This gate complements local code-review (standards and spec), test-audit (test quality), and [verify-budge](../../../.agents/skills/verify-budge/SKILL.md) (running-app verification). Keep their required checks. A judge's score is experiential evidence, not a replacement for deterministic tests or shipping requirements.
+This gate complements local review, test-audit (test quality), and [verify-budge](../../../.agents/skills/verify-budge/SKILL.md) (running-app verification). Keep their required checks. A judge's score is experiential evidence, not a replacement for deterministic tests or shipping requirements.
 
 ## 1. Prepare one review brief
 
-The coordinator records the following in a report copied from the template into the feature's issue directory:
+The coordinator records the following in a report copied from the template:
 
-- Exact clean commit SHA, spec/ticket links, intended user outcomes, in-scope entry points and tasks, and explicit exclusions.
+- Exact clean commit SHA, intended user outcomes, in-scope entry points and tasks, and explicit exclusions.
 - Affected verify-budge feature IDs and named journeys, synthetic fixtures and any extra setup, expected outcomes, and checks/corrections already completed. Identify external behavior the environment cannot exercise.
 - Desktop 1280×800 and narrow phone 320×640, keyboard tasks, and additional sizes/states relevant to the change (for example 390 px phones, long names, empty/loading/error states, or light/dark themes).
 - Environment assignment and session schedule from the ownership rules below; each judge's separate report destination.
@@ -47,7 +47,3 @@ After fixes, re-run affected deterministic checks and verify-budge journeys; upd
 Material later changes invalidate affected approvals: changed behavior, copy that alters meaning, layout, focus, errors, or shared components used by a reviewed task need a fresh affected inspection and score. Each judge must explicitly confirm approval for the same final SHA, re-exercising affected tasks and dependencies. For an unrelated or documentation-only diff, record why earlier evidence still applies and obtain each judge's explicit carry-forward confirmation for the final SHA. Never silently carry a score forward.
 
 Close the gate only when the report accounts for all findings, gaps, checks, three final-revision approvals, and environment cleanup. Unavailable judges or blocked required tasks leave it open. Apply the repository's remaining shipping rules separately.
-
-## Provenance
-
-Extracted from the [bank-sync completion gate](../../../.scratch/bank-sync-ux/spec.md#done-when) and its review rounds 1–12 (issues 08–19). The final [round 12 record](../../../.scratch/bank-sync-ux/issues/19-review-round-12.md) records three scores of 9 with no blocker or major problem. Those scratch records remain historical; running this protocol requires no rules recovered from them.

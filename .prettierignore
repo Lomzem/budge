@@ -8,6 +8,3 @@ bun.lock
 /convex/_generated/
 /test-results/
 /playwright-report/
-
-# The local issue tracker: prose kept as written
-/.scratch/

@@ -36,5 +36,5 @@ Preconditions:
 - **Manual drive:** convert an existing Transfer to an ordinary Category; require its counterpart deleted and balances/Activity updated after reload.
 - At least one side must be a Cash Account; card-to-card Transfers are unavailable. The Other side radios, including `Create a new uncleared side`, appear only when candidates exist.
 
-- Sources: tickets 09, 10, 22; public `transactions.create/update/remove/transferCandidates`.
+- Sources: public `transactions.create/update/remove/transferCandidates`.
 - No automatic Transfer detection. Reconciled sides require unlocking before amount/date edits.

@@ -6,7 +6,7 @@ Keep the atomic 1,000-row import only if all measured read/write/count/byte reso
 below 50% of their limits in three fresh runs of each file path. Otherwise find
 the largest integer row count satisfying that rule, without batching the import.
 Rebuild five years at 150 Transactions/month (9,000 total), with 10% two-line
-splits. This is an assumption: the spec, glossary and ADRs give no monthly volume.
+splits (an assumed monthly volume).
 If it fails the same headroom rule, locate the crossing volume for later resumable
 rebuild work. Use the maximum resource consumption across runs; report duration
 min/max separately. Stop drawing duration conclusions when spread exceeds the
@@ -16,7 +16,6 @@ Current limits, checked 2026-11-02 against
 [Convex limits](https://docs.convex.dev/production/state/limits#transactions):
 16 MiB read, 16 MiB written, 32,000 documents scanned, 16,000 documents written,
 4,096 index ranges read, and 1 second user-code execution (database waits excluded).
-ADR 0003's 4,096-document wording conflates documents with index ranges.
 
 ## Run
 

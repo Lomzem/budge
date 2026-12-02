@@ -55,4 +55,4 @@ Preconditions for the manual recipes: baseline fixture and authenticated `page`;
 - Ready to Assign is global, including future assignments. Do not assert it equals only this month's income.
 - Wait for reactive controls and persisted values; a changed input by itself proves only a draft.
 - See also `targets/monthly` in [targets.md](targets.md) and `inspector/move-money` in [inspector.md](inspector.md); these are cross-references, not Budget journey coverage.
-- Sources: ticket 05; public `budget.month/setAssigned`.
+- Sources: public `budget.month/setAssigned`.
