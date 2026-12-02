@@ -5,6 +5,7 @@ import type { accountRows } from '../accounts';
 import type { agentTransactionPage } from '../agent';
 import type { budgetMonth } from '../budget';
 import type { categoryTree } from './categories';
+import type { StoredTarget } from './targets';
 
 type BudgetMonth = Infer<typeof budgetMonth>;
 type CategoryBudget = BudgetMonth['hidden'][number];
@@ -25,6 +26,8 @@ export function accountsForAgent(rows: Infer<typeof accountRows>) {
 	};
 }
 
+const targetForAgent = (target: StoredTarget) => ({ ...target, amount: dollars(target.amount) });
+
 function categoryForAgent(category: CategoryBudget) {
 	const { target, payment } = category;
 	return {
@@ -35,7 +38,7 @@ function categoryForAgent(category: CategoryBudget) {
 		available: dollars(category.available),
 		target: target && {
 			...target,
-			definition: { ...target.definition, amount: dollars(target.definition.amount) },
+			definition: targetForAgent(target.definition),
 			needed: dollars(target.needed)
 		},
 		payment: payment && {
@@ -81,6 +84,19 @@ export function categoriesForAgent({ readyToAssignId, groups }: Infer<typeof cat
 				...category,
 				position
 			}))
+		}))
+	};
+}
+
+export function targetsForAgent({
+	targets
+}: {
+	targets: { categoryId: Id<'categories'>; target: StoredTarget | null }[];
+}) {
+	return {
+		targets: targets.map(({ categoryId, target }) => ({
+			categoryId,
+			target: target && targetForAgent(target)
 		}))
 	};
 }

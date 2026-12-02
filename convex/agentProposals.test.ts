@@ -1,16 +1,20 @@
-import { createHash } from 'node:crypto';
-
-import { assert, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import { assert, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { newBackend, startBudget, useOwnerEnv } from './test.helper';
+import {
+	agentGet,
+	agentPost,
+	agentPostText,
+	newBackend,
+	startBudget,
+	useAgentKey,
+	useOwnerEnv,
+	type Backend
+} from './test.helper';
 
 useOwnerEnv();
-
-const agentKey = 'agent-key-synthetic-not-real';
-
-type Backend = Awaited<ReturnType<typeof startBudget>>['t'];
+useAgentKey();
 
 interface Row {
 	id: string;
@@ -37,25 +41,6 @@ interface BudgetView {
 		kind: string;
 		categories: { id: string; name: string; activity: number; available: number }[];
 	}[];
-}
-
-beforeEach(() => {
-	vi.stubEnv('BUDGE_AGENT_KEY_SHA256', createHash('sha256').update(agentKey).digest('hex'));
-});
-
-function agentGet(t: Backend, path: string) {
-	return t.fetch(path, {
-		method: 'GET',
-		headers: { authorization: `Bearer ${agentKey}` }
-	});
-}
-
-function agentPost(t: Backend, path: string, body: unknown) {
-	return t.fetch(path, {
-		method: 'POST',
-		headers: { authorization: `Bearer ${agentKey}`, 'content-type': 'application/json' },
-		body: JSON.stringify(body)
-	});
 }
 
 async function listRows(t: Backend, query = '') {
@@ -721,10 +706,7 @@ describe('the recent Categorization Proposals read', () => {
 			]
 		});
 
-		const response = await t.fetch('/agent/proposals', {
-			method: 'GET',
-			headers: { authorization: `Bearer ${agentKey}` }
-		});
+		const response = await agentGet(t, '/agent/proposals');
 
 		expect(response.status).toBe(200);
 		const appliedAt = expect.stringMatching(
@@ -934,11 +916,11 @@ describe('a malformed Categorization Proposal', () => {
 			checking: accounts.Checking
 		});
 
-		const response = await t.fetch('/agent/proposals', {
-			method: 'POST',
-			headers: { authorization: `Bearer ${agentKey}` },
-			body: typeof body === 'string' ? body : JSON.stringify(body)
-		});
+		const response = await agentPostText(
+			t,
+			'/agent/proposals',
+			typeof body === 'string' ? body : JSON.stringify(body)
+		);
 
 		expect(response.status).toBe(400);
 		expect(await response.text()).toContain(mention);
@@ -960,11 +942,7 @@ describe('a malformed Categorization Proposal', () => {
 
 describe('a request body over the size limit', () => {
 	function paddedPost(t: Backend, path: string, body: unknown) {
-		return t.fetch(path, {
-			method: 'POST',
-			headers: { authorization: `Bearer ${agentKey}`, 'content-type': 'application/json' },
-			body: JSON.stringify(body) + ' '.repeat(64 * 1024)
-		});
+		return agentPostText(t, path, JSON.stringify(body) + ' '.repeat(64 * 1024));
 	}
 
 	test('is refused with 413 before Budge applies or undoes anything', async () => {

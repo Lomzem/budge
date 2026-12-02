@@ -7,6 +7,7 @@ import {
 	categoriesRoute,
 	manageCategoriesRoute,
 	recentProposalsRoute,
+	setTargetsRoute,
 	transactionsRoute,
 	undoProposalRoute
 } from './agent';
@@ -19,6 +20,7 @@ http.route({ path: '/agent/accounts', method: 'GET', handler: accountsRoute });
 http.route({ path: '/agent/budget', method: 'GET', handler: budgetRoute });
 http.route({ path: '/agent/categories', method: 'GET', handler: categoriesRoute });
 http.route({ path: '/agent/categories', method: 'POST', handler: manageCategoriesRoute });
+http.route({ path: '/agent/targets', method: 'POST', handler: setTargetsRoute });
 http.route({ path: '/agent/transactions', method: 'GET', handler: transactionsRoute });
 http.route({ path: '/agent/proposals', method: 'POST', handler: applyProposalRoute });
 http.route({ path: '/agent/proposals', method: 'GET', handler: recentProposalsRoute });

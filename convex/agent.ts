@@ -26,6 +26,7 @@ import {
 	accountsForAgent,
 	budgetForAgent,
 	categoriesForAgent,
+	targetsForAgent,
 	transactionsForAgent
 } from './lib/agentWire';
 import { transactionRevisionOf } from './lib/transactions';
@@ -221,6 +222,11 @@ function atomicWriteRoute<Answer>(write: AgentWrite<Answer>, wire: (answer: Answ
 export const manageCategoriesRoute: PublicHttpAction = atomicWriteRoute(
 	internal.agentCategories.manage,
 	({ created, tree }: ManagedCategories) => ({ created, ...categoriesForAgent(tree) })
+);
+
+export const setTargetsRoute: PublicHttpAction = atomicWriteRoute(
+	internal.agentTargets.set,
+	targetsForAgent
 );
 
 export const applyProposalRoute = agentRoute(async (ctx, _query, request) => {

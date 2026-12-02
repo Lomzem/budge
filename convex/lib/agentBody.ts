@@ -1,6 +1,7 @@
 import { Result } from 'effect';
 
 import type { Refusal } from './agentQuery';
+import { MAX_CENTS } from './input';
 
 export type Json = Record<string, unknown>;
 export type Parsed<T> = Result.Result<T, string>;
@@ -44,6 +45,29 @@ export function oneOf<A extends string, B extends string>(
 	}
 	const field = hasA ? a : b;
 	return Result.map(textAt(object[field], `${where}.${field}`), (text) => ({ field, text }));
+}
+
+const MAX_DOLLARS = MAX_CENTS / 100;
+
+export function centsAt(value: unknown, where: string): Parsed<number> {
+	if (typeof value !== 'number' || !Number.isFinite(value)) {
+		return problem(`${where} must be a dollar amount.`);
+	}
+	if (Math.abs(value) > MAX_DOLLARS) {
+		return problem(
+			`${where} must be from -${String(MAX_DOLLARS)} to ${String(MAX_DOLLARS)} dollars.`
+		);
+	}
+	const cents = Math.round(value * 100);
+	const roundTripsThroughCents = cents / 100 === value;
+	if (!roundTripsThroughCents) return problem(`${where} must be whole cents.`);
+	return ok(cents === 0 ? 0 : cents);
+}
+
+export function positiveCentsAt(value: unknown, where: string): Parsed<number> {
+	return Result.flatMap(centsAt(value, where), (cents) =>
+		cents > 0 ? ok(cents) : problem(`${where} must be above 0 dollars.`)
+	);
 }
 
 export function bodyOf(text: string): Parsed<unknown> {

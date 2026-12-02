@@ -1,15 +1,18 @@
-import { createHash } from 'node:crypto';
-
-import { assert, beforeEach, describe, expect, test, vi } from 'vitest';
+import { assert, describe, expect, test } from 'vitest';
 
 import { api } from './_generated/api';
-import { newBackend, startBudget, useOwnerEnv } from './test.helper';
+import {
+	agentGet,
+	agentPostText,
+	newBackend,
+	startBudget,
+	useAgentKey,
+	useOwnerEnv,
+	type Backend
+} from './test.helper';
 
 useOwnerEnv();
-
-const agentKey = 'agent-key-synthetic-not-real';
-
-type Backend = Awaited<ReturnType<typeof startBudget>>['t'];
+useAgentKey();
 
 interface Tree {
 	readyToAssignId: string | null;
@@ -26,16 +29,8 @@ interface Managed extends Tree {
 	created: { groups: { id: string; name: string }[]; categories: { id: string; name: string }[] };
 }
 
-beforeEach(() => {
-	vi.stubEnv('BUDGE_AGENT_KEY_SHA256', createHash('sha256').update(agentKey).digest('hex'));
-});
-
-function post(t: Backend, text: string, key = agentKey) {
-	return t.fetch('/agent/categories', {
-		method: 'POST',
-		headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-		body: text
-	});
+function post(t: Backend, text: string, key?: string) {
+	return agentPostText(t, '/agent/categories', text, key);
 }
 
 function send(t: Backend, operations: unknown[]) {
@@ -49,10 +44,7 @@ async function manage(t: Backend, operations: unknown[]) {
 }
 
 async function treeOf(t: Backend) {
-	const response = await t.fetch('/agent/categories', {
-		method: 'GET',
-		headers: { authorization: `Bearer ${agentKey}` }
-	});
+	const response = await agentGet(t, '/agent/categories');
 	expect(response.status).toBe(200);
 	return (await response.json()) as Tree;
 }
@@ -68,10 +60,7 @@ function outline({ groups }: Tree): Outline {
 }
 
 async function categoryOfTransaction(t: Backend, payee: string) {
-	const response = await t.fetch('/agent/transactions', {
-		method: 'GET',
-		headers: { authorization: `Bearer ${agentKey}` }
-	});
+	const response = await agentGet(t, '/agent/transactions');
 	const { transactions } = (await response.json()) as {
 		transactions: { payee: string | null; category: { id: string; name: string } | null }[];
 	};

@@ -52,7 +52,7 @@ async function normalGroup(
 	return group;
 }
 
-async function normalCategory(
+export async function normalCategory(
 	ctx: MutationCtx,
 	text: string,
 	where: string

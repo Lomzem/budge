@@ -1,27 +1,18 @@
-import { createHash } from 'node:crypto';
-
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { api } from './_generated/api';
-import { startBudget, useOwnerEnv } from './test.helper';
+import {
+	agentGet,
+	agentKey,
+	agentKeyFingerprint,
+	startBudget,
+	useAgentKey,
+	useOwnerEnv,
+	type Backend
+} from './test.helper';
 
 useOwnerEnv();
-
-const agentKey = 'agent-key-synthetic-not-real';
-const agentKeyFingerprint = createHash('sha256').update(agentKey).digest('hex');
-
-type Backend = Awaited<ReturnType<typeof startBudget>>['t'];
-
-function agentGet(t: Backend, path: string, key: string | null = agentKey) {
-	return t.fetch(path, {
-		method: 'GET',
-		headers: key === null ? {} : { authorization: `Bearer ${key}` }
-	});
-}
-
-beforeEach(() => {
-	vi.stubEnv('BUDGE_AGENT_KEY_SHA256', agentKeyFingerprint);
-});
+useAgentKey();
 
 describe('the Agent Key', () => {
 	test('admits a request that carries it', async () => {

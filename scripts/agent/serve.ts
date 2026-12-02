@@ -2,9 +2,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
-import { MAX_CATEGORY_OPERATIONS, MIN_BATCH_ITEMS } from '../../convex/lib/agentLimits';
+import {
+	MAX_CATEGORY_OPERATIONS,
+	MAX_TARGETS,
+	MIN_BATCH_ITEMS
+} from '../../convex/lib/agentLimits';
 import { NEW_NAME_LIMIT, PROPOSAL_CHANGE_LIMIT, PROPOSAL_ID } from '../../convex/lib/agentProposal';
 import { TRANSACTIONS_LIMIT } from '../../convex/lib/agentQuery';
+import { MAX_REPEAT_MONTHS } from '../../src/lib/domain/budget';
 import { MATCH_WINDOW_DAYS } from '../../src/lib/domain/matcher';
 
 import { agentCommand, readAgentConfig } from './config';
@@ -139,6 +144,36 @@ const categoryOperation = z.discriminatedUnion('op', [
 	})
 ]);
 
+const SET_TARGETS_DESCRIPTION = [
+	'Set, replace, or clear the Target on normal Categories in one atomic batch. If any item is refused, Budge changes nothing and answers with the refused item and why.',
+	'A monthly Target asks for amount each month: refill tops Available up to amount, setAside assigns amount every month; dueDay (1 to 31) is optional. A byDate Target asks for amount by firstDate, optionally repeating every everyMonths months.',
+	'amount is dollars above 0 with at most two decimal places. A new Target needs a visible Category in a visible Group; target null clears a Target, hidden or not. Ready to Assign and Credit Card Payment Categories take no Target.',
+	'Answers with each Category and its Target in dollars, matching target.definition in budge_budget_month.'
+].join(' ');
+
+const dollars = z.number().positive().describe('dollars, at most two decimal places');
+
+const target = z.discriminatedUnion('kind', [
+	z.object({
+		kind: z.literal('monthly'),
+		amount: dollars,
+		mode: z.enum(['refill', 'setAside']),
+		dueDay: z.number().int().min(1).max(31).optional().describe('day of the month it is due')
+	}),
+	z.object({
+		kind: z.literal('byDate'),
+		amount: dollars,
+		firstDate: isoDate.describe('YYYY-MM-DD the amount is due'),
+		everyMonths: z
+			.number()
+			.int()
+			.min(1)
+			.max(MAX_REPEAT_MONTHS)
+			.optional()
+			.describe('repeat interval in months; omit for one time')
+	})
+]);
+
 function registerCategoryTools(server: McpServer) {
 	server.registerTool(
 		'budge_manage_categories',
@@ -151,6 +186,22 @@ function registerCategoryTools(server: McpServer) {
 			annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false }
 		},
 		async ({ operations }) => await callBudge('/agent/categories', { body: { operations } })
+	);
+
+	server.registerTool(
+		'budge_set_targets',
+		{
+			title: 'Set Budge Targets',
+			description: SET_TARGETS_DESCRIPTION,
+			inputSchema: {
+				targets: z
+					.array(z.object({ categoryId, target: target.nullable().describe('null clears it') }))
+					.min(MIN_BATCH_ITEMS)
+					.max(MAX_TARGETS)
+			},
+			annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false }
+		},
+		async ({ targets }) => await callBudge('/agent/targets', { body: { targets } })
 	);
 }
 
