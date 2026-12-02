@@ -198,7 +198,7 @@ const ASSIGN_MONEY_DESCRIPTION = [
 	'Assign money in one month in one atomic batch. Budge applies the operations in order, so a later cover or assignNeeded sees the earlier ones. If any operation is refused, Budge changes nothing and answers with the refused operation and why.',
 	'setAssigned sets a Category’s Assigned to amount. moveMoney moves amount from one Category’s Assigned to another’s. cover adds what brings the Category’s Available up to $0, taken from fromCategoryId when given, else from Ready to Assign. assignNeeded adds, from Ready to Assign, what the Category’s Target still needs or what a Credit Card Payment Category leaves uncovered.',
 	'Guardrail: Budge refuses a batch that leaves Ready to Assign below $0, or leaves a Category whose Assigned it changes with Available below $0 in month or any later month, unless that amount was already that low before the batch. Moving money between Categories and unassigning stay allowed while Ready to Assign is negative.',
-	'Amounts are dollars with at most two decimal places. Normal and Credit Card Payment Categories take money, hidden ones included; Ready to Assign does not. month is the cutover month or later. Ready to Assign leaves out inflows dated after today, as in budge_budget_month.',
+	'Amounts are dollars with at most two decimal places. Normal and Credit Card Payment Categories take money, hidden ones included; Ready to Assign does not. month is the cutover month or later. Ready to Assign leaves out inflows dated after the owner’s local date (Budge supplies it), as in budge_budget_month.',
 	'Answers with Ready to Assign, the amount each operation applied, and the new Assigned and Available of each Category the batch names, in dollars.'
 ].join(' ');
 
@@ -206,7 +206,7 @@ const assignOperation = z.discriminatedUnion('op', [
 	z.strictObject({
 		op: z.literal('setAssigned'),
 		categoryId,
-		amount: signedDollars.describe('the new Assigned in dollars; 0 or negative releases money')
+		amount: signedDollars.describe('the new Assigned amount in dollars; lowering it releases money')
 	}),
 	z.strictObject({
 		op: z.literal('moveMoney'),

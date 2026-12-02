@@ -4,17 +4,14 @@ import type { Id } from './_generated/dataModel';
 import { internalMutation, type MutationCtx } from './_generated/server';
 import {
 	categoryTree,
-	insertCategory,
-	insertGroup,
 	loadNameIndex,
 	mergeCategory,
-	moveCategory,
-	moveCategoryGroup,
 	normalCategory,
 	normalGroup,
 	readCategoryTree,
-	removeCategoryGroup,
-	type CategoryNameIndex
+	siblingOrder,
+	type CategoryNameIndex,
+	type SiblingOrder
 } from './lib/categories';
 import {
 	parseCategoryOperations,
@@ -33,6 +30,7 @@ type Created = Infer<typeof createdItems>;
 interface Batch {
 	created: Created;
 	names: CategoryNameIndex;
+	order: SiblingOrder;
 }
 
 const managedCategories = v.object({ created: createdItems, tree: categoryTree });
@@ -97,7 +95,7 @@ function requireNameNoOtherItemHas(
 
 async function removeGroup(
 	ctx: MutationCtx,
-	{ created, names }: Batch,
+	{ created, names, order }: Batch,
 	operation: Extract<GroupOperation, { op: 'removeGroup' }>,
 	where: string
 ) {
@@ -109,14 +107,10 @@ async function removeGroup(
 	if (destination?._id === group._id) {
 		throw publicError('INVALID_INPUT', `${where} moves the Group's Categories into itself.`);
 	}
-	const member = await ctx.db
-		.query('categories')
-		.withIndex('by_group_position', (q) => q.eq('groupId', group._id))
-		.first();
-	if (member !== null && destination === undefined) {
+	if (destination === undefined && (await order.hasCategories(group._id))) {
 		throw publicError('INVALID_INPUT', `${where} needs ${fields.join(' or ')}: it has Categories.`);
 	}
-	await removeCategoryGroup(ctx, { groupId: group._id, destinationGroupId: destination?._id });
+	await order.removeGroup(group._id, destination?._id);
 	names.remove(group._id, group.name);
 }
 
@@ -129,7 +123,7 @@ async function applyGroupOperation(
 	const at = (field: string) => `${where}.${field}`;
 	if (operation.op === 'createGroup') {
 		requireNameNoOtherItemHas(batch, operation.name, at('name'));
-		const id = await insertGroup(ctx, operation.name);
+		const id = await batch.order.createGroup(operation.name);
 		batch.created.groups.push({ id, name: operation.name });
 		batch.names.add(id, 'group', operation.name);
 		return;
@@ -146,7 +140,7 @@ async function applyGroupOperation(
 			batch.names.rename(group._id, 'group', group.name, operation.name);
 			return;
 		case 'moveGroup':
-			await moveCategoryGroup(ctx, { groupId: group._id, index: operation.index });
+			await batch.order.moveGroup(group._id, operation.index);
 			return;
 		case 'setGroupHidden':
 			await ctx.db.patch('categoryGroups', group._id, { hidden: operation.hidden });
@@ -160,13 +154,13 @@ async function applyCategoryOperation(
 	operation: CategoryOnlyOperation,
 	where: string
 ): Promise<void> {
-	const { created, names } = batch;
+	const { created, names, order } = batch;
 	const at = (field: string) => `${where}.${field}`;
 	const groupFields = ['groupId', 'newGroup'] as const;
 	if (operation.op === 'createCategory') {
 		const group = await referencedGroup(ctx, created, operation.group, groupFields, where);
 		requireNameNoOtherItemHas(batch, operation.name, at('name'));
-		const id = await insertCategory(ctx, group._id, operation.name);
+		const id = await order.createCategory(group._id, operation.name);
 		created.categories.push({ id, name: operation.name });
 		names.add(id, 'category', operation.name);
 		return;
@@ -182,11 +176,7 @@ async function applyCategoryOperation(
 			const group =
 				operation.group &&
 				(await referencedGroup(ctx, created, operation.group, groupFields, where));
-			await moveCategory(ctx, {
-				categoryId: category._id,
-				groupId: group?._id ?? category.groupId,
-				index: operation.index
-			});
+			await order.moveCategory(category, group?._id, operation.index);
 			return;
 		}
 		case 'setCategoryHidden':
@@ -204,6 +194,7 @@ async function applyCategoryOperation(
 			if (destination._id === category._id) {
 				throw publicError('INVALID_INPUT', `${where} merges the Category into itself.`);
 			}
+			await order.dropCategory(category);
 			await mergeCategory(ctx, { categoryId: category._id, destinationId: destination._id });
 			names.remove(category._id, category.name);
 			return;
@@ -238,12 +229,14 @@ export const manage = internalMutation({
 		if ('refused' in operations) throw publicError('INVALID_INPUT', operations.refused);
 		const batch: Batch = {
 			created: { groups: [], categories: [] },
-			names: await loadNameIndex(ctx)
+			names: await loadNameIndex(ctx),
+			order: siblingOrder(ctx)
 		};
 		for (const [index, operation] of operations.entries()) {
 			const where = `operations[${String(index)}]`;
 			await applyOperation(ctx, batch, operation, where);
 		}
+		await batch.order.save();
 		return { created: batch.created, tree: await readCategoryTree(ctx) };
 	}
 });

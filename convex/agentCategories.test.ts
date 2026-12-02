@@ -115,6 +115,41 @@ async function household() {
 	return { ...backend, system };
 }
 
+async function crowdedBudget() {
+	const t = convexTest({ schema, modules, transactionLimits: true });
+	const crowded = await t.run(async (ctx) => {
+		const readyToAssignGroup = await ctx.db.insert('categoryGroups', {
+			name: 'Ready to Assign',
+			position: -1,
+			kind: 'readyToAssign'
+		});
+		await ctx.db.insert('categories', {
+			groupId: readyToAssignGroup,
+			name: 'Ready to Assign',
+			position: 0,
+			kind: 'readyToAssign'
+		});
+		const groupId = await ctx.db.insert('categoryGroups', {
+			name: 'Everything',
+			position: 0,
+			kind: 'normal'
+		});
+		const categoryIds = [];
+		for (let position = 0; position < 650; position++) {
+			categoryIds.push(
+				await ctx.db.insert('categories', {
+					groupId,
+					name: `Existing ${String(position)}`,
+					position,
+					kind: 'normal'
+				})
+			);
+		}
+		return { groupId, categoryIds };
+	});
+	return { t, ...crowded };
+}
+
 type Household = Awaited<ReturnType<typeof household>>;
 
 describe('managing Categories through the agent', () => {
@@ -273,34 +308,7 @@ describe('managing Categories through the agent', () => {
 	});
 
 	test('creates 50 Categories in one batch within Convex read limits on a 650-Category budget', async () => {
-		const t = convexTest({ schema, modules, transactionLimits: true });
-		const groupId = await t.run(async (ctx) => {
-			const readyToAssignGroup = await ctx.db.insert('categoryGroups', {
-				name: 'Ready to Assign',
-				position: -1,
-				kind: 'readyToAssign'
-			});
-			await ctx.db.insert('categories', {
-				groupId: readyToAssignGroup,
-				name: 'Ready to Assign',
-				position: 0,
-				kind: 'readyToAssign'
-			});
-			const groupId = await ctx.db.insert('categoryGroups', {
-				name: 'Everything',
-				position: 0,
-				kind: 'normal'
-			});
-			for (let position = 0; position < 650; position++) {
-				await ctx.db.insert('categories', {
-					groupId,
-					name: `Existing ${String(position)}`,
-					position,
-					kind: 'normal'
-				});
-			}
-			return groupId;
-		});
+		const { t, groupId } = await crowdedBudget();
 
 		const managed = await manage(
 			t,
@@ -313,6 +321,27 @@ describe('managing Categories through the agent', () => {
 
 		expect(managed.created.categories).toHaveLength(50);
 		expect(managed.groups[0]?.categories).toHaveLength(700);
+	});
+
+	test('moves 50 Categories in one batch within Convex limits on a 650-Category budget', async () => {
+		const { t, categoryIds } = await crowdedBudget();
+
+		const managed = await manage(
+			t,
+			Array.from({ length: 50 }, (_, index) => ({
+				op: 'moveCategory',
+				categoryId: categoryIds[600 + index],
+				index
+			}))
+		);
+
+		const lastFifty = Array.from({ length: 50 }, (_, index) => `Existing ${String(600 + index)}`);
+		const firstSixHundred = Array.from({ length: 600 }, (_, index) => `Existing ${String(index)}`);
+		const expected = [...lastFifty, ...firstSixHundred];
+		expect(managed.groups[0]?.categories.map((category) => category.name)).toEqual(expected);
+		expect((await treeOf(t)).groups[0]?.categories.map((category) => category.name)).toEqual(
+			expected
+		);
 	});
 
 	test('reuses names that earlier operations in the batch renamed or removed', async () => {

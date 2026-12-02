@@ -328,6 +328,121 @@ export async function mergeCategory(
 	await ctx.db.delete('categories', category._id);
 }
 
+type GroupId = Id<'categoryGroups'>;
+type CategoryId = Id<'categories'>;
+
+export interface SiblingOrder {
+	hasCategories(groupId: GroupId): Promise<boolean>;
+	createGroup(name: string): Promise<GroupId>;
+	moveGroup(groupId: GroupId, index: number): Promise<void>;
+	removeGroup(groupId: GroupId, destinationGroupId: GroupId | undefined): Promise<void>;
+	createCategory(groupId: GroupId, name: string): Promise<CategoryId>;
+	moveCategory(
+		category: Doc<'categories'>,
+		groupId: GroupId | undefined,
+		index: number | undefined
+	): Promise<void>;
+	dropCategory(category: Doc<'categories'>): Promise<void>;
+	save(): Promise<void>;
+}
+
+export function siblingOrder(ctx: MutationCtx): SiblingOrder {
+	let groups: GroupId[] | undefined;
+	const savedGroupPosition = new Map<GroupId, number>();
+	const membersOf = new Map<GroupId, CategoryId[]>();
+	const savedCategory = new Map<CategoryId, { groupId: GroupId; position: number }>();
+	const groupNow = new Map<CategoryId, GroupId>();
+
+	const groupOrder = async () => {
+		if (groups === undefined) {
+			const loaded = await readNormalGroups(ctx);
+			for (const group of loaded) savedGroupPosition.set(group._id, group.position);
+			groups = loaded.map((group) => group._id);
+		}
+		return groups;
+	};
+	const membersIn = async (groupId: GroupId) => {
+		let members = membersOf.get(groupId);
+		if (members === undefined) {
+			const loaded = await readCategoriesIn(ctx, groupId);
+			for (const { _id, position } of loaded) {
+				savedCategory.set(_id, { groupId, position });
+				groupNow.set(_id, groupId);
+			}
+			members = loaded.map((category) => category._id);
+			membersOf.set(groupId, members);
+		}
+		return members;
+	};
+	const takeOut = <T>(list: T[], item: T) => {
+		list.splice(list.indexOf(item), 1);
+	};
+	const groupOf = (category: Doc<'categories'>) => groupNow.get(category._id) ?? category.groupId;
+
+	return {
+		async hasCategories(groupId) {
+			return (await membersIn(groupId)).length > 0;
+		},
+		async createGroup(name) {
+			const order = await groupOrder();
+			const groupId = await insertGroup(ctx, name);
+			order.push(groupId);
+			return groupId;
+		},
+		async moveGroup(groupId, index) {
+			const order = await groupOrder();
+			takeOut(order, groupId);
+			order.splice(index, 0, groupId);
+		},
+		async removeGroup(groupId, destinationGroupId) {
+			const members = await membersIn(groupId);
+			if (members.length > 0) {
+				if (destinationGroupId === undefined || destinationGroupId === groupId) {
+					throw publicError('INVALID_INPUT', 'Pick another group to move its Categories to.');
+				}
+				(await membersIn(destinationGroupId)).push(...members);
+				for (const categoryId of members) groupNow.set(categoryId, destinationGroupId);
+			}
+			membersOf.delete(groupId);
+			takeOut(await groupOrder(), groupId);
+			await ctx.db.delete('categoryGroups', groupId);
+		},
+		async createCategory(groupId, name) {
+			const members = await membersIn(groupId);
+			const categoryId = await insertCategory(ctx, groupId, name);
+			members.push(categoryId);
+			groupNow.set(categoryId, groupId);
+			return categoryId;
+		},
+		async moveCategory(category, groupId, index) {
+			const from = groupOf(category);
+			const to = groupId ?? from;
+			if (index === undefined && to === from) return;
+			takeOut(await membersIn(from), category._id);
+			const members = await membersIn(to);
+			members.splice(index ?? members.length, 0, category._id);
+			groupNow.set(category._id, to);
+		},
+		async dropCategory(category) {
+			takeOut(await membersIn(groupOf(category)), category._id);
+			groupNow.delete(category._id);
+		},
+		async save() {
+			for (const [position, groupId] of (groups ?? []).entries()) {
+				if (savedGroupPosition.get(groupId) === position) continue;
+				await ctx.db.patch('categoryGroups', groupId, { position });
+			}
+			for (const [groupId, members] of membersOf) {
+				for (const [position, categoryId] of members.entries()) {
+					const saved = savedCategory.get(categoryId);
+					if (saved?.groupId === groupId && saved.position === position) continue;
+					await ctx.db.patch('categories', categoryId, { groupId, position });
+				}
+			}
+		}
+	};
+}
+
 async function writeCategoryPositions(
 	ctx: MutationCtx,
 	groupId: Id<'categoryGroups'>,
