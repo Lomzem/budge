@@ -35,8 +35,8 @@ const GROUPS = [
 		name: 'Everyday',
 		categories: [
 			['Groceries', 380_00],
-			['Dining Out', 90_00],
-			['Coffee', 40_00],
+			['Dining Out', 50_00],
+			['Coffee', 20_00],
 			['Transit', 100_00]
 		]
 	},
@@ -84,6 +84,9 @@ export const run = internalMutation({
 		await saveStartingBalance(ctx, savings, 8_150_00);
 		await saveStartingBalance(ctx, card, -612_48);
 
+		const daysAgo = (days: number) =>
+			localIsoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days));
+		const firstOfThisMonth = localIsoDate(new Date(now.getFullYear(), now.getMonth(), 1));
 		let fixedPseudoRandomState = 7;
 		const next = (below: number) => {
 			fixedPseudoRandomState = (fixedPseudoRandomState * 48_271) % 2_147_483_647;
@@ -92,10 +95,7 @@ export const run = internalMutation({
 		const writeBillsPaychecksAndSpendingOn = async (day: Date) => {
 			const date = localIsoDate(day);
 			const dayOfMonth = day.getDate();
-			const fourDaysAgo = localIsoDate(
-				new Date(now.getFullYear(), now.getMonth(), now.getDate() - 4)
-			);
-			const bankConfirmed = date < fourDaysAgo;
+			const bankConfirmed = date < daysAgo(4) || date < firstOfThisMonth;
 			const categorizeIfCleared = <T>(value: T) => (bankConfirmed ? value : undefined);
 			if (dayOfMonth === 1) {
 				await write(checking, date, -1_450_00, PAYEES.rent, bankConfirmed, to('Rent'));
@@ -143,9 +143,16 @@ export const run = internalMutation({
 		for (let day = new Date(cutover); localIsoDate(day) <= today; day.setDate(day.getDate() + 1)) {
 			await writeBillsPaychecksAndSpendingOn(day);
 		}
+		const diningOutActivityEvenOnTheFirstOfTheMonth = -28_50;
+		await write(
+			card,
+			firstOfThisMonth,
+			diningOutActivityEvenOnTheFirstOfTheMonth,
+			PAYEES.dining[0],
+			true,
+			to('Dining Out')
+		);
 
-		const daysAgo = (days: number) =>
-			localIsoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days));
 		const cardStatementRowsWaitingForReview: [string, number, string, boolean][] = [
 			[daysAgo(1), -12_40, 'SAMPLE BOOKSHOP 0193', false],
 			[daysAgo(2), -31_75, 'SAMPLE HARDWARE 2208', false],

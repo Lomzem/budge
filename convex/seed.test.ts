@@ -88,6 +88,32 @@ describe('seed:run', () => {
 		]);
 	});
 
+	test.for(['2026-11-01', '2026-12-01', '2026-12-02'])(
+		'on %s, early in the month, Coffee and Dining Out are overspent, Dining Out has Activity, and only this month has uncleared rows',
+		async (today) => {
+			vi.setSystemTime(new Date(`${today}T12:00:00`));
+			const { t, owner } = newBackend();
+
+			await t.mutation(internal.seed.run, {});
+
+			const budget = await owner.query(api.budget.month, { month: today.slice(0, 7), today });
+			expect(budget.overspent.map((c) => c.name)).toEqual(
+				expect.arrayContaining(['Coffee', 'Dining Out'])
+			);
+			const diningOut = budget.groups
+				.flatMap((group) => group.categories)
+				.find((c) => c.name === 'Dining Out');
+			expect(diningOut?.activity).toBeLessThan(0);
+			const { page } = await owner.query(api.transactions.list, {
+				paginationOpts: { numItems: 500, cursor: null }
+			});
+			const uncleared = page.filter((row) => !row.cleared);
+			const firstOfThisMonth = `${today.slice(0, 7)}-01`;
+			expect(uncleared.length).toBeGreaterThan(0);
+			expect(uncleared.filter((row) => row.date < firstOfThisMonth)).toEqual([]);
+		}
+	);
+
 	test('refuses once any Account exists', async () => {
 		const { t, owner } = newBackend();
 		await owner.mutation(api.settings.setCutoverDate, { cutoverDate: '2026-08-01' });
