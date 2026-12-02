@@ -4,6 +4,7 @@ import {
 	accountsRoute,
 	applyProposalRoute,
 	budgetRoute,
+	categoriesRoute,
 	recentProposalsRoute,
 	transactionsRoute,
 	undoProposalRoute
@@ -15,6 +16,7 @@ const http = httpRouter();
 http.route({ path: '/plaid/webhook', method: 'POST', handler: webhook });
 http.route({ path: '/agent/accounts', method: 'GET', handler: accountsRoute });
 http.route({ path: '/agent/budget', method: 'GET', handler: budgetRoute });
+http.route({ path: '/agent/categories', method: 'GET', handler: categoriesRoute });
 http.route({ path: '/agent/transactions', method: 'GET', handler: transactionsRoute });
 http.route({ path: '/agent/proposals', method: 'POST', handler: applyProposalRoute });
 http.route({ path: '/agent/proposals', method: 'GET', handler: recentProposalsRoute });

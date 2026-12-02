@@ -183,6 +183,17 @@ export function serveAgentTools() {
 	);
 
 	server.registerTool(
+		'budge_categories',
+		{
+			title: 'Budge Categories',
+			description:
+				"The owner's Category Groups and their Categories in Budget order, including hidden and empty Groups. Each has id, name, hidden, and position (its order among its siblings, from 0). hidden is each item's own flag; a hidden Group also hides its Categories. readyToAssignId is the Ready to Assign Category, or null before the budget has one.",
+			annotations: readOnly
+		},
+		async () => await readBudge('/agent/categories', {})
+	);
+
+	server.registerTool(
 		'budge_accounts',
 		{
 			title: 'Budge Accounts',

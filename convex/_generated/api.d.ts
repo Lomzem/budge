@@ -27,6 +27,7 @@ import type * as imports from "../imports.js";
 import type * as lib_accountKind from "../lib/accountKind.js";
 import type * as lib_accounts from "../lib/accounts.js";
 import type * as lib_agentKey from "../lib/agentKey.js";
+import type * as lib_agentLimits from "../lib/agentLimits.js";
 import type * as lib_agentProposal from "../lib/agentProposal.js";
 import type * as lib_agentQuery from "../lib/agentQuery.js";
 import type * as lib_agentWire from "../lib/agentWire.js";
@@ -84,6 +85,7 @@ declare const fullApi: ApiFromModules<{
   "lib/accountKind": typeof lib_accountKind;
   "lib/accounts": typeof lib_accounts;
   "lib/agentKey": typeof lib_agentKey;
+  "lib/agentLimits": typeof lib_agentLimits;
   "lib/agentProposal": typeof lib_agentProposal;
   "lib/agentQuery": typeof lib_agentQuery;
   "lib/agentWire": typeof lib_agentWire;

@@ -156,6 +156,67 @@ describe('the agent budget read', () => {
 	});
 });
 
+describe('the agent Category read', () => {
+	test('lists every normal Group and Category in Budget order with its own hidden flag', async () => {
+		const { t, owner, groups, categories, readyToAssignId } = await startBudget({
+			accounts: { Visa: ['creditCard', 0] },
+			groups: { Bills: ['Rent', 'Power', 'Water'], Fun: ['Games'], Archive: [] }
+		});
+		await owner.mutation(api.categories.remove, {
+			categoryId: categories.Power,
+			destinationId: categories.Water
+		});
+		await owner.mutation(api.categories.moveGroup, { groupId: groups.Fun, index: 0 });
+		await owner.mutation(api.categories.setGroupHidden, { groupId: groups.Archive, hidden: true });
+		await owner.mutation(api.categories.setHidden, { categoryId: categories.Water, hidden: true });
+
+		const response = await agentGet(t, '/agent/categories');
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			readyToAssignId,
+			groups: [
+				{
+					id: groups.Fun,
+					name: 'Fun',
+					hidden: false,
+					position: 0,
+					categories: [{ id: categories.Games, name: 'Games', hidden: false, position: 0 }]
+				},
+				{
+					id: groups.Bills,
+					name: 'Bills',
+					hidden: false,
+					position: 1,
+					categories: [
+						{ id: categories.Rent, name: 'Rent', hidden: false, position: 0 },
+						{ id: categories.Water, name: 'Water', hidden: true, position: 1 }
+					]
+				},
+				{ id: groups.Archive, name: 'Archive', hidden: true, position: 2, categories: [] }
+			]
+		});
+	});
+
+	test('refuses a query parameter with a plain message', async () => {
+		const { t } = await startBudget();
+
+		const response = await agentGet(t, '/agent/categories?hidden=true');
+
+		expect(response.status).toBe(400);
+		expect(await response.text()).toContain('Unknown parameter hidden');
+	});
+
+	test('refuses a request without the Agent Key', async () => {
+		const { t } = await startBudget();
+
+		const response = await agentGet(t, '/agent/categories', null);
+
+		expect(response.status).toBe(401);
+		expect(await response.text()).toBe('');
+	});
+});
+
 describe('the agent Transactions read', () => {
 	async function checkingHistory() {
 		const backend = await startBudget({

@@ -6,7 +6,7 @@ export function requireName(name: string): string {
 	return trimmed;
 }
 
-const MAX_CENTS = 1_000_000_000_000;
+export const MAX_CENTS = 1_000_000_000_000;
 
 export function requireCents(amount: number): number {
 	if (!Number.isSafeInteger(amount))

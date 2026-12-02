@@ -6,16 +6,22 @@ import type { Id } from './_generated/dataModel';
 import { env, httpAction, internalQuery, type QueryCtx } from './_generated/server';
 import { accountRows, readAccounts } from './accounts';
 import type { ApplyAnswer, RecentProposals, UndoAnswer } from './agentProposals';
-import { budgetMonth, readBudget } from './budget';
+import { budgetMonth } from './budget';
 import { admitsAgentKey } from './lib/agentKey';
-import { readReadyToAssign } from './lib/categories';
+import { readBudget } from './lib/budget';
+import { categoryTree, readCategoryTree, readReadyToAssign } from './lib/categories';
 import {
 	parseEmptyQuery,
 	parseBudgetQuery,
 	parseTransactionsQuery,
 	type Refusal
 } from './lib/agentQuery';
-import { accountsForAgent, budgetForAgent, transactionsForAgent } from './lib/agentWire';
+import {
+	accountsForAgent,
+	budgetForAgent,
+	categoriesForAgent,
+	transactionsForAgent
+} from './lib/agentWire';
 import { transactionRevisionOf } from './lib/transactions';
 import { readTransactions, transactionRow } from './transactions';
 
@@ -37,6 +43,12 @@ export const budget = internalQuery({
 		...(await readBudget(ctx, args.month, args.today)),
 		readyToAssignId: (await readReadyToAssign(ctx))?._id ?? null
 	})
+});
+
+export const categories = internalQuery({
+	args: {},
+	returns: categoryTree,
+	handler: async (ctx) => await readCategoryTree(ctx)
 });
 
 async function existingId<Table extends 'accounts' | 'categories'>(
@@ -149,6 +161,12 @@ export const budgetRoute = agentRoute(async (ctx, query) => {
 	const parsed = parseBudgetQuery(query);
 	if ('refused' in parsed) return refuse(parsed);
 	return json(budgetForAgent(await ctx.runQuery(internal.agent.budget, parsed)));
+});
+
+export const categoriesRoute = agentRoute(async (ctx, query) => {
+	const refusal = parseEmptyQuery(query);
+	if (refusal !== null) return refuse(refusal);
+	return json(categoriesForAgent(await ctx.runQuery(internal.agent.categories, {})));
 });
 
 export const transactionsRoute = agentRoute(async (ctx, query) => {

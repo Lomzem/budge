@@ -4,6 +4,7 @@ import type { Id } from '../_generated/dataModel';
 import type { accountRows } from '../accounts';
 import type { agentTransactionPage } from '../agent';
 import type { budgetMonth } from '../budget';
+import type { categoryTree } from './categories';
 
 type BudgetMonth = Infer<typeof budgetMonth>;
 type CategoryBudget = BudgetMonth['hidden'][number];
@@ -65,6 +66,22 @@ export function budgetForAgent({
 		hidden: month.hidden.map(categoryForAgent),
 		overspent: month.overspent.map((c) => ({ ...c, available: dollars(c.available) })),
 		upcoming: month.upcoming.map((c) => ({ ...c, amount: dollars(c.amount) }))
+	};
+}
+
+export function categoriesForAgent({ readyToAssignId, groups }: Infer<typeof categoryTree>) {
+	return {
+		readyToAssignId,
+		groups: groups.map(({ _id, categories, ...group }, groupPosition) => ({
+			id: _id,
+			...group,
+			position: groupPosition,
+			categories: categories.map(({ _id: id, ...category }, position) => ({
+				id,
+				...category,
+				position
+			}))
+		}))
 	};
 }
 
