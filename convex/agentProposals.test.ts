@@ -1,3 +1,4 @@
+import { convexTest } from 'convex-test';
 import { assert, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { api, internal } from './_generated/api';
@@ -6,12 +7,14 @@ import {
 	agentGet,
 	agentPost,
 	agentPostText,
+	modules,
 	newBackend,
 	startBudget,
 	useAgentKey,
 	useOwnerEnv,
 	type Backend
 } from './test.helper';
+import schema from './schema';
 
 useOwnerEnv();
 useAgentKey();
@@ -388,6 +391,56 @@ describe('applying a Categorization Proposal', () => {
 		};
 		expect(readyToAssignId).toEqual(expect.any(String));
 		expect(groups.map((group) => group.name)).toEqual(['Treats']);
+	});
+
+	test('adds 20 Groups within Convex read limits on an 800-Group budget, finding Ready to Assign once', async () => {
+		const elsewhere = await spending();
+		const t = convexTest({ schema, modules, transactionLimits: true });
+		await t.run(async (ctx) => {
+			for (let position = 0; position < 800; position++) {
+				await ctx.db.insert('categoryGroups', {
+					name: `Existing ${String(position)}`,
+					position,
+					kind: 'normal'
+				});
+			}
+			const groupId = await ctx.db.insert('categoryGroups', {
+				name: 'Ready to Assign',
+				position: -1,
+				kind: 'readyToAssign'
+			});
+			await ctx.db.insert('categories', {
+				groupId,
+				name: 'Ready to Assign',
+				position: 0,
+				kind: 'readyToAssign'
+			});
+		});
+		const newGroups = Array.from({ length: 20 }, (_, index) => `New ${String(index)}`);
+
+		const result = await apply(t, {
+			id: 'proposal-crowded-groups',
+			newGroups,
+			newCategories: [{ name: 'Coffee', newGroup: 'New 19' }],
+			changes: [
+				{
+					transactionId: idOf(elsewhere.read, 'SAMPLE COFFEE 0042'),
+					fromCategoryId: null,
+					toNewCategory: 'Coffee'
+				}
+			]
+		});
+
+		expect(result.created.groups.map((group) => group.name)).toEqual(newGroups);
+		const response = await agentGet(t, '/agent/categories');
+		const { groups } = (await response.json()) as {
+			groups: { name: string; categories: { name: string }[] }[];
+		};
+		expect(groups.at(-1)?.categories.map((category) => category.name)).toEqual(['Coffee']);
+		expect(groups.map((group) => group.name)).toEqual([
+			...Array.from({ length: 800 }, (_, index) => `Existing ${String(index)}`),
+			...newGroups
+		]);
 	});
 
 	test.each([

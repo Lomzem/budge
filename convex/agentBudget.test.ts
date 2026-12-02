@@ -533,6 +533,27 @@ describe('a refused assign request', () => {
 		expect(await budgetJson(ids.t)).toEqual(before);
 	});
 
+	test('refuses an amount of 1e-324, which JSON reads as 0, and keeps the $20 Assigned', async () => {
+		const ids = await household();
+		await ids.owner.mutation(api.budget.setAssigned, {
+			month: '2026-08',
+			categoryId: ids.ids.Vacation,
+			amount: 2_000
+		});
+		const before = await budgetJson(ids.t);
+
+		const response = await agentPostText(
+			ids.t,
+			'/agent/budget/assign',
+			`{"month":"2026-08","today":"${MID_MONTH}","operations":[{"op":"setAssigned","categoryId":"${ids.ids.Vacation}","amount":1e-324}]}`
+		);
+
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe('The request body number 1e-324 cannot be read exactly.');
+		expect(await budgetJson(ids.t)).toEqual(before);
+		expect((await budgetOf(ids.t)).named('Vacation').assigned).toBe(20);
+	});
+
 	test('refuses a body over 64 KiB with 413 before changing anything', async () => {
 		const ids = await household();
 		const before = await budgetJson(ids.t);

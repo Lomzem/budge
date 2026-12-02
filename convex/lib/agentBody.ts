@@ -71,11 +71,39 @@ export function positiveCentsAt(value: unknown, where: string): Parsed<number> {
 	);
 }
 
+const STRING_OR_NUMBER = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+const NUMBER_PARTS = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+
+function decimalOf(number: string) {
+	const [, sign = '', whole = '', fraction = '', exponent = '0'] = NUMBER_PARTS.exec(number) ?? [];
+	const digits = (whole + fraction).replace(/^0+/, '');
+	const significant = digits.replace(/0+$/, '');
+	if (significant === '') return '0';
+	const shift = Number(exponent) - fraction.length + digits.length - significant.length;
+	return `${sign}${significant}e${String(shift)}`;
+}
+
+function readsExactly(number: string) {
+	const value = Number(number);
+	return Number.isFinite(value) && decimalOf(String(value)) === decimalOf(number);
+}
+
+function inexactNumberIn(text: string) {
+	return Array.from(text.matchAll(STRING_OR_NUMBER), ([token]) => token).find(
+		(token) => !token.startsWith('"') && !readsExactly(token)
+	);
+}
+
 export function bodyOf(text: string): Parsed<unknown> {
-	return Result.mapError(
+	const body = Result.mapError(
 		Result.try(() => JSON.parse(text) as unknown),
 		() => 'The request body must be JSON.'
 	);
+	return Result.flatMap(body, (parsed) => {
+		const inexact = inexactNumberIn(text);
+		if (inexact === undefined) return ok(parsed);
+		return problem(`The request body number ${inexact} cannot be read exactly.`);
+	});
 }
 
 export function answered<T>(parsed: Parsed<T>): T | Refusal {

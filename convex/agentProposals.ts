@@ -17,7 +17,7 @@ import {
 	type ProposedTransferSide,
 	type TransferOutcome
 } from './lib/agentProposal';
-import { insertCategory, insertGroup, loadNameIndex } from './lib/categories';
+import { loadNameIndex, siblingOrder } from './lib/categories';
 import { categoriesCutoverUndoNeeds } from './lib/laterCutover';
 import { publicError } from './lib/publicError';
 import { readCutoverDate } from './lib/settings';
@@ -151,8 +151,9 @@ async function createNamed(
 	newGroups: readonly string[],
 	newCategories: readonly ResolvedCategory[]
 ) {
+	const order = siblingOrder(ctx);
 	const groups: Created<'categoryGroups'> = [];
-	for (const name of newGroups) groups.push({ id: await insertGroup(ctx, name), name });
+	for (const name of newGroups) groups.push({ id: await order.createGroup(name), name });
 	const groupIdOf = (name: string) =>
 		groups.find((group) => group.name.toLowerCase() === name.toLowerCase())?.id;
 	const categories: Created<'categories'> = [];
@@ -161,8 +162,9 @@ async function createNamed(
 		if (groupId === undefined) {
 			throw publicError('INVALID_INPUT', `${name} names a new Group the proposal does not list.`);
 		}
-		categories.push({ id: await insertCategory(ctx, groupId, name), name });
+		categories.push({ id: await order.createCategory(groupId, name), name });
 	}
+	await order.save();
 	return { groups, categories };
 }
 

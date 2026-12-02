@@ -1,7 +1,7 @@
 import { Result } from 'effect';
 import { describe, expect, test } from 'vitest';
 
-import { centsAt, positiveCentsAt } from './agentBody';
+import { bodyOf, centsAt, positiveCentsAt } from './agentBody';
 
 const parsed = (result: Result.Result<number, string>) =>
 	Result.isSuccess(result) ? { cents: result.success } : { refused: result.failure };
@@ -41,4 +41,31 @@ describe('a dollar amount', () => {
 			refused: 'amount must be above 0 dollars.'
 		});
 	});
+});
+
+describe('a JSON request body', () => {
+	const read = (text: string) => {
+		const result = bodyOf(text);
+		return Result.isSuccess(result) ? { body: result.success } : { refused: result.failure };
+	};
+
+	test.each([
+		['{"amount": 10.50}', { amount: 10.5 }],
+		['{"amount": 1e-2}', { amount: 0.01 }],
+		['{"amount": 12E3}', { amount: 12_000 }],
+		['{"amount": 0.1}', { amount: 0.1 }],
+		['{"amount": -0.00e5}', { amount: -0 }],
+		['{"memo": "1e-324 and 10.00000000000000001"}', { memo: '1e-324 and 10.00000000000000001' }]
+	])('%s reads as written', (text, body) => {
+		expect(read(text)).toEqual({ body });
+	});
+
+	test.each(['1e-324', '-1e-400', '10.00000000000000001', '1e400', '12345678901234567'])(
+		'a body with %s is refused, since JSON would read a different number',
+		(number) => {
+			expect(read(`{"operations": [{"amount": ${number}}]}`)).toEqual({
+				refused: `The request body number ${number} cannot be read exactly.`
+			});
+		}
+	);
 });
