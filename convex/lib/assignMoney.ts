@@ -54,28 +54,41 @@ function namedCategories(results: readonly AppliedOperation[]): CategoryId[] {
 	return [...new Set(named)];
 }
 
+function monthsFrom(inputs: BudgetInputs): string[] {
+	const later = [...inputs.assignments, ...inputs.monthlyTotals]
+		.map((row) => row.month)
+		.filter((month) => month > inputs.month);
+	return [inputs.month, ...new Set(later)].toSorted();
+}
+
 function guardrailRefusals(
-	before: MonthBudget,
-	after: MonthBudget,
+	inputs: BudgetInputs,
+	budgetsIn: (month: string) => { before: MonthBudget; after: MonthBudget },
 	changed: Iterable<CategoryId>
 ): string[] {
 	const found: string[] = [];
 	const lowestAllowed = (amountBefore: number) => Math.min(0, amountBefore);
+	const { before, after } = budgetsIn(inputs.month);
 	const readyToAssign = after.readyToAssign.amount;
 	const readyToAssignFloor = lowestAllowed(before.readyToAssign.amount);
 	if (readyToAssign < readyToAssignFloor) {
 		const short = formatCents(readyToAssignFloor - readyToAssign);
 		found.push(`Ready to Assign would be ${formatCents(readyToAssign)}, ${short} short.`);
 	}
-	for (const categoryId of changed) {
-		const category = categoryIn(after, categoryId);
-		const available = category?.available ?? 0;
-		const availableFloor = lowestAllowed(categoryIn(before, categoryId)?.available ?? 0);
-		if (available < availableFloor) {
+	const unrefused = new Set(changed);
+	for (const month of monthsFrom(inputs)) {
+		const { before, after } = budgetsIn(month);
+		const inMonth = month === inputs.month ? '' : ` in ${month}`;
+		for (const categoryId of unrefused) {
+			const category = categoryIn(after, categoryId);
+			const available = category?.available ?? 0;
+			const availableFloor = lowestAllowed(categoryIn(before, categoryId)?.available ?? 0);
+			if (available >= availableFloor) continue;
 			const short = formatCents(availableFloor - available);
 			found.push(
-				`${category?.name ?? categoryId} would have ${formatCents(available)} Available, ${short} short.`
+				`${category?.name ?? categoryId} would have ${formatCents(available)} Available${inMonth}, ${short} short.`
 			);
+			unrefused.delete(categoryId);
 		}
 	}
 	return found;
@@ -96,14 +109,16 @@ export function planFunding(
 	const add = (categoryId: CategoryId, amount: number) => {
 		assigned.set(categoryId, (assigned.get(categoryId) ?? 0) + amount);
 	};
-	const project = () =>
+	const projectWith = (amounts: ReadonlyMap<CategoryId, number>, viewed = month) =>
 		computeBudget({
 			...inputs,
+			month: viewed,
 			assignments: [
 				...otherMonths,
-				...Array.from(assigned, ([categoryId, amount]) => ({ month, categoryId, amount }))
+				...Array.from(amounts, ([categoryId, amount]) => ({ month, categoryId, amount }))
 			]
 		});
+	const project = () => projectWith(assigned);
 
 	const apply = (operation: AssignOperation, where: string): AppliedOperation => {
 		const at = (field: string) => `${where}.${field}`;
@@ -151,7 +166,6 @@ export function planFunding(
 		}
 	};
 
-	const before = project();
 	const results: AppliedOperation[] = [];
 	for (const [index, operation] of operations.entries()) {
 		const where = `operations[${String(index)}]`;
@@ -163,7 +177,11 @@ export function planFunding(
 	const changedAssigned = new Map(
 		[...assigned].filter(([categoryId, amount]) => amount !== (initial.get(categoryId) ?? 0))
 	);
-	const refusals = guardrailRefusals(before, after, changedAssigned.keys());
+	const refusals = guardrailRefusals(
+		inputs,
+		(viewed) => ({ before: projectWith(initial, viewed), after: projectWith(assigned, viewed) }),
+		changedAssigned.keys()
+	);
 	if (refusals.length > 0) {
 		throw publicError('INVALID_INPUT', `${refusals.join(' ')} Nothing changed.`);
 	}

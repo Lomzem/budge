@@ -1,17 +1,20 @@
 import { v, type Infer } from 'convex/values';
 
-import type { Doc, Id } from './_generated/dataModel';
+import type { Id } from './_generated/dataModel';
 import { internalMutation, type MutationCtx } from './_generated/server';
 import {
 	categoryTree,
 	insertCategory,
 	insertGroup,
+	loadNameIndex,
 	mergeCategory,
 	moveCategory,
 	moveCategoryGroup,
-	nameTakenIn,
+	normalCategory,
+	normalGroup,
 	readCategoryTree,
-	removeCategoryGroup
+	removeCategoryGroup,
+	type CategoryNameIndex
 } from './lib/categories';
 import {
 	parseCategoryOperations,
@@ -27,6 +30,11 @@ const createdItems = v.object({
 
 type Created = Infer<typeof createdItems>;
 
+interface Batch {
+	created: Created;
+	names: CategoryNameIndex;
+}
+
 const managedCategories = v.object({ created: createdItems, tree: categoryTree });
 
 export type ManagedCategories = Infer<typeof managedCategories>;
@@ -38,34 +46,6 @@ type GroupOperation = Extract<
 type CategoryOnlyOperation = Exclude<CategoryOperation, GroupOperation>;
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
-async function normalGroup(
-	ctx: MutationCtx,
-	text: string,
-	where: string
-): Promise<Doc<'categoryGroups'>> {
-	const id = ctx.db.normalizeId('categoryGroups', text);
-	const group = id === null ? null : await ctx.db.get('categoryGroups', id);
-	if (group === null) throw publicError('INVALID_INPUT', `${where} names no Category Group.`);
-	if (group.kind !== 'normal') {
-		throw publicError('INVALID_INPUT', `${where} names a Group Budge manages.`);
-	}
-	return group;
-}
-
-export async function normalCategory(
-	ctx: MutationCtx,
-	text: string,
-	where: string
-): Promise<Doc<'categories'>> {
-	const id = ctx.db.normalizeId('categories', text);
-	const category = id === null ? null : await ctx.db.get('categories', id);
-	if (category === null) throw publicError('INVALID_INPUT', `${where} names no Category.`);
-	if (category.kind !== 'normal') {
-		throw publicError('INVALID_INPUT', `${where} names a Category Budge manages.`);
-	}
-	return category;
-}
 
 type ReferenceFields = readonly [idField: string, nameField: string];
 
@@ -105,19 +85,19 @@ async function referencedCategory(
 	return await normalCategory(ctx, category.id, `${where}.${nameField}`);
 }
 
-async function requireNameNoOtherItemHas(
-	ctx: MutationCtx,
+function requireNameNoOtherItemHas(
+	{ names }: Batch,
 	name: string,
 	where: string,
 	self?: Id<'categoryGroups'> | Id<'categories'>
 ) {
-	const taken = await nameTakenIn(ctx, [name], self);
+	const taken = names.clashOf(name, self);
 	if (taken !== null) throw publicError('INVALID_INPUT', `${where}: ${taken}`);
 }
 
 async function removeGroup(
 	ctx: MutationCtx,
-	created: Created,
+	{ created, names }: Batch,
 	operation: Extract<GroupOperation, { op: 'removeGroup' }>,
 	where: string
 ) {
@@ -137,29 +117,33 @@ async function removeGroup(
 		throw publicError('INVALID_INPUT', `${where} needs ${fields.join(' or ')}: it has Categories.`);
 	}
 	await removeCategoryGroup(ctx, { groupId: group._id, destinationGroupId: destination?._id });
+	names.remove(group._id, group.name);
 }
 
 async function applyGroupOperation(
 	ctx: MutationCtx,
-	created: Created,
+	batch: Batch,
 	operation: GroupOperation,
 	where: string
 ): Promise<void> {
 	const at = (field: string) => `${where}.${field}`;
 	if (operation.op === 'createGroup') {
-		await requireNameNoOtherItemHas(ctx, operation.name, at('name'));
-		created.groups.push({ id: await insertGroup(ctx, operation.name), name: operation.name });
+		requireNameNoOtherItemHas(batch, operation.name, at('name'));
+		const id = await insertGroup(ctx, operation.name);
+		batch.created.groups.push({ id, name: operation.name });
+		batch.names.add(id, 'group', operation.name);
 		return;
 	}
 	if (operation.op === 'removeGroup') {
-		await removeGroup(ctx, created, operation, where);
+		await removeGroup(ctx, batch, operation, where);
 		return;
 	}
 	const group = await normalGroup(ctx, operation.groupId, at('groupId'));
 	switch (operation.op) {
 		case 'renameGroup':
-			await requireNameNoOtherItemHas(ctx, operation.name, at('name'), group._id);
+			requireNameNoOtherItemHas(batch, operation.name, at('name'), group._id);
 			await ctx.db.patch('categoryGroups', group._id, { name: operation.name });
+			batch.names.rename(group._id, 'group', group.name, operation.name);
 			return;
 		case 'moveGroup':
 			await moveCategoryGroup(ctx, { groupId: group._id, index: operation.index });
@@ -172,24 +156,27 @@ async function applyGroupOperation(
 
 async function applyCategoryOperation(
 	ctx: MutationCtx,
-	created: Created,
+	batch: Batch,
 	operation: CategoryOnlyOperation,
 	where: string
 ): Promise<void> {
+	const { created, names } = batch;
 	const at = (field: string) => `${where}.${field}`;
 	const groupFields = ['groupId', 'newGroup'] as const;
 	if (operation.op === 'createCategory') {
 		const group = await referencedGroup(ctx, created, operation.group, groupFields, where);
-		await requireNameNoOtherItemHas(ctx, operation.name, at('name'));
+		requireNameNoOtherItemHas(batch, operation.name, at('name'));
 		const id = await insertCategory(ctx, group._id, operation.name);
 		created.categories.push({ id, name: operation.name });
+		names.add(id, 'category', operation.name);
 		return;
 	}
 	const category = await normalCategory(ctx, operation.categoryId, at('categoryId'));
 	switch (operation.op) {
 		case 'renameCategory':
-			await requireNameNoOtherItemHas(ctx, operation.name, at('name'), category._id);
+			requireNameNoOtherItemHas(batch, operation.name, at('name'), category._id);
 			await ctx.db.patch('categories', category._id, { name: operation.name });
+			names.rename(category._id, 'category', category.name, operation.name);
 			return;
 		case 'moveCategory': {
 			const group =
@@ -218,6 +205,7 @@ async function applyCategoryOperation(
 				throw publicError('INVALID_INPUT', `${where} merges the Category into itself.`);
 			}
 			await mergeCategory(ctx, { categoryId: category._id, destinationId: destination._id });
+			names.remove(category._id, category.name);
 			return;
 		}
 	}
@@ -225,7 +213,7 @@ async function applyCategoryOperation(
 
 async function applyOperation(
 	ctx: MutationCtx,
-	created: Created,
+	batch: Batch,
 	operation: CategoryOperation,
 	where: string
 ): Promise<void> {
@@ -235,10 +223,10 @@ async function applyOperation(
 		case 'moveGroup':
 		case 'setGroupHidden':
 		case 'removeGroup':
-			await applyGroupOperation(ctx, created, operation, where);
+			await applyGroupOperation(ctx, batch, operation, where);
 			return;
 		default:
-			await applyCategoryOperation(ctx, created, operation, where);
+			await applyCategoryOperation(ctx, batch, operation, where);
 	}
 }
 
@@ -248,11 +236,14 @@ export const manage = internalMutation({
 	handler: async (ctx, { body }): Promise<ManagedCategories> => {
 		const operations = parseCategoryOperations(body);
 		if ('refused' in operations) throw publicError('INVALID_INPUT', operations.refused);
-		const created: Created = { groups: [], categories: [] };
+		const batch: Batch = {
+			created: { groups: [], categories: [] },
+			names: await loadNameIndex(ctx)
+		};
 		for (const [index, operation] of operations.entries()) {
 			const where = `operations[${String(index)}]`;
-			await applyOperation(ctx, created, operation, where);
+			await applyOperation(ctx, batch, operation, where);
 		}
-		return { created, tree: await readCategoryTree(ctx) };
+		return { created: batch.created, tree: await readCategoryTree(ctx) };
 	}
 });

@@ -151,7 +151,7 @@ describe('the agent Category read', () => {
 	test('lists every normal Group and Category in Budget order with its own hidden flag', async () => {
 		const { t, owner, groups, categories, readyToAssignId } = await startBudget({
 			accounts: { Visa: ['creditCard', 0] },
-			groups: { Bills: ['Rent', 'Power', 'Water'], Fun: ['Games'], Archive: ['Gym'] }
+			groups: { Bills: ['Rent', 'Power', 'Water'], Fun: ['Games'], Archive: ['Gym'], Empty: [] }
 		});
 		await owner.mutation(api.categories.remove, {
 			categoryId: categories.Power,
@@ -159,6 +159,7 @@ describe('the agent Category read', () => {
 		});
 		await owner.mutation(api.categories.moveGroup, { groupId: groups.Fun, index: 0 });
 		await owner.mutation(api.categories.setGroupHidden, { groupId: groups.Archive, hidden: true });
+		await owner.mutation(api.categories.setGroupHidden, { groupId: groups.Empty, hidden: true });
 		await owner.mutation(api.categories.setHidden, { categoryId: categories.Water, hidden: true });
 
 		const response = await agentGet(t, '/agent/categories');
@@ -190,7 +191,8 @@ describe('the agent Category read', () => {
 					hidden: true,
 					position: 2,
 					categories: [{ id: categories.Gym, name: 'Gym', hidden: false, position: 0 }]
-				}
+				},
+				{ id: groups.Empty, name: 'Empty', hidden: true, position: 3, categories: [] }
 			]
 		});
 	});

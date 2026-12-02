@@ -1,9 +1,12 @@
+import { convexTest } from 'convex-test';
 import { assert, describe, expect, test } from 'vitest';
 
 import { api } from './_generated/api';
+import schema from './schema';
 import {
 	agentGet,
 	agentPostText,
+	modules,
 	newBackend,
 	startBudget,
 	useAgentKey,
@@ -247,6 +250,97 @@ describe('managing Categories through the agent', () => {
 		});
 	});
 
+	test('keeps a Category in place when a move names its own Group without an index', async () => {
+		const { t, groups, categories } = await startBudget({
+			groups: { Everyday: ['Groceries', 'Dining', 'Gas'] }
+		});
+
+		await manage(t, [
+			{ op: 'moveCategory', categoryId: categories.Groceries, groupId: groups.Everyday }
+		]);
+
+		expect(outline(await treeOf(t))).toEqual([
+			[
+				'Everyday',
+				false,
+				[
+					['Groceries', false],
+					['Dining', false],
+					['Gas', false]
+				]
+			]
+		]);
+	});
+
+	test('creates 50 Categories in one batch within Convex read limits on a 650-Category budget', async () => {
+		const t = convexTest({ schema, modules, transactionLimits: true });
+		const groupId = await t.run(async (ctx) => {
+			const readyToAssignGroup = await ctx.db.insert('categoryGroups', {
+				name: 'Ready to Assign',
+				position: -1,
+				kind: 'readyToAssign'
+			});
+			await ctx.db.insert('categories', {
+				groupId: readyToAssignGroup,
+				name: 'Ready to Assign',
+				position: 0,
+				kind: 'readyToAssign'
+			});
+			const groupId = await ctx.db.insert('categoryGroups', {
+				name: 'Everything',
+				position: 0,
+				kind: 'normal'
+			});
+			for (let position = 0; position < 650; position++) {
+				await ctx.db.insert('categories', {
+					groupId,
+					name: `Existing ${String(position)}`,
+					position,
+					kind: 'normal'
+				});
+			}
+			return groupId;
+		});
+
+		const managed = await manage(
+			t,
+			Array.from({ length: 50 }, (_, index) => ({
+				op: 'createCategory',
+				name: `New ${String(index)}`,
+				groupId
+			}))
+		);
+
+		expect(managed.created.categories).toHaveLength(50);
+		expect(managed.groups[0]?.categories).toHaveLength(700);
+	});
+
+	test('reuses names that earlier operations in the batch renamed or removed', async () => {
+		const { t, groups, categories } = await household();
+
+		await manage(t, [
+			{ op: 'renameCategory', categoryId: categories.Dining, name: 'Eating Out' },
+			{ op: 'removeCategory', categoryId: categories.Groceries, destinationId: categories.Retired },
+			{ op: 'removeGroup', groupId: groups.Old, destinationGroupId: groups.Everyday },
+			{ op: 'createGroup', name: 'Old' },
+			{ op: 'createCategory', name: 'Dining', groupId: groups.Everyday },
+			{ op: 'createCategory', name: 'Groceries', newGroup: 'Old' }
+		]);
+
+		expect(outline(await treeOf(t))).toEqual([
+			[
+				'Everyday',
+				false,
+				[
+					['Eating Out', false],
+					['Retired', false],
+					['Dining', false]
+				]
+			],
+			['Old', false, [['Groceries', false]]]
+		]);
+	});
+
 	test('lets a Group or Category change only the case of its own name', async () => {
 		const { t, groups, categories } = await household();
 
@@ -300,6 +394,14 @@ const nameClashes: Case[] = [
 		'a Category renamed like a Group',
 		({ categories }) => [{ op: 'renameCategory', categoryId: categories.Dining, name: 'OLD' }],
 		"OLD is already a Category Group's name."
+	],
+	[
+		'a new Category named like the name an earlier operation gave',
+		({ groups, categories }) => [
+			{ op: 'renameCategory', categoryId: categories.Dining, name: 'Eating Out' },
+			{ op: 'createCategory', name: 'eating out', groupId: groups.Old }
+		],
+		"operations[1].name: eating out is already a Category's name."
 	],
 	[
 		'a second new Group named like the first',
@@ -363,16 +465,6 @@ describe('a refused Category batch', () => {
 	);
 
 	test.each<[string, (ids: Household) => unknown, string]>([
-		[
-			'a later duplicate name',
-			() => ({ op: 'createGroup', name: 'everyday' }),
-			"operations[4].name: everyday is already a Category Group's name."
-		],
-		[
-			'a later system Group',
-			({ system }) => ({ op: 'setGroupHidden', groupId: system.paymentGroup, hidden: true }),
-			'operations[4].groupId names a Group Budge manages.'
-		],
 		[
 			'a later Category that an earlier operation removed',
 			({ categories }) => ({

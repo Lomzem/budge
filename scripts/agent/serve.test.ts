@@ -118,6 +118,70 @@ describe('the Budge MCP server', () => {
 		expect(sent).toEqual([]);
 	});
 
+	test.each<[string, string, Record<string, unknown>, string]>([
+		[
+			'a new Category without a Group',
+			'budge_manage_categories',
+			{ operations: [{ op: 'createCategory', name: 'Fuel' }] },
+			'groupId or newGroup'
+		],
+		[
+			'a removed Category without a destination',
+			'budge_manage_categories',
+			{ operations: [{ op: 'removeCategory', categoryId: 'c1' }] },
+			'destinationId or destinationNewCategory'
+		],
+		[
+			'a removed Group with two destinations',
+			'budge_manage_categories',
+			{
+				operations: [
+					{ op: 'removeGroup', groupId: 'g1', destinationGroupId: 'g2', destinationNewGroup: 'New' }
+				]
+			},
+			'not both'
+		],
+		[
+			'a Category move that names neither a Group nor an index',
+			'budge_manage_categories',
+			{ operations: [{ op: 'moveCategory', categoryId: 'c1' }] },
+			'an index'
+		],
+		[
+			'an assignment that sets its own today',
+			'budge_assign_money',
+			{
+				month: '2026-12',
+				today: '2027-01-15',
+				operations: [{ op: 'setAssigned', categoryId: 'c1', amount: 10 }]
+			},
+			'today'
+		]
+	])('refuses %s before sending anything to Budge', async (_, tool, args, mention) => {
+		const answer = await call(tool, args);
+
+		expect(answer.isError).toBe(true);
+		expect(answer.text).toContain(mention);
+		expect(sent).toEqual([]);
+	});
+
+	test('sends each Category operation with one of its alternatives unchanged', async () => {
+		const operations = [
+			{ op: 'createGroup', name: 'Car' },
+			{ op: 'createCategory', name: 'Fuel', newGroup: 'Car' },
+			{ op: 'moveCategory', categoryId: 'c1', index: 0 },
+			{ op: 'removeCategory', categoryId: 'c2', destinationNewCategory: 'Fuel' },
+			{ op: 'removeGroup', groupId: 'g1' }
+		];
+
+		const answer = await call('budge_manage_categories', { operations });
+
+		expect(answer.isError).toBe(false);
+		expect(sent.map(({ url, body }) => ({ url, body }))).toEqual([
+			{ url: 'https://budge.test/agent/categories', body: { operations } }
+		]);
+	});
+
 	test('refuses an unknown top-level field before sending anything to Budge', async () => {
 		const answer = await call('budge_approve_transactions', {
 			transactionIds: ['t1'],

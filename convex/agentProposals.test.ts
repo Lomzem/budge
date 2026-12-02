@@ -467,6 +467,65 @@ describe('re-sending a Categorization Proposal', () => {
 		const { groups } = await owner.query(api.categories.list, {});
 		expect(groups.filter((group) => group.name === 'Treats')).toHaveLength(1);
 	});
+
+	test('answers a proposal saved before Budge refused a Group and Category sharing a name', async () => {
+		const { t, read } = await spending();
+		const coffee = idOf(read, 'SAMPLE COFFEE 0042') as Id<'transactions'>;
+		const saved = await t.run(async (ctx) => {
+			const groupId = await ctx.db.insert('categoryGroups', {
+				name: 'Fuel',
+				position: 2,
+				kind: 'normal'
+			});
+			const categoryId = await ctx.db.insert('categories', {
+				groupId,
+				name: 'fuel',
+				position: 0,
+				kind: 'normal'
+			});
+			await ctx.db.patch('transactions', coffee, { categoryId });
+			await ctx.db.insert('agentProposals', {
+				proposalId: 'proposal-from-before',
+				changes: [
+					{
+						transactionId: coffee,
+						fromCategoryId: null,
+						toCategoryId: categoryId,
+						outcome: 'applied'
+					}
+				],
+				transfers: [],
+				createdGroups: [{ id: groupId, name: 'Fuel' }],
+				createdCategories: [{ id: categoryId, name: 'fuel' }]
+			});
+			return { groupId, categoryId };
+		});
+		const proposal = {
+			newGroups: ['Fuel'],
+			newCategories: [{ name: 'fuel', newGroup: 'Fuel' }],
+			changes: [{ transactionId: coffee, fromCategoryId: null, toNewCategory: 'fuel' }]
+		};
+
+		const retried = await agentPost(t, '/agent/proposals', {
+			id: 'proposal-from-before',
+			...proposal
+		});
+		const fresh = await agentPost(t, '/agent/proposals', { id: 'proposal-new', ...proposal });
+
+		expect(retried.status).toBe(200);
+		expect(await retried.json()).toEqual({
+			id: 'proposal-from-before',
+			changes: [{ transactionId: coffee, line: null, outcome: 'applied' }],
+			transfers: [],
+			created: {
+				groups: [{ id: saved.groupId, name: 'Fuel' }],
+				categories: [{ id: saved.categoryId, name: 'fuel' }]
+			},
+			undone: false
+		});
+		expect(fresh.status).toBe(400);
+		expect(await fresh.text()).toContain('newGroups and newCategories both list fuel');
+	});
 });
 
 describe('undoing a Categorization Proposal', () => {

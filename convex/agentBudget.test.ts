@@ -1,4 +1,4 @@
-import { assert, describe, expect, test } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
@@ -31,6 +31,19 @@ interface BudgetView {
 
 const MID_MONTH = '2026-08-15';
 const MONTH_END = '2026-08-31';
+
+function ownersDateIs(today: string) {
+	vi.setSystemTime(new Date(`${today}T12:00:00Z`));
+}
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	ownersDateIs(MID_MONTH);
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+});
 
 async function budgetJson(t: Backend, today = MID_MONTH) {
 	const response = await agentGet(t, `/agent/budget?month=2026-08&today=${today}`);
@@ -206,10 +219,30 @@ describe('assigning money through the agent', () => {
 		);
 		expect(await budgetJson(t, MONTH_END)).toEqual(before);
 
+		ownersDateIs(MONTH_END);
 		const answer = await assigned(t, setVacation, MONTH_END);
 
 		expect(answer.readyToAssign).toBe(400);
 		expect((await budgetOf(t, MONTH_END)).named('Vacation').assigned).toBe(2_600);
+	});
+});
+
+describe("the owner's today", () => {
+	test('refuses a today after the owner’s date, such as payday, and changes nothing', async () => {
+		const { t, ids } = await household();
+		const assignmentsBefore = await t.run(async (ctx) => ctx.db.query('assignments').collect());
+
+		const response = await assign(
+			t,
+			[{ op: 'setAssigned', categoryId: ids.Vacation, amount: 2_600 }],
+			'2026-08-20'
+		);
+
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe("today must be the owner's local date.");
+		expect(await t.run(async (ctx) => ctx.db.query('assignments').collect())).toEqual(
+			assignmentsBefore
+		);
 	});
 });
 
@@ -277,6 +310,47 @@ describe('the Overspending guardrail', () => {
 		expect(response.headers.get('content-type')).toBe('text/plain');
 		expect(await response.text()).toBe(`${message} Nothing changed.`);
 		expect(await budgetJson(ids.t)).toEqual(before);
+	});
+
+	test('refuses a move in an earlier month that overspends a later month, naming it', async () => {
+		const { t, owner, accounts, ids } = await household();
+		await owner.mutation(api.budget.setAssigned, {
+			month: '2026-08',
+			categoryId: ids.Groceries,
+			amount: 20_000
+		});
+		await owner.mutation(api.transactions.create, {
+			accountId: accounts.Checking,
+			date: '2026-09-10',
+			amount: -10_000,
+			payee: 'Sample Payee',
+			categoryId: ids.Groceries,
+			memo: ''
+		});
+		const september = '2026-09-15';
+		ownersDateIs(september);
+		const move = (amount: number) => [
+			{ op: 'moveMoney', fromCategoryId: ids.Groceries, toCategoryId: ids.Vacation, amount }
+		];
+		const assignmentsBefore = await t.run(async (ctx) => ctx.db.query('assignments').collect());
+
+		const response = await assign(t, move(60), september);
+
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe(
+			'Groceries would have −$10.00 Available in 2026-09, $10.00 short. Nothing changed.'
+		);
+		expect(await t.run(async (ctx) => ctx.db.query('assignments').collect())).toEqual(
+			assignmentsBefore
+		);
+
+		const answer = await assigned(t, move(50), september);
+
+		expect(answer.updatedCategories).toContainEqual({
+			categoryId: ids.Groceries,
+			assigned: 150,
+			available: 100
+		});
 	});
 
 	interface Money {

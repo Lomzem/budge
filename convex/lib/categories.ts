@@ -35,25 +35,49 @@ export async function ensureReadyToAssign(ctx: MutationCtx): Promise<Id<'categor
 	});
 }
 
-export async function nameTakenIn(
-	ctx: QueryCtx,
-	names: readonly string[],
-	self?: Id<'categoryGroups'> | Id<'categories'>
-): Promise<string | null> {
-	const proposed = new Map(names.map((name) => [name.toLowerCase(), name]));
-	const readyToAssignEvenBeforeItExists = proposed.get(READY_TO_ASSIGN.toLowerCase());
-	if (readyToAssignEvenBeforeItExists !== undefined) {
-		return `${readyToAssignEvenBeforeItExists} is already a Category Group's name.`;
-	}
-	for await (const group of ctx.db.query('categoryGroups')) {
-		const name = group._id === self ? undefined : proposed.get(group.name.toLowerCase());
-		if (name !== undefined) return `${name} is already a Category Group's name.`;
-	}
+type NameHolder = Id<'categoryGroups'> | Id<'categories'>;
+type NameKind = 'group' | 'category';
+
+export interface CategoryNameIndex {
+	clashOf(name: string, self?: NameHolder): string | null;
+	add(id: NameHolder, kind: NameKind, name: string): void;
+	rename(id: NameHolder, kind: NameKind, oldName: string, newName: string): void;
+	remove(id: NameHolder, name: string): void;
+}
+
+const RESERVED = 'reserved';
+
+export async function loadNameIndex(ctx: QueryCtx): Promise<CategoryNameIndex> {
+	const holdersOf = new Map<string, Map<string, NameKind>>();
+	const keyOf = (name: string) => name.toLowerCase();
+	const add = (id: string, kind: NameKind, name: string) => {
+		const holders = holdersOf.get(keyOf(name)) ?? new Map<string, NameKind>();
+		holders.set(id, kind);
+		holdersOf.set(keyOf(name), holders);
+	};
+	const remove = (id: string, name: string) => holdersOf.get(keyOf(name))?.delete(id);
+
+	add(RESERVED, 'group', READY_TO_ASSIGN);
+	for await (const group of ctx.db.query('categoryGroups')) add(group._id, 'group', group.name);
 	for await (const category of ctx.db.query('categories')) {
-		const name = category._id === self ? undefined : proposed.get(category.name.toLowerCase());
-		if (name !== undefined) return `${name} is already a Category's name.`;
+		add(category._id, 'category', category.name);
 	}
-	return null;
+
+	return {
+		clashOf(name, self) {
+			const others = [...(holdersOf.get(keyOf(name)) ?? [])].filter(([id]) => id !== self);
+			if (others.some(([, kind]) => kind === 'group')) {
+				return `${name} is already a Category Group's name.`;
+			}
+			return others.length > 0 ? `${name} is already a Category's name.` : null;
+		},
+		add,
+		rename(id, kind, oldName, newName) {
+			remove(id, oldName);
+			add(id, kind, newName);
+		},
+		remove
+	};
 }
 
 export async function createPaymentCategory(
@@ -112,6 +136,34 @@ export async function requireOwnGroup(
 	if (group === null) throw publicError('NOT_FOUND');
 	if (group.kind !== 'normal') throw publicError('INVALID_INPUT', 'Budge manages that group.');
 	return group;
+}
+
+export async function normalGroup(
+	ctx: QueryCtx,
+	text: string,
+	where: string
+): Promise<Doc<'categoryGroups'>> {
+	const id = ctx.db.normalizeId('categoryGroups', text);
+	const group = id === null ? null : await ctx.db.get('categoryGroups', id);
+	if (group === null) throw publicError('INVALID_INPUT', `${where} names no Category Group.`);
+	if (group.kind !== 'normal') {
+		throw publicError('INVALID_INPUT', `${where} names a Group Budge manages.`);
+	}
+	return group;
+}
+
+export async function normalCategory(
+	ctx: QueryCtx,
+	text: string,
+	where: string
+): Promise<Doc<'categories'>> {
+	const id = ctx.db.normalizeId('categories', text);
+	const category = id === null ? null : await ctx.db.get('categories', id);
+	if (category === null) throw publicError('INVALID_INPUT', `${where} names no Category.`);
+	if (category.kind !== 'normal') {
+		throw publicError('INVALID_INPUT', `${where} names a Category Budge manages.`);
+	}
+	return category;
 }
 
 export async function insertGroup(ctx: MutationCtx, name: string) {
@@ -205,6 +257,7 @@ export async function moveCategory(
 ) {
 	const category = await requireOwnCategory(ctx, categoryId);
 	const group = await requireOwnGroup(ctx, groupId);
+	if (index === undefined && category.groupId === group._id) return;
 	const at = index === undefined ? undefined : requireIndex(index);
 	if (category.groupId !== group._id) {
 		const oldGroupClosingTheGap = (await readCategoriesIn(ctx, category.groupId)).filter(

@@ -2,7 +2,7 @@ import { v, type Infer } from 'convex/values';
 
 import type { Doc } from './_generated/dataModel';
 import { internalMutation, type MutationCtx } from './_generated/server';
-import { normalCategory } from './agentCategories';
+import { normalCategory } from './lib/categories';
 import { publicError } from './lib/publicError';
 import { parseTargetChanges } from './lib/targetChanges';
 import { targetValidator } from './lib/targets';

@@ -111,41 +111,73 @@ const categoryId = z.string().describe('an existing Category ID');
 const newGroup = z.string().describe('name of a Group created earlier in this batch');
 const position = z.number().int().min(0).describe('position among siblings, from 0');
 
+type Fields = Record<string, unknown>;
+const given = (operation: Fields, field: string) => operation[field] !== undefined;
+const exactlyOne = (a: string, b: string) => (operation: Fields) =>
+	given(operation, a) !== given(operation, b);
+const notBoth = (a: string, b: string) => (operation: Fields) =>
+	!(given(operation, a) && given(operation, b));
+
 const categoryOperation = z.discriminatedUnion('op', [
 	z.strictObject({ op: z.literal('createGroup'), name: z.string() }),
 	z.strictObject({ op: z.literal('renameGroup'), groupId, name: z.string() }),
 	z.strictObject({ op: z.literal('moveGroup'), groupId, index: position }),
 	z.strictObject({ op: z.literal('setGroupHidden'), groupId, hidden: z.boolean() }),
-	z.strictObject({
-		op: z.literal('removeGroup'),
-		groupId,
-		destinationGroupId: groupId.optional().describe('where its Categories go'),
-		destinationNewGroup: newGroup.optional().describe('where its Categories go')
-	}),
-	z.strictObject({
-		op: z.literal('createCategory'),
-		name: z.string(),
-		groupId: groupId.optional(),
-		newGroup: newGroup.optional()
-	}),
+	z
+		.strictObject({
+			op: z.literal('removeGroup'),
+			groupId,
+			destinationGroupId: z
+				.string()
+				.optional()
+				.describe('existing Category Group ID where its Categories go'),
+			destinationNewGroup: z
+				.string()
+				.optional()
+				.describe('name of a Group created earlier in this batch where its Categories go')
+		})
+		.refine(notBoth('destinationGroupId', 'destinationNewGroup'), {
+			message: 'removeGroup takes destinationGroupId or destinationNewGroup, not both.'
+		}),
+	z
+		.strictObject({
+			op: z.literal('createCategory'),
+			name: z.string(),
+			groupId: groupId.optional(),
+			newGroup: newGroup.optional()
+		})
+		.refine(exactlyOne('groupId', 'newGroup'), {
+			message: 'createCategory needs exactly one of groupId or newGroup.'
+		}),
 	z.strictObject({ op: z.literal('renameCategory'), categoryId, name: z.string() }),
-	z.strictObject({
-		op: z.literal('moveCategory'),
-		categoryId,
-		groupId: groupId.optional(),
-		newGroup: newGroup.optional(),
-		index: position.optional()
-	}),
+	z
+		.strictObject({
+			op: z.literal('moveCategory'),
+			categoryId,
+			groupId: groupId.optional(),
+			newGroup: newGroup.optional(),
+			index: position.optional()
+		})
+		.refine(notBoth('groupId', 'newGroup'), {
+			message: 'moveCategory takes groupId or newGroup, not both.'
+		})
+		.refine((operation) => ['groupId', 'newGroup', 'index'].some((f) => given(operation, f)), {
+			message: 'moveCategory needs a Group (groupId or newGroup), an index, or both.'
+		}),
 	z.strictObject({ op: z.literal('setCategoryHidden'), categoryId, hidden: z.boolean() }),
-	z.strictObject({
-		op: z.literal('removeCategory'),
-		categoryId,
-		destinationId: categoryId.optional().describe('the Category that takes its history'),
-		destinationNewCategory: z
-			.string()
-			.optional()
-			.describe('name of a Category created earlier in this batch that takes its history')
-	})
+	z
+		.strictObject({
+			op: z.literal('removeCategory'),
+			categoryId,
+			destinationId: categoryId.optional().describe('the Category that takes its history'),
+			destinationNewCategory: z
+				.string()
+				.optional()
+				.describe('name of a Category created earlier in this batch that takes its history')
+		})
+		.refine(exactlyOne('destinationId', 'destinationNewCategory'), {
+			message: 'removeCategory needs exactly one of destinationId or destinationNewCategory.'
+		})
 ]);
 
 const SET_TARGETS_DESCRIPTION = [
@@ -165,8 +197,8 @@ const dollars = signedDollars.positive().describe('dollars, at most two decimal 
 const ASSIGN_MONEY_DESCRIPTION = [
 	'Assign money in one month in one atomic batch. Budge applies the operations in order, so a later cover or assignNeeded sees the earlier ones. If any operation is refused, Budge changes nothing and answers with the refused operation and why.',
 	'setAssigned sets a Category’s Assigned to amount. moveMoney moves amount from one Category’s Assigned to another’s. cover adds what brings the Category’s Available up to $0, taken from fromCategoryId when given, else from Ready to Assign. assignNeeded adds, from Ready to Assign, what the Category’s Target still needs or what a Credit Card Payment Category leaves uncovered.',
-	'Guardrail: Budge refuses a batch that leaves Ready to Assign below $0, or leaves a Category whose Assigned it changes with Available below $0, unless that amount was already that low before the batch. Moving money between Categories and unassigning stay allowed while Ready to Assign is negative.',
-	'Amounts are dollars with at most two decimal places. Normal and Credit Card Payment Categories take money, hidden ones included; Ready to Assign does not. month is the cutover month or later. today decides which inflows count in Ready to Assign, as in budge_budget_month.',
+	'Guardrail: Budge refuses a batch that leaves Ready to Assign below $0, or leaves a Category whose Assigned it changes with Available below $0 in month or any later month, unless that amount was already that low before the batch. Moving money between Categories and unassigning stay allowed while Ready to Assign is negative.',
+	'Amounts are dollars with at most two decimal places. Normal and Credit Card Payment Categories take money, hidden ones included; Ready to Assign does not. month is the cutover month or later. Ready to Assign leaves out inflows dated after today, as in budge_budget_month.',
 	'Answers with Ready to Assign, the amount each operation applied, and the new Assigned and Available of each Category the batch names, in dollars.'
 ].join(' ');
 
@@ -259,14 +291,13 @@ function registerBudgetTools(server: McpServer) {
 			description: ASSIGN_MONEY_DESCRIPTION,
 			inputSchema: z.strictObject({
 				month: isoMonth.describe('YYYY-MM'),
-				today: isoDate.optional().describe("the owner's local date, YYYY-MM-DD; defaults to today"),
 				operations: z.array(assignOperation).min(MIN_BATCH_ITEMS).max(MAX_ASSIGN_OPERATIONS)
 			}),
 			annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false }
 		},
-		async ({ month, today, operations }) =>
+		async ({ month, operations }) =>
 			await callBudge('/agent/budget/assign', {
-				body: { month, today: today ?? localDate(), operations }
+				body: { month, today: localDate(), operations }
 			})
 	);
 

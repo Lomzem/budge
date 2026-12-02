@@ -4,6 +4,7 @@ import { internalMutation } from './_generated/server';
 import { planFunding } from './lib/assignMoney';
 import { parseAssignRequest } from './lib/assignOperations';
 import { readBudgetInput, requireBudgetMonth, updateAssigned } from './lib/budget';
+import { requireTodaySomewhere } from './lib/input';
 import { publicError } from './lib/publicError';
 
 const categoryId = v.id('categories');
@@ -42,6 +43,7 @@ export const assign = internalMutation({
 		const request = parseAssignRequest(body);
 		if ('refused' in request) throw publicError('INVALID_INPUT', request.refused);
 		const { month, today, operations } = request;
+		requireTodaySomewhere(today, Date.now(), "today must be the owner's local date.");
 		await requireBudgetMonth(ctx, month);
 		const { changedAssigned, ...plan } = planFunding(
 			await readBudgetInput(ctx, month, today),
