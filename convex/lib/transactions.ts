@@ -772,6 +772,11 @@ export async function markCleared(
 	await ctx.db.patch('transactions', transactionId, { cleared });
 }
 
+export const isApproved = (transaction: Doc<'transactions'>) => transaction.approved !== false;
+
+export const canUnapprove = (transaction: Doc<'transactions'>) =>
+	transaction.cleared !== 'reconciled';
+
 export async function markApproved(ctx: MutationCtx, transactionId: Id<'transactions'>) {
 	await ctx.db.patch('transactions', transactionId, { approved: true });
 }

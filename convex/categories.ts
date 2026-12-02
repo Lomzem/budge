@@ -1,12 +1,15 @@
 import { v } from 'convex/values';
 
-import type { Doc, Id } from './_generated/dataModel';
-import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
+import { mutation, query } from './_generated/server';
 import {
-	ensureReadyToAssign,
+	categoryTree,
 	insertCategory,
 	insertGroup,
-	readReadyToAssign,
+	mergeCategory,
+	moveCategory,
+	moveCategoryGroup,
+	readCategoryTree,
+	removeCategoryGroup,
 	requireOwnCategory,
 	requireOwnGroup
 } from './lib/categories';
@@ -14,46 +17,13 @@ import { requireName } from './lib/input';
 import { requireOwner } from './lib/owner';
 import { publicError } from './lib/publicError';
 import { requireTarget, targetValidator } from './lib/targets';
-import { moveCategoryHistory } from './lib/transactions';
 
 export const list = query({
 	args: {},
-	returns: v.object({
-		readyToAssignId: v.union(v.id('categories'), v.null()),
-		groups: v.array(
-			v.object({
-				_id: v.id('categoryGroups'),
-				name: v.string(),
-				hidden: v.boolean(),
-				categories: v.array(
-					v.object({ _id: v.id('categories'), name: v.string(), hidden: v.boolean() })
-				)
-			})
-		)
-	}),
+	returns: categoryTree,
 	handler: async (ctx) => {
 		await requireOwner(ctx);
-		const groups = [];
-		for await (const group of ctx.db.query('categoryGroups')) {
-			if (group.kind === 'normal') groups.push(group);
-		}
-		groups.sort((a, b) => a.position - b.position);
-		return {
-			readyToAssignId: (await readReadyToAssign(ctx))?._id ?? null,
-			groups: await Promise.all(
-				groups.map(async (group) => ({
-					_id: group._id,
-					name: group.name,
-					hidden: group.hidden === true,
-					categories: (
-						await ctx.db
-							.query('categories')
-							.withIndex('by_group_position', (q) => q.eq('groupId', group._id))
-							.collect()
-					).map(({ _id, name, hidden }) => ({ _id, name, hidden: hidden === true }))
-				}))
-			)
-		};
+		return await readCategoryTree(ctx);
 	}
 });
 
@@ -62,9 +32,7 @@ export const createGroup = mutation({
 	returns: v.id('categoryGroups'),
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
-		const name = requireName(args.name);
-		await ensureReadyToAssign(ctx);
-		return await insertGroup(ctx, name);
+		return await insertGroup(ctx, requireName(args.name));
 	}
 });
 
@@ -124,18 +92,7 @@ export const move = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
-		const category = await requireOwnCategory(ctx, args.categoryId);
-		const group = await requireOwnGroup(ctx, args.groupId);
-		const index = requireIndex(args.index);
-		if (category.groupId !== group._id) {
-			const oldGroupClosingTheGap = (await categoriesIn(ctx, category.groupId)).filter(
-				(c) => c._id !== category._id
-			);
-			await writePositions(ctx, category.groupId, oldGroupClosingTheGap);
-		}
-		const siblings = (await categoriesIn(ctx, group._id)).filter((c) => c._id !== category._id);
-		siblings.splice(index, 0, category);
-		await writePositions(ctx, group._id, siblings);
+		await moveCategory(ctx, args);
 		return null;
 	}
 });
@@ -145,11 +102,7 @@ export const moveGroup = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
-		const group = await requireOwnGroup(ctx, args.groupId);
-		const index = requireIndex(args.index);
-		const groups = (await normalGroups(ctx)).filter((g) => g._id !== group._id);
-		groups.splice(index, 0, group);
-		await writeGroupPositions(ctx, groups);
+		await moveCategoryGroup(ctx, args);
 		return null;
 	}
 });
@@ -181,40 +134,7 @@ export const remove = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
-		const category = await requireOwnCategory(ctx, args.categoryId);
-		const destination = await requireOwnCategory(ctx, args.destinationId);
-		if (destination._id === category._id) {
-			throw publicError('INVALID_INPUT', 'Pick another Category to move its history to.');
-		}
-
-		await moveCategoryHistory(ctx, category._id, destination._id);
-
-		const assignments = ctx.db
-			.query('assignments')
-			.withIndex('by_category_month', (q) => q.eq('categoryId', category._id));
-		for await (const row of assignments) {
-			await ctx.db.delete('assignments', row._id);
-			const existing = await ctx.db
-				.query('assignments')
-				.withIndex('by_month_category', (q) =>
-					q.eq('month', row.month).eq('categoryId', destination._id)
-				)
-				.unique();
-			const amount = (existing?.amount ?? 0) + row.amount;
-			if (existing === null) {
-				await ctx.db.insert('assignments', {
-					month: row.month,
-					categoryId: destination._id,
-					amount: row.amount
-				});
-			} else if (amount === 0) {
-				await ctx.db.delete('assignments', existing._id);
-			} else {
-				await ctx.db.patch('assignments', existing._id, { amount });
-			}
-		}
-
-		await ctx.db.delete('categories', category._id);
+		await mergeCategory(ctx, args);
 		return null;
 	}
 });
@@ -227,67 +147,7 @@ export const removeGroup = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
-		const group = await requireOwnGroup(ctx, args.groupId);
-		const categories = await ctx.db
-			.query('categories')
-			.withIndex('by_group_position', (q) => q.eq('groupId', group._id))
-			.collect();
-		if (categories.length > 0) {
-			if (args.destinationGroupId === undefined) {
-				throw publicError('INVALID_INPUT', 'Pick a group to move its Categories to.');
-			}
-			const destination = await requireOwnGroup(ctx, args.destinationGroupId);
-			if (destination._id === group._id) {
-				throw publicError('INVALID_INPUT', 'Pick another group to move its Categories to.');
-			}
-			const siblings = await categoriesIn(ctx, destination._id);
-			await writePositions(ctx, destination._id, [...siblings, ...categories]);
-		}
-		await ctx.db.delete('categoryGroups', group._id);
-		await writeGroupPositions(ctx, await normalGroups(ctx));
+		await removeCategoryGroup(ctx, args);
 		return null;
 	}
 });
-
-async function normalGroups(ctx: QueryCtx): Promise<Doc<'categoryGroups'>[]> {
-	const groups = [];
-	for await (const group of ctx.db.query('categoryGroups')) {
-		if (group.kind === 'normal') groups.push(group);
-	}
-	return groups.sort((a, b) => a.position - b.position);
-}
-
-async function categoriesIn(
-	ctx: QueryCtx,
-	groupId: Id<'categoryGroups'>
-): Promise<Doc<'categories'>[]> {
-	return await ctx.db
-		.query('categories')
-		.withIndex('by_group_position', (q) => q.eq('groupId', groupId))
-		.collect();
-}
-
-async function writePositions(
-	ctx: MutationCtx,
-	groupId: Id<'categoryGroups'>,
-	categories: readonly Doc<'categories'>[]
-) {
-	for (const [position, category] of categories.entries()) {
-		if (category.groupId !== groupId || category.position !== position) {
-			await ctx.db.patch('categories', category._id, { groupId, position });
-		}
-	}
-}
-
-async function writeGroupPositions(ctx: MutationCtx, groups: readonly Doc<'categoryGroups'>[]) {
-	for (const [position, group] of groups.entries()) {
-		if (group.position !== position) {
-			await ctx.db.patch('categoryGroups', group._id, { position });
-		}
-	}
-}
-
-function requireIndex(index: number): number {
-	if (!Number.isSafeInteger(index) || index < 0) throw publicError('INVALID_INPUT');
-	return index;
-}

@@ -1,8 +1,11 @@
-import type { BudgetInput } from '../../src/lib/domain/budget';
+import { computeBudget, neededOf, type BudgetInput } from '../../src/lib/domain/budget';
+import { isIsoMonth, monthOf } from '../../src/lib/domain/dates';
 import type { Doc, Id } from '../_generated/dataModel';
-import type { QueryCtx } from '../_generated/server';
+import type { MutationCtx, QueryCtx } from '../_generated/server';
+import { requireCents } from './input';
+import { publicError } from './publicError';
 import { everyRow, type ReadRows } from './readLimits';
-import { readCutoverDate } from './settings';
+import { readCutoverDate, requireCutoverDate } from './settings';
 
 export type BudgetRead =
 	'categoryGroups' | 'categories' | 'assignments' | 'monthlyTotals' | 'transactionsAfterToday';
@@ -74,4 +77,92 @@ export async function readBudgetInput(
 		monthlyTotals,
 		transactionsAfterToday
 	};
+}
+
+export async function readBudget(ctx: QueryCtx, month: string, today: string) {
+	return computeBudget(await readBudgetInput(ctx, month, today));
+}
+
+export type MonthBudget = Awaited<ReturnType<typeof readBudget>>;
+type CategoryBudget = MonthBudget['hidden'][number];
+
+export function categoryIn(
+	budget: MonthBudget,
+	categoryId: Id<'categories'>
+): CategoryBudget | undefined {
+	return [...budget.groups.flatMap((g) => g.categories), ...budget.hidden].find(
+		(c) => c.id === categoryId
+	);
+}
+
+export async function readCategoryBudget(
+	ctx: QueryCtx,
+	{ month, today, categoryId }: { month: string; today: string; categoryId: Id<'categories'> }
+): Promise<CategoryBudget | undefined> {
+	return categoryIn(await readBudget(ctx, month, today), categoryId);
+}
+
+export function overspendingOf(category: CategoryBudget | undefined): number {
+	return Math.max(0, -(category?.available ?? 0));
+}
+
+export function shortfallOf(category: CategoryBudget | undefined): number {
+	return category === undefined ? 0 : neededOf(category);
+}
+
+export async function requireBudgetMonth(ctx: QueryCtx, month: string) {
+	if (!isIsoMonth(month)) throw publicError('INVALID_INPUT', 'Pick a month.');
+	if (month < monthOf(await requireCutoverDate(ctx))) {
+		throw publicError('INVALID_INPUT', 'Budge starts in the cutover month.');
+	}
+}
+
+export async function requireAssignable(
+	ctx: QueryCtx,
+	categoryId: Id<'categories'>
+): Promise<Doc<'categories'>> {
+	const category = await ctx.db.get('categories', categoryId);
+	if (category === null) throw publicError('NOT_FOUND');
+	if (category.kind === 'readyToAssign') {
+		throw publicError('INVALID_INPUT', 'Ready to Assign takes no Assigned amount.');
+	}
+	return category;
+}
+
+export async function updateAssigned(
+	ctx: MutationCtx,
+	month: string,
+	categoryId: Id<'categories'>,
+	change: (assigned: number) => number
+) {
+	await writeAssigned(ctx, month, categoryId, (assigned) => requireCents(change(assigned)));
+}
+
+export async function addAssigned(
+	ctx: MutationCtx,
+	month: string,
+	categoryId: Id<'categories'>,
+	amount: number
+) {
+	await writeAssigned(ctx, month, categoryId, (assigned) => assigned + amount);
+}
+
+async function writeAssigned(
+	ctx: MutationCtx,
+	month: string,
+	categoryId: Id<'categories'>,
+	change: (assigned: number) => number
+) {
+	const row = await ctx.db
+		.query('assignments')
+		.withIndex('by_month_category', (q) => q.eq('month', month).eq('categoryId', categoryId))
+		.unique();
+	const amount = change(row?.amount ?? 0);
+	if (row === null) {
+		if (amount !== 0) await ctx.db.insert('assignments', { month, categoryId, amount });
+	} else if (amount === 0) {
+		await ctx.db.delete('assignments', row._id);
+	} else {
+		await ctx.db.patch('assignments', row._id, { amount });
+	}
 }

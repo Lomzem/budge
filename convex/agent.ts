@@ -1,22 +1,38 @@
-import { paginationResultValidator } from 'convex/server';
+import {
+	paginationResultValidator,
+	type FunctionReference,
+	type PublicHttpAction
+} from 'convex/server';
 import { v, type Infer } from 'convex/values';
+import { Effect, Schema } from 'effect';
 
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { env, httpAction, internalQuery, type QueryCtx } from './_generated/server';
 import { accountRows, readAccounts } from './accounts';
+import type { Approval } from './agentApprovals';
+import type { ManagedCategories } from './agentCategories';
 import type { ApplyAnswer, RecentProposals, UndoAnswer } from './agentProposals';
-import { budgetMonth, readBudget } from './budget';
+import { budgetMonth } from './budget';
 import { admitsAgentKey } from './lib/agentKey';
-import { readReadyToAssign } from './lib/categories';
+import { readBudget } from './lib/budget';
+import { categoryTree, readCategoryTree, readReadyToAssign } from './lib/categories';
 import {
 	parseEmptyQuery,
 	parseBudgetQuery,
 	parseTransactionsQuery,
 	type Refusal
 } from './lib/agentQuery';
-import { accountsForAgent, budgetForAgent, transactionsForAgent } from './lib/agentWire';
+import {
+	accountsForAgent,
+	assignedMoneyForAgent,
+	budgetForAgent,
+	categoriesForAgent,
+	targetsForAgent,
+	transactionsForAgent
+} from './lib/agentWire';
 import { transactionRevisionOf } from './lib/transactions';
+import { readPublicError } from '../src/lib/publicError';
 import { readTransactions, transactionRow } from './transactions';
 
 export const accounts = internalQuery({
@@ -37,6 +53,12 @@ export const budget = internalQuery({
 		...(await readBudget(ctx, args.month, args.today)),
 		readyToAssignId: (await readReadyToAssign(ctx))?._id ?? null
 	})
+});
+
+export const categories = internalQuery({
+	args: {},
+	returns: categoryTree,
+	handler: async (ctx) => await readCategoryTree(ctx)
 });
 
 async function existingId<Table extends 'accounts' | 'categories'>(
@@ -126,16 +148,26 @@ async function boundedText(request: Request) {
 
 type HttpCtx = Parameters<Parameters<typeof httpAction>[0]>[0];
 
-function agentRoute(
-	answer: (ctx: HttpCtx, query: URLSearchParams, request: Request) => Promise<Response>
-) {
+function withAgentKey(answer: (ctx: HttpCtx, request: Request) => Promise<Response>) {
 	return httpAction(async (ctx, request) => {
 		const admitted = await admitsAgentKey(
 			request.headers.get('authorization'),
 			env.BUDGE_AGENT_KEY_SHA256
 		);
 		if (!admitted) return new Response(null, { status: 401 });
-		return await answer(ctx, new URL(request.url).searchParams, request);
+		return await answer(ctx, request);
+	});
+}
+
+function agentRoute(answer: (ctx: HttpCtx, query: URLSearchParams) => Promise<Response>) {
+	return withAgentKey(async (ctx, request) => await answer(ctx, new URL(request.url).searchParams));
+}
+
+function agentPostRoute(answer: (ctx: HttpCtx, body: string) => Promise<Response>) {
+	return withAgentKey(async (ctx, request) => {
+		const body = await boundedText(request);
+		if (body === null) return tooLarge();
+		return await answer(ctx, body);
 	});
 }
 
@@ -151,6 +183,12 @@ export const budgetRoute = agentRoute(async (ctx, query) => {
 	return json(budgetForAgent(await ctx.runQuery(internal.agent.budget, parsed)));
 });
 
+export const categoriesRoute = agentRoute(async (ctx, query) => {
+	const refusal = parseEmptyQuery(query);
+	if (refusal !== null) return refuse(refusal);
+	return json(categoriesForAgent(await ctx.runQuery(internal.agent.categories, {})));
+});
+
 export const transactionsRoute = agentRoute(async (ctx, query) => {
 	const page: TransactionsAnswer = await ctx.runQuery(internal.agent.transactions, {
 		parameters: query.toString()
@@ -159,17 +197,66 @@ export const transactionsRoute = agentRoute(async (ctx, query) => {
 	return json(transactionsForAgent(page));
 });
 
-export const applyProposalRoute = agentRoute(async (ctx, _query, request) => {
-	const body = await boundedText(request);
-	if (body === null) return tooLarge();
+type AgentWrite<Answer> = FunctionReference<'mutation', 'internal', { body: string }, Answer>;
+
+class AgentWriteRefused extends Schema.TaggedError<
+	AgentWriteRefused,
+	{ readonly brand: unique symbol }
+>()('AgentWriteRefused', { refused: Schema.String }) {}
+
+class AgentWriteFailed extends Schema.TaggedError<
+	AgentWriteFailed,
+	{ readonly brand: unique symbol }
+>()('AgentWriteFailed', { cause: Schema.Unknown }) {}
+
+function writeFailure(error: unknown): AgentWriteRefused | AgentWriteFailed {
+	const refusal = readPublicError(error);
+	if (refusal === undefined) return new AgentWriteFailed({ cause: error });
+	return new AgentWriteRefused({ refused: refusal.message ?? refusal.code });
+}
+
+function atomicWriteRoute<Answer>(write: AgentWrite<Answer>, wire: (answer: Answer) => unknown) {
+	return agentPostRoute(
+		async (ctx, body) =>
+			await Effect.runPromise(
+				Effect.tryPromise({
+					try: () => ctx.runMutation(write, { body }),
+					catch: writeFailure
+				}).pipe(
+					Effect.map((answer) => json(wire(answer))),
+					Effect.catchTag('AgentWriteRefused', (refusal) => Effect.succeed(refuse(refusal)))
+				)
+			)
+	);
+}
+
+export const manageCategoriesRoute: PublicHttpAction = atomicWriteRoute(
+	internal.agentCategories.manage,
+	({ created, tree }: ManagedCategories) => ({ created, ...categoriesForAgent(tree) })
+);
+
+export const setTargetsRoute: PublicHttpAction = atomicWriteRoute(
+	internal.agentTargets.set,
+	targetsForAgent
+);
+
+export const assignMoneyRoute: PublicHttpAction = atomicWriteRoute(
+	internal.agentBudget.assign,
+	assignedMoneyForAgent
+);
+
+export const approveTransactionsRoute: PublicHttpAction = atomicWriteRoute(
+	internal.agentApprovals.set,
+	(answer: Approval) => answer
+);
+
+export const applyProposalRoute = agentPostRoute(async (ctx, body) => {
 	const answer: ApplyAnswer = await ctx.runMutation(internal.agentProposals.apply, { body });
 	if ('refused' in answer) return refuse(answer);
 	return json(answer);
 });
 
-export const undoProposalRoute = agentRoute(async (ctx, _query, request) => {
-	const body = await boundedText(request);
-	if (body === null) return tooLarge();
+export const undoProposalRoute = agentPostRoute(async (ctx, body) => {
 	const answer: UndoAnswer = await ctx.runMutation(internal.agentProposals.undo, { body });
 	if ('refused' in answer) return refuse(answer);
 	return json(answer);

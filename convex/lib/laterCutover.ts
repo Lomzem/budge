@@ -8,6 +8,7 @@ import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { saveStartingBalance, startingBalanceOf } from './accounts';
 import { accountKind } from './accountKind';
 import { readBudgetInput, type BudgetInputs, type BudgetRead } from './budget';
+import { requireTodaySomewhere } from './input';
 import { keyOf, lineCounted, type Counted } from './monthlyTotals';
 import { publicError } from './publicError';
 import { readWithin, type LimitedReads, type ReadRows } from './readLimits';
@@ -225,8 +226,6 @@ export async function previewLaterCutover(
 ): Promise<LaterCutoverPreview> {
 	return (await planLaterCutover(ctx, to, today)).preview;
 }
-
-const HOUR = 60 * 60 * 1000;
 
 export async function applyLaterCutover(
 	ctx: MutationCtx,
@@ -510,16 +509,6 @@ function refusalOf(preview: Exclude<LaterCutoverPreview, { kind: 'ready' }>) {
 	if (preview.kind === 'unsupported') return preview.message;
 	if (preview.kind === 'blocked') return `${changedSince} Some of it must be resolved first.`;
 	return changedSince;
-}
-
-function requireTodaySomewhere(today: string, now: number) {
-	const dateAt = (time: number) => new Date(time).toISOString().slice(0, 10);
-	if (today < dateAt(now - 12 * HOUR) || today > dateAt(now + 14 * HOUR)) {
-		throw publicError(
-			'INVALID_INPUT',
-			"Your device's date looks wrong. Set its date and time, then try again."
-		);
-	}
 }
 
 type Planned =

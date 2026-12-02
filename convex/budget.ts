@@ -1,14 +1,19 @@
 import { v } from 'convex/values';
 
-import { isIsoDate, isIsoMonth, monthOf } from '../src/lib/domain/dates';
-import { computeBudget, neededOf } from '../src/lib/domain/budget';
-import type { Id } from './_generated/dataModel';
-import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';
-import { readBudgetInput } from './lib/budget';
+import { isIsoDate, isIsoMonth } from '../src/lib/domain/dates';
+import { mutation, query } from './_generated/server';
+import {
+	overspendingOf,
+	readBudget,
+	readCategoryBudget,
+	requireAssignable,
+	requireBudgetMonth,
+	shortfallOf,
+	updateAssigned
+} from './lib/budget';
 import { requireCents } from './lib/input';
 import { requireOwner } from './lib/owner';
 import { publicError } from './lib/publicError';
-import { requireCutoverDate } from './lib/settings';
 import { targetValidator } from './lib/targets';
 
 const totals = { assigned: v.number(), activity: v.number(), available: v.number() };
@@ -83,51 +88,8 @@ export const month = query({
 	}
 });
 
-export async function readBudget(ctx: QueryCtx, month: string, today: string) {
-	return computeBudget(await readBudgetInput(ctx, month, today));
-}
-
-async function readCategoryBudget(ctx: QueryCtx, month: string, categoryId: Id<'categories'>) {
-	const today = new Date().toISOString().slice(0, 10);
-	const budget = await readBudget(ctx, month, today);
-	return [...budget.groups.flatMap((g) => g.categories), ...budget.hidden].find(
-		(c) => c.id === categoryId
-	);
-}
-
-async function requireBudgetMonth(ctx: QueryCtx, month: string) {
-	if (!isIsoMonth(month)) throw publicError('INVALID_INPUT', 'Pick a month.');
-	if (month < monthOf(await requireCutoverDate(ctx))) {
-		throw publicError('INVALID_INPUT', 'Budge starts in the cutover month.');
-	}
-}
-
-async function requireAssignable(ctx: QueryCtx, categoryId: Id<'categories'>) {
-	const category = await ctx.db.get('categories', categoryId);
-	if (category === null) throw publicError('NOT_FOUND');
-	if (category.kind === 'readyToAssign') {
-		throw publicError('INVALID_INPUT', 'Ready to Assign takes no Assigned amount.');
-	}
-}
-
-async function updateAssigned(
-	ctx: MutationCtx,
-	month: string,
-	categoryId: Id<'categories'>,
-	change: (amount: number) => number
-) {
-	const row = await ctx.db
-		.query('assignments')
-		.withIndex('by_month_category', (q) => q.eq('month', month).eq('categoryId', categoryId))
-		.unique();
-	const amount = requireCents(change(row?.amount ?? 0));
-	if (row === null) {
-		if (amount !== 0) await ctx.db.insert('assignments', { month, categoryId, amount });
-	} else if (amount === 0) {
-		await ctx.db.delete('assignments', row._id);
-	} else {
-		await ctx.db.patch('assignments', row._id, { amount });
-	}
+function serverToday() {
+	return new Date().toISOString().slice(0, 10);
 }
 
 export const setAssigned = mutation({
@@ -174,8 +136,9 @@ export const cover = mutation({
 		await requireOwner(ctx);
 		await requireBudgetMonth(ctx, args.month);
 		await requireAssignable(ctx, args.categoryId);
-		const category = await readCategoryBudget(ctx, args.month, args.categoryId);
-		const shortfall = Math.max(0, -(category?.available ?? 0));
+		const shortfall = overspendingOf(
+			await readCategoryBudget(ctx, { ...args, today: serverToday() })
+		);
 		if (shortfall > 0) {
 			await updateAssigned(ctx, args.month, args.categoryId, (assigned) => assigned + shortfall);
 		}
@@ -190,8 +153,7 @@ export const assignNeeded = mutation({
 		await requireOwner(ctx);
 		await requireBudgetMonth(ctx, args.month);
 		await requireAssignable(ctx, args.categoryId);
-		const category = await readCategoryBudget(ctx, args.month, args.categoryId);
-		const needed = category === undefined ? 0 : neededOf(category);
+		const needed = shortfallOf(await readCategoryBudget(ctx, { ...args, today: serverToday() }));
 		if (needed > 0) {
 			await updateAssigned(ctx, args.month, args.categoryId, (assigned) => assigned + needed);
 		}

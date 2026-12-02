@@ -17,9 +17,11 @@ import { publicError } from './lib/publicError';
 import { requireIsoDate } from './lib/settings';
 import { toRow } from './lib/transactionRows';
 import {
+	canUnapprove,
 	categorizeTransaction,
 	type CategoryChoice,
 	deleteTransaction,
+	isApproved,
 	markApproved,
 	markCleared,
 	markUnapproved,
@@ -684,7 +686,7 @@ export const approveMany = mutation({
 		const approved: Id<'transactions'>[] = [];
 		for (const transactionId of new Set(transactionIds)) {
 			const transaction = await ctx.db.get('transactions', transactionId);
-			if (transaction?.approved !== false) continue;
+			if (transaction === null || isApproved(transaction)) continue;
 			await markApproved(ctx, transactionId);
 			approved.push(transactionId);
 		}
@@ -703,8 +705,8 @@ export const unapprove = mutation({
 		let restored = 0;
 		for (const transactionId of transactionIds) {
 			const transaction = await ctx.db.get('transactions', transactionId);
-			if (transaction === null || transaction.approved === false) continue;
-			if (transaction.cleared === 'reconciled') continue;
+			if (transaction === null || !isApproved(transaction)) continue;
+			if (!canUnapprove(transaction)) continue;
 			await markUnapproved(ctx, transactionId);
 			restored += 1;
 		}

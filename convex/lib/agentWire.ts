@@ -3,7 +3,10 @@ import type { Infer } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import type { accountRows } from '../accounts';
 import type { agentTransactionPage } from '../agent';
+import type { AssignedMoney } from '../agentBudget';
 import type { budgetMonth } from '../budget';
+import type { categoryTree } from './categories';
+import type { StoredTarget } from './targets';
 
 type BudgetMonth = Infer<typeof budgetMonth>;
 type CategoryBudget = BudgetMonth['hidden'][number];
@@ -24,6 +27,8 @@ export function accountsForAgent(rows: Infer<typeof accountRows>) {
 	};
 }
 
+const targetForAgent = (target: StoredTarget) => ({ ...target, amount: dollars(target.amount) });
+
 function categoryForAgent(category: CategoryBudget) {
 	const { target, payment } = category;
 	return {
@@ -34,7 +39,7 @@ function categoryForAgent(category: CategoryBudget) {
 		available: dollars(category.available),
 		target: target && {
 			...target,
-			definition: { ...target.definition, amount: dollars(target.definition.amount) },
+			definition: targetForAgent(target.definition),
 			needed: dollars(target.needed)
 		},
 		payment: payment && {
@@ -65,6 +70,53 @@ export function budgetForAgent({
 		hidden: month.hidden.map(categoryForAgent),
 		overspent: month.overspent.map((c) => ({ ...c, available: dollars(c.available) })),
 		upcoming: month.upcoming.map((c) => ({ ...c, amount: dollars(c.amount) }))
+	};
+}
+
+export function categoriesForAgent({ readyToAssignId, groups }: Infer<typeof categoryTree>) {
+	return {
+		readyToAssignId,
+		groups: groups.map(({ _id, categories, ...group }, groupPosition) => ({
+			id: _id,
+			...group,
+			position: groupPosition,
+			categories: categories.map(({ _id: id, ...category }, position) => ({
+				id,
+				...category,
+				position
+			}))
+		}))
+	};
+}
+
+export function targetsForAgent({
+	targets
+}: {
+	targets: { categoryId: Id<'categories'>; target: StoredTarget | null }[];
+}) {
+	return {
+		targets: targets.map(({ categoryId, target }) => ({
+			categoryId,
+			target: target && targetForAgent(target)
+		}))
+	};
+}
+
+export function assignedMoneyForAgent({
+	month,
+	readyToAssign,
+	results,
+	updatedCategories
+}: AssignedMoney) {
+	return {
+		month,
+		readyToAssign: dollars(readyToAssign),
+		results: results.map((result) => ({ ...result, amount: dollars(result.amount) })),
+		updatedCategories: updatedCategories.map(({ categoryId, assigned, available }) => ({
+			categoryId,
+			assigned: dollars(assigned),
+			available: dollars(available)
+		}))
 	};
 }
 

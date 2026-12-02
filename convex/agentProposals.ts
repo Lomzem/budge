@@ -4,6 +4,7 @@ import type { Doc, Id } from './_generated/dataModel';
 import { internalMutation, internalQuery, type MutationCtx } from './_generated/server';
 import type { Refusal } from './lib/agentQuery';
 import {
+	groupAndCategoryShareIn,
 	parseProposal,
 	parseProposalId,
 	proposalOutcome,
@@ -16,7 +17,7 @@ import {
 	type ProposedTransferSide,
 	type TransferOutcome
 } from './lib/agentProposal';
-import { insertCategory, insertGroup } from './lib/categories';
+import { loadNameIndex, siblingOrder } from './lib/categories';
 import { categoriesCutoverUndoNeeds } from './lib/laterCutover';
 import { publicError } from './lib/publicError';
 import { readCutoverDate } from './lib/settings';
@@ -145,26 +146,14 @@ async function resolveNewCategory(
 	return { name: category.name, group: { groupId: group._id } };
 }
 
-async function nameClash(ctx: MutationCtx, names: readonly string[]): Promise<Refusal | null> {
-	const proposed = new Map(names.map((name) => [name.toLowerCase(), name]));
-	for await (const group of ctx.db.query('categoryGroups')) {
-		const name = proposed.get(group.name.toLowerCase());
-		if (name !== undefined) return { refused: `${name} is already a Category Group's name.` };
-	}
-	for await (const category of ctx.db.query('categories')) {
-		const name = proposed.get(category.name.toLowerCase());
-		if (name !== undefined) return { refused: `${name} is already a Category's name.` };
-	}
-	return null;
-}
-
 async function createNamed(
 	ctx: MutationCtx,
 	newGroups: readonly string[],
 	newCategories: readonly ResolvedCategory[]
 ) {
+	const order = siblingOrder(ctx);
 	const groups: Created<'categoryGroups'> = [];
-	for (const name of newGroups) groups.push({ id: await insertGroup(ctx, name), name });
+	for (const name of newGroups) groups.push({ id: await order.createGroup(name), name });
 	const groupIdOf = (name: string) =>
 		groups.find((group) => group.name.toLowerCase() === name.toLowerCase())?.id;
 	const categories: Created<'categories'> = [];
@@ -173,8 +162,9 @@ async function createNamed(
 		if (groupId === undefined) {
 			throw publicError('INVALID_INPUT', `${name} names a new Group the proposal does not list.`);
 		}
-		categories.push({ id: await insertCategory(ctx, groupId, name), name });
+		categories.push({ id: await order.createCategory(groupId, name), name });
 	}
+	await order.save();
 	return { groups, categories };
 }
 
@@ -344,11 +334,14 @@ async function resolveAll(
 		if ('refused' in answer) return answer;
 		newCategories.push(answer);
 	}
-	const clash = await nameClash(ctx, [
-		...proposal.newGroups,
-		...proposal.newCategories.map((category) => category.name)
-	]);
-	return clash ?? { changes, transfers, newCategories };
+	const shared = groupAndCategoryShareIn(proposal);
+	if (shared !== undefined) return { refused: shared };
+	const names = await loadNameIndex(ctx);
+	for (const name of [...proposal.newGroups, ...proposal.newCategories.map((c) => c.name)]) {
+		const taken = names.clashOf(name);
+		if (taken !== null) return { refused: taken };
+	}
+	return { changes, transfers, newCategories };
 }
 
 export const apply = internalMutation({

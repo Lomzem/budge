@@ -4,7 +4,7 @@ A personal zero-based budget. Production runs at [budge.lomzem.dev](https://budg
 
 ## Agent access
 
-Agent access lets Claude Code and Codex read the production budget and apply Categorization Proposals you approve. Run setup after `bun install` and `bunx convex login`.
+Agent access lets Claude Code and Codex read and manage the production budget: Categories, Targets, Assigned money, Transaction approval, and Categorization Proposals. Run setup after `bun install` and `bunx convex login`.
 
 ```sh
 bun run agent setup --prod

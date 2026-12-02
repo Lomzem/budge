@@ -1,16 +1,23 @@
-import { createHash } from 'node:crypto';
-
-import { assert, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
+import { convexTest } from 'convex-test';
+import { assert, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { startBudget, useOwnerEnv } from './test.helper';
+import {
+	agentGet,
+	agentPost,
+	agentPostText,
+	modules,
+	newBackend,
+	startBudget,
+	useAgentKey,
+	useOwnerEnv,
+	type Backend
+} from './test.helper';
+import schema from './schema';
 
 useOwnerEnv();
-
-const agentKey = 'agent-key-synthetic-not-real';
-
-type Backend = Awaited<ReturnType<typeof startBudget>>['t'];
+useAgentKey();
 
 interface Row {
 	id: string;
@@ -37,25 +44,6 @@ interface BudgetView {
 		kind: string;
 		categories: { id: string; name: string; activity: number; available: number }[];
 	}[];
-}
-
-beforeEach(() => {
-	vi.stubEnv('BUDGE_AGENT_KEY_SHA256', createHash('sha256').update(agentKey).digest('hex'));
-});
-
-function agentGet(t: Backend, path: string) {
-	return t.fetch(path, {
-		method: 'GET',
-		headers: { authorization: `Bearer ${agentKey}` }
-	});
-}
-
-function agentPost(t: Backend, path: string, body: unknown) {
-	return t.fetch(path, {
-		method: 'POST',
-		headers: { authorization: `Bearer ${agentKey}`, 'content-type': 'application/json' },
-		body: JSON.stringify(body)
-	});
 }
 
 async function listRows(t: Backend, query = '') {
@@ -378,8 +366,89 @@ describe('applying a Categorization Proposal', () => {
 		expect(after.get('Corner Grocer')?.category?.name).toBe('Snacks');
 	});
 
+	test('adds Ready to Assign when it creates the first Group of an empty budget', async () => {
+		const elsewhere = await spending();
+		const { t } = newBackend();
+
+		const result = await apply(t, {
+			id: 'proposal-first-group',
+			newGroups: ['Treats'],
+			newCategories: [{ name: 'Coffee', newGroup: 'Treats' }],
+			changes: [
+				{
+					transactionId: idOf(elsewhere.read, 'SAMPLE COFFEE 0042'),
+					fromCategoryId: null,
+					toNewCategory: 'Coffee'
+				}
+			]
+		});
+
+		expect(result.changes.map((change) => change.outcome)).toEqual(['changed']);
+		const response = await agentGet(t, '/agent/categories');
+		const { readyToAssignId, groups } = (await response.json()) as {
+			readyToAssignId: string | null;
+			groups: { name: string }[];
+		};
+		expect(readyToAssignId).toEqual(expect.any(String));
+		expect(groups.map((group) => group.name)).toEqual(['Treats']);
+	});
+
+	test('adds 20 Groups within Convex read limits on an 800-Group budget, finding Ready to Assign once', async () => {
+		const elsewhere = await spending();
+		const t = convexTest({ schema, modules, transactionLimits: true });
+		await t.run(async (ctx) => {
+			for (let position = 0; position < 800; position++) {
+				await ctx.db.insert('categoryGroups', {
+					name: `Existing ${String(position)}`,
+					position,
+					kind: 'normal'
+				});
+			}
+			const groupId = await ctx.db.insert('categoryGroups', {
+				name: 'Ready to Assign',
+				position: -1,
+				kind: 'readyToAssign'
+			});
+			await ctx.db.insert('categories', {
+				groupId,
+				name: 'Ready to Assign',
+				position: 0,
+				kind: 'readyToAssign'
+			});
+		});
+		const newGroups = Array.from({ length: 20 }, (_, index) => `New ${String(index)}`);
+
+		const result = await apply(t, {
+			id: 'proposal-crowded-groups',
+			newGroups,
+			newCategories: [{ name: 'Coffee', newGroup: 'New 19' }],
+			changes: [
+				{
+					transactionId: idOf(elsewhere.read, 'SAMPLE COFFEE 0042'),
+					fromCategoryId: null,
+					toNewCategory: 'Coffee'
+				}
+			]
+		});
+
+		expect(result.created.groups.map((group) => group.name)).toEqual(newGroups);
+		const response = await agentGet(t, '/agent/categories');
+		const { groups } = (await response.json()) as {
+			groups: { name: string; categories: { name: string }[] }[];
+		};
+		expect(groups.at(-1)?.categories.map((category) => category.name)).toEqual(['Coffee']);
+		expect(groups.map((group) => group.name)).toEqual([
+			...Array.from({ length: 800 }, (_, index) => `Existing ${String(index)}`),
+			...newGroups
+		]);
+	});
+
 	test.each([
 		['a new Group named like a Category Group', { newGroups: ['everyday'] }],
+		[
+			'a new Group and a new Category that share a name',
+			{ newGroups: ['Fresh'], newCategories: [{ name: 'fresh', newGroup: 'Fresh' }] }
+		],
 		[
 			'a new Category named like a Category',
 			{ newCategories: [{ name: 'DINING', groupId: '$EVERYDAY' }] }
@@ -450,6 +519,65 @@ describe('re-sending a Categorization Proposal', () => {
 		expect((await rows(t)).get('Corner Grocer')?.category?.id).toBe(categories.Groceries);
 		const { groups } = await owner.query(api.categories.list, {});
 		expect(groups.filter((group) => group.name === 'Treats')).toHaveLength(1);
+	});
+
+	test('answers a proposal saved before Budge refused a Group and Category sharing a name', async () => {
+		const { t, read } = await spending();
+		const coffee = idOf(read, 'SAMPLE COFFEE 0042') as Id<'transactions'>;
+		const saved = await t.run(async (ctx) => {
+			const groupId = await ctx.db.insert('categoryGroups', {
+				name: 'Fuel',
+				position: 2,
+				kind: 'normal'
+			});
+			const categoryId = await ctx.db.insert('categories', {
+				groupId,
+				name: 'fuel',
+				position: 0,
+				kind: 'normal'
+			});
+			await ctx.db.patch('transactions', coffee, { categoryId });
+			await ctx.db.insert('agentProposals', {
+				proposalId: 'proposal-from-before',
+				changes: [
+					{
+						transactionId: coffee,
+						fromCategoryId: null,
+						toCategoryId: categoryId,
+						outcome: 'applied'
+					}
+				],
+				transfers: [],
+				createdGroups: [{ id: groupId, name: 'Fuel' }],
+				createdCategories: [{ id: categoryId, name: 'fuel' }]
+			});
+			return { groupId, categoryId };
+		});
+		const proposal = {
+			newGroups: ['Fuel'],
+			newCategories: [{ name: 'fuel', newGroup: 'Fuel' }],
+			changes: [{ transactionId: coffee, fromCategoryId: null, toNewCategory: 'fuel' }]
+		};
+
+		const retried = await agentPost(t, '/agent/proposals', {
+			id: 'proposal-from-before',
+			...proposal
+		});
+		const fresh = await agentPost(t, '/agent/proposals', { id: 'proposal-new', ...proposal });
+
+		expect(retried.status).toBe(200);
+		expect(await retried.json()).toEqual({
+			id: 'proposal-from-before',
+			changes: [{ transactionId: coffee, line: null, outcome: 'applied' }],
+			transfers: [],
+			created: {
+				groups: [{ id: saved.groupId, name: 'Fuel' }],
+				categories: [{ id: saved.categoryId, name: 'fuel' }]
+			},
+			undone: false
+		});
+		expect(fresh.status).toBe(400);
+		expect(await fresh.text()).toContain('newGroups and newCategories both list fuel');
 	});
 });
 
@@ -694,10 +822,7 @@ describe('the recent Categorization Proposals read', () => {
 			]
 		});
 
-		const response = await t.fetch('/agent/proposals', {
-			method: 'GET',
-			headers: { authorization: `Bearer ${agentKey}` }
-		});
+		const response = await agentGet(t, '/agent/proposals');
 
 		expect(response.status).toBe(200);
 		const appliedAt = expect.stringMatching(
@@ -907,11 +1032,11 @@ describe('a malformed Categorization Proposal', () => {
 			checking: accounts.Checking
 		});
 
-		const response = await t.fetch('/agent/proposals', {
-			method: 'POST',
-			headers: { authorization: `Bearer ${agentKey}` },
-			body: typeof body === 'string' ? body : JSON.stringify(body)
-		});
+		const response = await agentPostText(
+			t,
+			'/agent/proposals',
+			typeof body === 'string' ? body : JSON.stringify(body)
+		);
 
 		expect(response.status).toBe(400);
 		expect(await response.text()).toContain(mention);
@@ -933,11 +1058,7 @@ describe('a malformed Categorization Proposal', () => {
 
 describe('a request body over the size limit', () => {
 	function paddedPost(t: Backend, path: string, body: unknown) {
-		return t.fetch(path, {
-			method: 'POST',
-			headers: { authorization: `Bearer ${agentKey}`, 'content-type': 'application/json' },
-			body: JSON.stringify(body) + ' '.repeat(64 * 1024)
-		});
+		return agentPostText(t, path, JSON.stringify(body) + ' '.repeat(64 * 1024));
 	}
 
 	test('is refused with 413 before Budge applies or undoes anything', async () => {

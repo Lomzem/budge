@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { convexTest } from 'convex-test';
 import { afterEach, assert, beforeEach, vi } from 'vitest';
 
@@ -42,7 +44,46 @@ export async function publicErrorMessage(call: Promise<unknown>) {
 	return (await publicErrorOf(call))?.message;
 }
 
-type Backend = ReturnType<typeof newBackend>['t'];
+export type Backend = ReturnType<typeof newBackend>['t'];
+
+export const agentKey = 'agent-key-synthetic-not-real';
+export const agentKeyFingerprint = createHash('sha256').update(agentKey).digest('hex');
+
+export function useAgentKey() {
+	beforeEach(() => {
+		vi.stubEnv('BUDGE_AGENT_KEY_SHA256', agentKeyFingerprint);
+	});
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+}
+
+export function agentGet(t: Backend, path: string, key: string | null = agentKey) {
+	return t.fetch(path, {
+		method: 'GET',
+		headers: key === null ? {} : { authorization: `Bearer ${key}` }
+	});
+}
+
+export function agentPostText(
+	t: Backend,
+	path: string,
+	text: string,
+	key: string | null = agentKey
+) {
+	return t.fetch(path, {
+		method: 'POST',
+		headers: {
+			...(key === null ? {} : { authorization: `Bearer ${key}` }),
+			'content-type': 'application/json'
+		},
+		body: text
+	});
+}
+
+export function agentPost(t: Backend, path: string, body: unknown, key: string | null = agentKey) {
+	return agentPostText(t, path, JSON.stringify(body), key);
+}
 
 type AccountKind = 'cash' | 'creditCard';
 
