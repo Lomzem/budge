@@ -259,6 +259,7 @@ export const categories = {
 					await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveAttribute(
 						'data-disabled'
 					);
+					await expect(page.locator('[role="menu"]:focus-within')).toBeVisible();
 					await page.keyboard.press('Escape');
 					await expect(page.getByRole('menu')).toHaveCount(0);
 					await expect(page.getByRole('button', { name: second, exact: true })).toBeFocused();
@@ -268,7 +269,7 @@ export const categories = {
 						.getByRole('cell')
 						.last()
 						.click({ button: 'right' });
-					await expect(page.getByRole('menu')).toBeVisible();
+					await expect(page.locator('[role="menu"]:focus-within')).toBeVisible();
 					await page.keyboard.press('Escape');
 					await expect(page.getByRole('menu')).toHaveCount(0);
 					await expect(
