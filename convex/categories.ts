@@ -3,7 +3,6 @@ import { v } from 'convex/values';
 import { mutation, query } from './_generated/server';
 import {
 	categoryTree,
-	ensureReadyToAssign,
 	insertCategory,
 	insertGroup,
 	mergeCategory,
@@ -33,9 +32,7 @@ export const createGroup = mutation({
 	returns: v.id('categoryGroups'),
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
-		const name = requireName(args.name);
-		await ensureReadyToAssign(ctx);
-		return await insertGroup(ctx, name);
+		return await insertGroup(ctx, requireName(args.name));
 	}
 });
 

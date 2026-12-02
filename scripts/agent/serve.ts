@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
+import { MAX_CATEGORY_OPERATIONS, MIN_BATCH_ITEMS } from '../../convex/lib/agentLimits';
 import { NEW_NAME_LIMIT, PROPOSAL_CHANGE_LIMIT, PROPOSAL_ID } from '../../convex/lib/agentProposal';
 import { TRANSACTIONS_LIMIT } from '../../convex/lib/agentQuery';
 import { MATCH_WINDOW_DAYS } from '../../src/lib/domain/matcher';
@@ -86,6 +87,72 @@ const transferSide = z.object({
 	transactionId: z.string(),
 	revision: z.string().describe('revision returned by budge_transactions')
 });
+
+const MANAGE_CATEGORIES_DESCRIPTION = [
+	'Create, rename, reorder, hide, unhide, and remove Category Groups and Categories in one atomic batch. Budge applies the operations in order; if any operation is refused, it changes nothing and answers with the refused operation and why.',
+	'Read budge_categories first for IDs and positions. Name an existing item by its ID, or a Group or Category an earlier operation in this batch created by its name (newGroup, destinationNewGroup, destinationNewCategory).',
+	'A new or renamed Group or Category may not share a name with any Group or Category, ignoring case; changing only the case of its own name is allowed. Ready to Assign and Credit Card Payment Groups and Categories cannot be changed.',
+	'index is a position among siblings counting from 0 and includes hidden items. moveCategory without index puts the Category last in its new Group; without a Group it reorders within its own Group.',
+	'removeGroup needs a destination Group for its Categories unless it is empty. removeCategory is irreversible: it moves all the Category’s Transactions, split lines, and Assigned amounts into the destination Category and deletes it.',
+	'Answers with created (IDs of new Groups and Categories) and the updated groups in Budget order.'
+].join(' ');
+
+const groupId = z.string().describe('an existing Category Group ID');
+const categoryId = z.string().describe('an existing Category ID');
+const newGroup = z.string().describe('name of a Group created earlier in this batch');
+const position = z.number().int().min(0).describe('position among siblings, from 0');
+
+const categoryOperation = z.discriminatedUnion('op', [
+	z.object({ op: z.literal('createGroup'), name: z.string() }),
+	z.object({ op: z.literal('renameGroup'), groupId, name: z.string() }),
+	z.object({ op: z.literal('moveGroup'), groupId, index: position }),
+	z.object({ op: z.literal('setGroupHidden'), groupId, hidden: z.boolean() }),
+	z.object({
+		op: z.literal('removeGroup'),
+		groupId,
+		destinationGroupId: groupId.optional().describe('where its Categories go'),
+		destinationNewGroup: newGroup.optional().describe('where its Categories go')
+	}),
+	z.object({
+		op: z.literal('createCategory'),
+		name: z.string(),
+		groupId: groupId.optional(),
+		newGroup: newGroup.optional()
+	}),
+	z.object({ op: z.literal('renameCategory'), categoryId, name: z.string() }),
+	z.object({
+		op: z.literal('moveCategory'),
+		categoryId,
+		groupId: groupId.optional(),
+		newGroup: newGroup.optional(),
+		index: position.optional()
+	}),
+	z.object({ op: z.literal('setCategoryHidden'), categoryId, hidden: z.boolean() }),
+	z.object({
+		op: z.literal('removeCategory'),
+		categoryId,
+		destinationId: categoryId.optional().describe('the Category that takes its history'),
+		destinationNewCategory: z
+			.string()
+			.optional()
+			.describe('name of a Category created earlier in this batch that takes its history')
+	})
+]);
+
+function registerCategoryTools(server: McpServer) {
+	server.registerTool(
+		'budge_manage_categories',
+		{
+			title: 'Manage Budge Categories',
+			description: MANAGE_CATEGORIES_DESCRIPTION,
+			inputSchema: {
+				operations: z.array(categoryOperation).min(MIN_BATCH_ITEMS).max(MAX_CATEGORY_OPERATIONS)
+			},
+			annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false }
+		},
+		async ({ operations }) => await callBudge('/agent/categories', { body: { operations } })
+	);
+}
 
 function registerProposalTools(server: McpServer) {
 	server.registerTool(
@@ -234,6 +301,7 @@ export function serveAgentTools() {
 		async (filters) => await readBudge('/agent/transactions', filters)
 	);
 
+	registerCategoryTools(server);
 	registerProposalTools(server);
 
 	return server.connect(new StdioServerTransport());

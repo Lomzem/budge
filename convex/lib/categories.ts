@@ -92,6 +92,7 @@ export async function requireOwnGroup(
 }
 
 export async function insertGroup(ctx: MutationCtx, name: string) {
+	await ensureReadyToAssign(ctx);
 	let position = 0;
 	for await (const group of ctx.db.query('categoryGroups')) {
 		position = Math.max(position, group.position + 1);
@@ -173,11 +174,15 @@ export async function moveCategory(
 		categoryId,
 		groupId,
 		index
-	}: { categoryId: Id<'categories'>; groupId: Id<'categoryGroups'>; index: number }
+	}: {
+		categoryId: Id<'categories'>;
+		groupId: Id<'categoryGroups'>;
+		index?: number | undefined;
+	}
 ) {
 	const category = await requireOwnCategory(ctx, categoryId);
 	const group = await requireOwnGroup(ctx, groupId);
-	const at = requireIndex(index);
+	const at = index === undefined ? undefined : requireIndex(index);
 	if (category.groupId !== group._id) {
 		const oldGroupClosingTheGap = (await readCategoriesIn(ctx, category.groupId)).filter(
 			(c) => c._id !== category._id
@@ -185,7 +190,7 @@ export async function moveCategory(
 		await writeCategoryPositions(ctx, category.groupId, oldGroupClosingTheGap);
 	}
 	const siblings = (await readCategoriesIn(ctx, group._id)).filter((c) => c._id !== category._id);
-	siblings.splice(at, 0, category);
+	siblings.splice(at ?? siblings.length, 0, category);
 	await writeCategoryPositions(ctx, group._id, siblings);
 }
 

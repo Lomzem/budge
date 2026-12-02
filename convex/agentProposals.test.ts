@@ -4,7 +4,7 @@ import { assert, beforeEach, describe, expect, onTestFinished, test, vi } from '
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { startBudget, useOwnerEnv } from './test.helper';
+import { newBackend, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
 
@@ -376,6 +376,33 @@ describe('applying a Categorization Proposal', () => {
 		const after = await rows(t);
 		expect(after.get('SAMPLE COFFEE 0042')?.category?.name).toBe('Coffee');
 		expect(after.get('Corner Grocer')?.category?.name).toBe('Snacks');
+	});
+
+	test('adds Ready to Assign when it creates the first Group of an empty budget', async () => {
+		const elsewhere = await spending();
+		const { t } = newBackend();
+
+		const result = await apply(t, {
+			id: 'proposal-first-group',
+			newGroups: ['Treats'],
+			newCategories: [{ name: 'Coffee', newGroup: 'Treats' }],
+			changes: [
+				{
+					transactionId: idOf(elsewhere.read, 'SAMPLE COFFEE 0042'),
+					fromCategoryId: null,
+					toNewCategory: 'Coffee'
+				}
+			]
+		});
+
+		expect(result.changes.map((change) => change.outcome)).toEqual(['changed']);
+		const response = await agentGet(t, '/agent/categories');
+		const { readyToAssignId, groups } = (await response.json()) as {
+			readyToAssignId: string | null;
+			groups: { name: string }[];
+		};
+		expect(readyToAssignId).toEqual(expect.any(String));
+		expect(groups.map((group) => group.name)).toEqual(['Treats']);
 	});
 
 	test.each([

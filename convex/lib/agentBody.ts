@@ -1,0 +1,58 @@
+import { Result } from 'effect';
+
+import type { Refusal } from './agentQuery';
+
+export type Json = Record<string, unknown>;
+export type Parsed<T> = Result.Result<T, string>;
+
+export const ok = Result.succeed;
+export const problem = Result.fail;
+
+export function objectAt(value: unknown, where: string): Parsed<Json> {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+		return problem(`${where} must be a JSON object.`);
+	}
+	return ok(value as Json);
+}
+
+export function onlyFields(object: Json, allowed: readonly string[], where: string): Parsed<Json> {
+	const unknown = Object.keys(object).find((field) => !allowed.includes(field));
+	if (unknown === undefined) return ok(object);
+	return problem(`${where} has unknown field ${unknown}. Accepted fields: ${allowed.join(', ')}.`);
+}
+
+export function fieldsAt(value: unknown, allowed: readonly string[], where: string): Parsed<Json> {
+	return Result.flatMap(objectAt(value, where), (object) => onlyFields(object, allowed, where));
+}
+
+export function textAt(value: unknown, where: string): Parsed<string> {
+	if (typeof value !== 'string' || value.trim() === '') {
+		return problem(`${where} must be non-empty text.`);
+	}
+	return ok(value.trim());
+}
+
+export function oneOf<A extends string, B extends string>(
+	object: Json,
+	a: A,
+	b: B,
+	where: string
+): Parsed<{ field: A | B; text: string }> {
+	const hasA = object[a] !== undefined;
+	if (hasA === (object[b] !== undefined)) {
+		return problem(`${where} needs exactly one of ${a} or ${b}.`);
+	}
+	const field = hasA ? a : b;
+	return Result.map(textAt(object[field], `${where}.${field}`), (text) => ({ field, text }));
+}
+
+export function bodyOf(text: string): Parsed<unknown> {
+	return Result.mapError(
+		Result.try(() => JSON.parse(text) as unknown),
+		() => 'The request body must be JSON.'
+	);
+}
+
+export function answered<T>(parsed: Parsed<T>): T | Refusal {
+	return Result.isSuccess(parsed) ? parsed.success : { refused: parsed.failure };
+}

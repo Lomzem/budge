@@ -1,10 +1,16 @@
-import { paginationResultValidator } from 'convex/server';
+import {
+	paginationResultValidator,
+	type FunctionReference,
+	type PublicHttpAction
+} from 'convex/server';
 import { v, type Infer } from 'convex/values';
+import { Effect, Schema } from 'effect';
 
 import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { env, httpAction, internalQuery, type QueryCtx } from './_generated/server';
 import { accountRows, readAccounts } from './accounts';
+import type { ManagedCategories } from './agentCategories';
 import type { ApplyAnswer, RecentProposals, UndoAnswer } from './agentProposals';
 import { budgetMonth } from './budget';
 import { admitsAgentKey } from './lib/agentKey';
@@ -23,6 +29,7 @@ import {
 	transactionsForAgent
 } from './lib/agentWire';
 import { transactionRevisionOf } from './lib/transactions';
+import { readPublicError } from '../src/lib/publicError';
 import { readTransactions, transactionRow } from './transactions';
 
 export const accounts = internalQuery({
@@ -176,6 +183,45 @@ export const transactionsRoute = agentRoute(async (ctx, query) => {
 	if ('refused' in page) return refuse(page);
 	return json(transactionsForAgent(page));
 });
+
+type AgentWrite<Answer> = FunctionReference<'mutation', 'internal', { body: string }, Answer>;
+
+class AgentWriteRefused extends Schema.TaggedError<
+	AgentWriteRefused,
+	{ readonly brand: unique symbol }
+>()('AgentWriteRefused', { refused: Schema.String }) {}
+
+class AgentWriteFailed extends Schema.TaggedError<
+	AgentWriteFailed,
+	{ readonly brand: unique symbol }
+>()('AgentWriteFailed', { cause: Schema.Unknown }) {}
+
+function writeFailure(error: unknown): AgentWriteRefused | AgentWriteFailed {
+	const refusal = readPublicError(error);
+	if (refusal === undefined) return new AgentWriteFailed({ cause: error });
+	return new AgentWriteRefused({ refused: refusal.message ?? refusal.code });
+}
+
+function atomicWriteRoute<Answer>(write: AgentWrite<Answer>, wire: (answer: Answer) => unknown) {
+	return agentRoute(async (ctx, _query, request) => {
+		const body = await boundedText(request);
+		if (body === null) return tooLarge();
+		return await Effect.runPromise(
+			Effect.tryPromise({
+				try: () => ctx.runMutation(write, { body }),
+				catch: writeFailure
+			}).pipe(
+				Effect.map((answer) => json(wire(answer))),
+				Effect.catchTag('AgentWriteRefused', (refusal) => Effect.succeed(refuse(refusal)))
+			)
+		);
+	});
+}
+
+export const manageCategoriesRoute: PublicHttpAction = atomicWriteRoute(
+	internal.agentCategories.manage,
+	({ created, tree }: ManagedCategories) => ({ created, ...categoriesForAgent(tree) })
+);
 
 export const applyProposalRoute = agentRoute(async (ctx, _query, request) => {
 	const body = await boundedText(request);

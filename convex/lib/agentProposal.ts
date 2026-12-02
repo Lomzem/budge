@@ -1,6 +1,7 @@
 import { Result } from 'effect';
 import { v, type Infer } from 'convex/values';
 
+import { answered, bodyOf, fieldsAt, ok, oneOf, problem, textAt, type Parsed } from './agentBody';
 import type { Refusal } from './agentQuery';
 
 export const proposalOutcome = v.union(
@@ -62,36 +63,6 @@ export interface Proposal {
 	transfers: ProposedTransfer[];
 }
 
-type Json = Record<string, unknown>;
-type Parsed<T> = Result.Result<T, string>;
-
-const ok = Result.succeed;
-const problem = Result.fail;
-
-function objectAt(value: unknown, where: string): Parsed<Json> {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return problem(`${where} must be a JSON object.`);
-	}
-	return ok(value as Json);
-}
-
-function onlyFields(object: Json, allowed: readonly string[], where: string): Parsed<Json> {
-	const unknown = Object.keys(object).find((field) => !allowed.includes(field));
-	if (unknown === undefined) return ok(object);
-	return problem(`${where} has unknown field ${unknown}. Accepted fields: ${allowed.join(', ')}.`);
-}
-
-function fieldsAt(value: unknown, allowed: readonly string[], where: string): Parsed<Json> {
-	return Result.flatMap(objectAt(value, where), (object) => onlyFields(object, allowed, where));
-}
-
-function textAt(value: unknown, where: string): Parsed<string> {
-	if (typeof value !== 'string' || value.trim() === '') {
-		return problem(`${where} must be non-empty text.`);
-	}
-	return ok(value.trim());
-}
-
 function listAt<T>(
 	value: unknown,
 	where: string,
@@ -102,20 +73,6 @@ function listAt<T>(
 	if (!Array.isArray(value)) return problem(`${where} must be a list.`);
 	if (value.length > limit) return problem(`${where} takes at most ${String(limit)} items.`);
 	return Result.all(value.map((item: unknown, index) => parse(item, index)));
-}
-
-function oneOf<A extends string, B extends string>(
-	object: Json,
-	a: A,
-	b: B,
-	where: string
-): Parsed<{ field: A | B; text: string }> {
-	const hasA = object[a] !== undefined;
-	if (hasA === (object[b] !== undefined)) {
-		return problem(`${where} needs exactly one of ${a} or ${b}.`);
-	}
-	const field = hasA ? a : b;
-	return Result.map(textAt(object[field], `${where}.${field}`), (text) => ({ field, text }));
 }
 
 function lineAt(value: unknown, where: string): Parsed<number | undefined> {
@@ -294,17 +251,6 @@ function proposalOf(value: unknown): Parsed<Proposal> {
 		if (inconsistency !== undefined) return yield* problem(inconsistency);
 		return proposal;
 	});
-}
-
-function bodyOf(text: string): Parsed<unknown> {
-	return Result.mapError(
-		Result.try(() => JSON.parse(text) as unknown),
-		() => 'The request body must be JSON.'
-	);
-}
-
-function answered<T>(parsed: Parsed<T>): T | Refusal {
-	return Result.isSuccess(parsed) ? parsed.success : { refused: parsed.failure };
 }
 
 export function parseProposal(text: string): Proposal | Refusal {
