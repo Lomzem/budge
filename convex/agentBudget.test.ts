@@ -196,6 +196,7 @@ describe('assigning money through the agent', () => {
 	test("counts Ready to Assign as of the owner's today", async () => {
 		const { t, ids } = await household();
 		const setVacation = [{ op: 'setAssigned', categoryId: ids.Vacation, amount: 2_600 }];
+		const before = await budgetJson(t, MONTH_END);
 
 		const beforePayday = await assign(t, setVacation, MID_MONTH);
 
@@ -203,6 +204,7 @@ describe('assigning money through the agent', () => {
 		expect(await beforePayday.text()).toBe(
 			'Ready to Assign would be −$100.00, $100.00 short. Nothing changed.'
 		);
+		expect(await budgetJson(t, MONTH_END)).toEqual(before);
 
 		const answer = await assigned(t, setVacation, MONTH_END);
 
@@ -277,7 +279,11 @@ describe('the Overspending guardrail', () => {
 		expect(await budgetJson(ids.t)).toEqual(before);
 	});
 
-	test.each<[string, (h: Household) => unknown[], number]>([
+	interface Money {
+		assigned: number;
+		available: number;
+	}
+	test.each<[string, (h: Household) => unknown[], number, Record<string, Money>]>([
 		[
 			'moves money between Categories',
 			({ ids }) => [
@@ -288,25 +294,61 @@ describe('the Overspending guardrail', () => {
 					amount: 10
 				}
 			],
-			-100
+			-100,
+			{
+				'Emergency Fund': { assigned: 490, available: 490 },
+				Rent: { assigned: 10, available: 10 }
+			}
 		],
 		[
 			'brings Ready to Assign closer to $0',
 			({ ids }) => [{ op: 'setAssigned', categoryId: ids.Vacation, amount: 2_550 }],
-			-50
+			-50,
+			{ Vacation: { assigned: 2_550, available: 2_550 } }
 		]
 	])(
 		'accepts a batch that %s while Ready to Assign is negative',
-		async (_, operations, readyToAssign) => {
+		async (_, operations, readyToAssign, categories) => {
 			const ids = await household();
 			await overassign(ids);
 
 			const answer = await assigned(ids.t, operations(ids));
 
 			expect(answer.readyToAssign).toBe(readyToAssign);
-			expect((await budgetOf(ids.t)).readyToAssign).toBe(readyToAssign);
+			const budget = await budgetOf(ids.t);
+			expect(budget.readyToAssign).toBe(readyToAssign);
+			for (const [name, money] of Object.entries(categories)) {
+				expect(budget.named(name), name).toMatchObject(money);
+			}
 		}
 	);
+});
+
+describe('the stored Assigned limit', () => {
+	test('refuses a move that takes a Category past $10 billion, naming the operation', async () => {
+		const ids = await household();
+		await ids.owner.mutation(api.budget.setAssigned, {
+			month: '2026-08',
+			categoryId: ids.ids.Vacation,
+			amount: 1_000_000_000_000
+		});
+		const before = await budgetJson(ids.t);
+
+		const response = await assign(ids.t, [
+			{
+				op: 'moveMoney',
+				fromCategoryId: ids.ids['Emergency Fund'],
+				toCategoryId: ids.ids.Vacation,
+				amount: 1
+			}
+		]);
+
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe(
+			"operations[0] would take Vacation's Assigned past $10 billion. Nothing changed."
+		);
+		expect(await budgetJson(ids.t)).toEqual(before);
+	});
 });
 
 describe('a refused assign request', () => {
@@ -440,7 +482,7 @@ describe('a refused assign request', () => {
 			ids.t,
 			'/agent/budget/assign',
 			body([setVacation(ids)]),
-			'agent-key-other-not-real'
+			null
 		);
 
 		expect(response.status).toBe(401);

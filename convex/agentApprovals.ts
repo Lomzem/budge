@@ -7,7 +7,7 @@ import { answered, bodyOf, fieldsAt, ok, problem, textAt, type Parsed } from './
 import { MAX_APPROVAL_TRANSACTIONS, MIN_BATCH_ITEMS } from './lib/agentLimits';
 import type { Refusal } from './lib/agentQuery';
 import { publicError } from './lib/publicError';
-import { markApproved, markUnapproved } from './lib/transactions';
+import { canUnapprove, isApproved, markApproved, markUnapproved } from './lib/transactions';
 
 interface ApprovalRequest {
 	transactionIds: string[];
@@ -61,8 +61,6 @@ const approval = v.object({
 
 export type Approval = Infer<typeof approval>;
 
-const isApproved = (transaction: Doc<'transactions'>) => transaction.approved !== false;
-
 export const set = internalMutation({
 	args: { body: v.string() },
 	returns: approval,
@@ -77,10 +75,10 @@ export const set = internalMutation({
 			const transaction = id === null ? null : await ctx.db.get('transactions', id);
 			if (transaction === null)
 				throw publicError('INVALID_INPUT', `${where} names no Transaction.`);
-			if (!approved && transaction.cleared === 'reconciled') {
+			if (!approved && !canUnapprove(transaction)) {
 				throw publicError(
 					'INVALID_INPUT',
-					`${where} names a Reconciled Transaction, which stays approved.`
+					`${where} names a Reconciled Transaction, which cannot be unapproved.`
 				);
 			}
 			transactions.push(transaction);

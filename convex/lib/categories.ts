@@ -17,20 +17,43 @@ export async function readReadyToAssign(ctx: QueryCtx): Promise<Doc<'categories'
 	return null;
 }
 
+const READY_TO_ASSIGN = 'Ready to Assign';
+
 export async function ensureReadyToAssign(ctx: MutationCtx): Promise<Id<'categories'>> {
 	const existing = await readReadyToAssign(ctx);
 	if (existing !== null) return existing._id;
 	const groupId = await ctx.db.insert('categoryGroups', {
-		name: 'Ready to Assign',
+		name: READY_TO_ASSIGN,
 		position: -1,
 		kind: 'readyToAssign'
 	});
 	return await ctx.db.insert('categories', {
 		groupId,
-		name: 'Ready to Assign',
+		name: READY_TO_ASSIGN,
 		position: 0,
 		kind: 'readyToAssign'
 	});
+}
+
+export async function nameTakenIn(
+	ctx: QueryCtx,
+	names: readonly string[],
+	self?: Id<'categoryGroups'> | Id<'categories'>
+): Promise<string | null> {
+	const proposed = new Map(names.map((name) => [name.toLowerCase(), name]));
+	const readyToAssignEvenBeforeItExists = proposed.get(READY_TO_ASSIGN.toLowerCase());
+	if (readyToAssignEvenBeforeItExists !== undefined) {
+		return `${readyToAssignEvenBeforeItExists} is already a Category Group's name.`;
+	}
+	for await (const group of ctx.db.query('categoryGroups')) {
+		const name = group._id === self ? undefined : proposed.get(group.name.toLowerCase());
+		if (name !== undefined) return `${name} is already a Category Group's name.`;
+	}
+	for await (const category of ctx.db.query('categories')) {
+		const name = category._id === self ? undefined : proposed.get(category.name.toLowerCase());
+		if (name !== undefined) return `${name} is already a Category's name.`;
+	}
+	return null;
 }
 
 export async function createPaymentCategory(

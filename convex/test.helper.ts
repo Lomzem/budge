@@ -65,15 +65,23 @@ export function agentGet(t: Backend, path: string, key: string | null = agentKey
 	});
 }
 
-export function agentPostText(t: Backend, path: string, text: string, key = agentKey) {
+export function agentPostText(
+	t: Backend,
+	path: string,
+	text: string,
+	key: string | null = agentKey
+) {
 	return t.fetch(path, {
 		method: 'POST',
-		headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+		headers: {
+			...(key === null ? {} : { authorization: `Bearer ${key}` }),
+			'content-type': 'application/json'
+		},
 		body: text
 	});
 }
 
-export function agentPost(t: Backend, path: string, body: unknown, key = agentKey) {
+export function agentPost(t: Backend, path: string, body: unknown, key: string | null = agentKey) {
 	return agentPostText(t, path, JSON.stringify(body), key);
 }
 

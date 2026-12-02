@@ -9,6 +9,7 @@ import {
 	type BudgetInputs,
 	type MonthBudget
 } from './budget';
+import { MAX_CENTS } from './input';
 import { publicError } from './publicError';
 
 type CategoryId = Id<'categories'>;
@@ -139,10 +140,24 @@ export function planFunding(
 		}
 	};
 
+	const requireStorable = (result: AppliedOperation, where: string) => {
+		for (const categoryId of namedCategories([result])) {
+			if (Math.abs(assigned.get(categoryId) ?? 0) <= MAX_CENTS) continue;
+			const name = inputs.categories.find((c) => c.id === categoryId)?.name ?? categoryId;
+			throw publicError(
+				'INVALID_INPUT',
+				`${where} would take ${name}'s Assigned past $10 billion. Nothing changed.`
+			);
+		}
+	};
+
 	const before = project();
 	const results: AppliedOperation[] = [];
 	for (const [index, operation] of operations.entries()) {
-		results.push(apply(operation, `operations[${String(index)}]`));
+		const where = `operations[${String(index)}]`;
+		const result = apply(operation, where);
+		requireStorable(result, where);
+		results.push(result);
 	}
 	const after = project();
 	const changedAssigned = new Map(

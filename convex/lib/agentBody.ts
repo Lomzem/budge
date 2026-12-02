@@ -47,7 +47,9 @@ export function oneOf<A extends string, B extends string>(
 	return Result.map(textAt(object[field], `${where}.${field}`), (text) => ({ field, text }));
 }
 
-const MAX_DOLLARS = MAX_CENTS / 100;
+export const MAX_DOLLARS = MAX_CENTS / 100;
+
+export const isWholeCents = (dollars: number) => Math.round(dollars * 100) / 100 === dollars;
 
 export function centsAt(value: unknown, where: string): Parsed<number> {
 	if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -58,9 +60,8 @@ export function centsAt(value: unknown, where: string): Parsed<number> {
 			`${where} must be from -${String(MAX_DOLLARS)} to ${String(MAX_DOLLARS)} dollars.`
 		);
 	}
+	if (!isWholeCents(value)) return problem(`${where} must be whole cents.`);
 	const cents = Math.round(value * 100);
-	const roundTripsThroughCents = cents / 100 === value;
-	if (!roundTripsThroughCents) return problem(`${where} must be whole cents.`);
 	return ok(cents === 0 ? 0 : cents);
 }
 

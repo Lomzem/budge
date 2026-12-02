@@ -122,7 +122,11 @@ describe('approving Transactions through the agent', () => {
 
 	test('counts only the Transactions whose approval changes', async () => {
 		const { t, ids } = await reviewQueue();
+		await t.run(async (ctx) => {
+			await ctx.db.patch('transactions', ids.shop, { approved: undefined });
+		});
 		const start = await storedRows(t);
+		expect(start.transactions.find(({ _id }) => _id === ids.shop)).not.toHaveProperty('approved');
 
 		expect(await approval(t, [ids.shop, ids.reconciled], true)).toMatchObject({ updatedCount: 0 });
 		expect(await approval(t, [ids.coffee], false)).toMatchObject({ updatedCount: 0 });
@@ -141,7 +145,7 @@ describe('approving Transactions through the agent', () => {
 		expect(response.status).toBe(400);
 		expect(response.headers.get('content-type')).toBe('text/plain');
 		expect(await response.text()).toBe(
-			'transactionIds[1] names a Reconciled Transaction, which stays approved.'
+			'transactionIds[1] names a Reconciled Transaction, which cannot be unapproved.'
 		);
 		expect(await storedRows(t)).toEqual(start);
 	});
@@ -229,7 +233,7 @@ describe('a refused approval request', () => {
 			t,
 			'/agent/transactions/approval',
 			body([ids.coffee]),
-			'agent-key-other-not-real'
+			null
 		);
 
 		expect(response.status).toBe(401);

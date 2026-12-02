@@ -29,7 +29,7 @@ interface Managed extends Tree {
 	created: { groups: { id: string; name: string }[]; categories: { id: string; name: string }[] };
 }
 
-function post(t: Backend, text: string, key?: string) {
+function post(t: Backend, text: string, key?: string | null) {
 	return agentPostText(t, '/agent/categories', text, key);
 }
 
@@ -47,6 +47,21 @@ async function treeOf(t: Backend) {
 	const response = await agentGet(t, '/agent/categories');
 	expect(response.status).toBe(200);
 	return (await response.json()) as Tree;
+}
+
+async function systemRows(t: Backend) {
+	return await t.run(async (ctx) => ({
+		groups: (await ctx.db.query('categoryGroups').collect()).filter((g) => g.kind !== 'normal'),
+		categories: (await ctx.db.query('categories').collect()).filter((c) => c.kind !== 'normal')
+	}));
+}
+
+async function budgetRows(t: Backend) {
+	return await t.run(async (ctx) => ({
+		assignments: await ctx.db.query('assignments').collect(),
+		monthlyTotals: await ctx.db.query('monthlyTotals').collect(),
+		transactions: await ctx.db.query('transactions').collect()
+	}));
 }
 
 type Outline = [group: string, hidden: boolean, categories: [name: string, hidden: boolean][]][];
@@ -132,6 +147,23 @@ describe('managing Categories through the agent', () => {
 			readyToAssignId: managed.readyToAssignId,
 			groups: managed.groups
 		});
+	});
+
+	test('refuses a new Group named like Ready to Assign on an empty budget and creates nothing', async () => {
+		const { t } = newBackend();
+
+		const response = await send(t, [{ op: 'createGroup', name: 'ready to assign' }]);
+
+		expect(response.status).toBe(400);
+		expect(await response.text()).toBe(
+			"operations[0].name: ready to assign is already a Category Group's name."
+		);
+		expect(
+			await t.run(async (ctx) => ({
+				groups: await ctx.db.query('categoryGroups').collect(),
+				categories: await ctx.db.query('categories').collect()
+			}))
+		).toEqual({ groups: [], categories: [] });
 	});
 
 	test('renames, moves, hides, and removes existing Groups and Categories by ID', async () => {
@@ -319,12 +351,14 @@ describe('a refused Category batch', () => {
 		async (_, operations, message) => {
 			const ids = await household();
 			const before = await treeOf(ids.t);
+			const systemBefore = await systemRows(ids.t);
 
 			const response = await send(ids.t, operations(ids));
 
 			expect(response.status).toBe(400);
 			expect(await response.text()).toContain(message);
 			expect(await treeOf(ids.t)).toEqual(before);
+			expect(await systemRows(ids.t)).toEqual(systemBefore);
 		}
 	);
 
@@ -355,8 +389,14 @@ describe('a refused Category batch', () => {
 		]
 	])('keeps none of the earlier writes when it fails at %s', async (_, failing, message) => {
 		const ids = await household();
-		const { t, groups, categories } = ids;
+		const { t, owner, groups, categories } = ids;
+		await owner.mutation(api.budget.setAssigned, {
+			month: '2026-08',
+			categoryId: categories.Groceries,
+			amount: 15_000
+		});
 		const before = await treeOf(t);
+		const rowsBefore = await budgetRows(t);
 
 		const response = await send(t, [
 			{ op: 'createGroup', name: 'Fresh' },
@@ -370,10 +410,10 @@ describe('a refused Category batch', () => {
 		expect(response.headers.get('content-type')).toBe('text/plain');
 		expect(await response.text()).toBe(message);
 		expect(await treeOf(t)).toEqual(before);
-		expect(await categoryOfTransaction(t, 'Corner Grocer')).toEqual({
-			id: categories.Groceries,
-			name: 'Groceries'
-		});
+		expect(await budgetRows(t)).toEqual(rowsBefore);
+		expect(rowsBefore.assignments).toEqual([
+			expect.objectContaining({ categoryId: categories.Groceries, amount: 15_000 })
+		]);
 	});
 });
 
@@ -531,7 +571,7 @@ describe('a malformed Category batch', () => {
 	test('refuses a request without the Agent Key', async () => {
 		const { t } = await household();
 
-		const response = await post(t, operations({ op: 'createGroup', name: 'A' }), 'agent-key-other');
+		const response = await post(t, operations({ op: 'createGroup', name: 'A' }), null);
 
 		expect(response.status).toBe(401);
 		expect(await response.text()).toBe('');

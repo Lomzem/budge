@@ -393,6 +393,10 @@ describe('applying a Categorization Proposal', () => {
 	test.each([
 		['a new Group named like a Category Group', { newGroups: ['everyday'] }],
 		[
+			'a new Group and a new Category that share a name',
+			{ newGroups: ['Fresh'], newCategories: [{ name: 'fresh', newGroup: 'Fresh' }] }
+		],
+		[
 			'a new Category named like a Category',
 			{ newCategories: [{ name: 'DINING', groupId: '$EVERYDAY' }] }
 		],

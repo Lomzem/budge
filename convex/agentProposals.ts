@@ -16,7 +16,7 @@ import {
 	type ProposedTransferSide,
 	type TransferOutcome
 } from './lib/agentProposal';
-import { insertCategory, insertGroup } from './lib/categories';
+import { insertCategory, insertGroup, nameTakenIn } from './lib/categories';
 import { categoriesCutoverUndoNeeds } from './lib/laterCutover';
 import { publicError } from './lib/publicError';
 import { readCutoverDate } from './lib/settings';
@@ -143,19 +143,6 @@ async function resolveNewCategory(
 		};
 	}
 	return { name: category.name, group: { groupId: group._id } };
-}
-
-async function nameClash(ctx: MutationCtx, names: readonly string[]): Promise<Refusal | null> {
-	const proposed = new Map(names.map((name) => [name.toLowerCase(), name]));
-	for await (const group of ctx.db.query('categoryGroups')) {
-		const name = proposed.get(group.name.toLowerCase());
-		if (name !== undefined) return { refused: `${name} is already a Category Group's name.` };
-	}
-	for await (const category of ctx.db.query('categories')) {
-		const name = proposed.get(category.name.toLowerCase());
-		if (name !== undefined) return { refused: `${name} is already a Category's name.` };
-	}
-	return null;
 }
 
 async function createNamed(
@@ -344,11 +331,11 @@ async function resolveAll(
 		if ('refused' in answer) return answer;
 		newCategories.push(answer);
 	}
-	const clash = await nameClash(ctx, [
+	const taken = await nameTakenIn(ctx, [
 		...proposal.newGroups,
 		...proposal.newCategories.map((category) => category.name)
 	]);
-	return clash ?? { changes, transfers, newCategories };
+	return taken === null ? { changes, transfers, newCategories } : { refused: taken };
 }
 
 export const apply = internalMutation({

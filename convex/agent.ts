@@ -148,16 +148,26 @@ async function boundedText(request: Request) {
 
 type HttpCtx = Parameters<Parameters<typeof httpAction>[0]>[0];
 
-function agentRoute(
-	answer: (ctx: HttpCtx, query: URLSearchParams, request: Request) => Promise<Response>
-) {
+function withAgentKey(answer: (ctx: HttpCtx, request: Request) => Promise<Response>) {
 	return httpAction(async (ctx, request) => {
 		const admitted = await admitsAgentKey(
 			request.headers.get('authorization'),
 			env.BUDGE_AGENT_KEY_SHA256
 		);
 		if (!admitted) return new Response(null, { status: 401 });
-		return await answer(ctx, new URL(request.url).searchParams, request);
+		return await answer(ctx, request);
+	});
+}
+
+function agentRoute(answer: (ctx: HttpCtx, query: URLSearchParams) => Promise<Response>) {
+	return withAgentKey(async (ctx, request) => await answer(ctx, new URL(request.url).searchParams));
+}
+
+function agentPostRoute(answer: (ctx: HttpCtx, body: string) => Promise<Response>) {
+	return withAgentKey(async (ctx, request) => {
+		const body = await boundedText(request);
+		if (body === null) return tooLarge();
+		return await answer(ctx, body);
 	});
 }
 
@@ -206,19 +216,18 @@ function writeFailure(error: unknown): AgentWriteRefused | AgentWriteFailed {
 }
 
 function atomicWriteRoute<Answer>(write: AgentWrite<Answer>, wire: (answer: Answer) => unknown) {
-	return agentRoute(async (ctx, _query, request) => {
-		const body = await boundedText(request);
-		if (body === null) return tooLarge();
-		return await Effect.runPromise(
-			Effect.tryPromise({
-				try: () => ctx.runMutation(write, { body }),
-				catch: writeFailure
-			}).pipe(
-				Effect.map((answer) => json(wire(answer))),
-				Effect.catchTag('AgentWriteRefused', (refusal) => Effect.succeed(refuse(refusal)))
+	return agentPostRoute(
+		async (ctx, body) =>
+			await Effect.runPromise(
+				Effect.tryPromise({
+					try: () => ctx.runMutation(write, { body }),
+					catch: writeFailure
+				}).pipe(
+					Effect.map((answer) => json(wire(answer))),
+					Effect.catchTag('AgentWriteRefused', (refusal) => Effect.succeed(refuse(refusal)))
+				)
 			)
-		);
-	});
+	);
 }
 
 export const manageCategoriesRoute: PublicHttpAction = atomicWriteRoute(
@@ -241,17 +250,13 @@ export const approveTransactionsRoute: PublicHttpAction = atomicWriteRoute(
 	(answer: Approval) => answer
 );
 
-export const applyProposalRoute = agentRoute(async (ctx, _query, request) => {
-	const body = await boundedText(request);
-	if (body === null) return tooLarge();
+export const applyProposalRoute = agentPostRoute(async (ctx, body) => {
 	const answer: ApplyAnswer = await ctx.runMutation(internal.agentProposals.apply, { body });
 	if ('refused' in answer) return refuse(answer);
 	return json(answer);
 });
 
-export const undoProposalRoute = agentRoute(async (ctx, _query, request) => {
-	const body = await boundedText(request);
-	if (body === null) return tooLarge();
+export const undoProposalRoute = agentPostRoute(async (ctx, body) => {
 	const answer: UndoAnswer = await ctx.runMutation(internal.agentProposals.undo, { body });
 	if ('refused' in answer) return refuse(answer);
 	return json(answer);

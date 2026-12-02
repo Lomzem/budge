@@ -155,6 +155,15 @@ function duplicateIn(names: readonly string[], what: string): string | undefined
 	return undefined;
 }
 
+function groupAndCategoryShareIn(
+	newGroups: readonly string[],
+	categoryNames: readonly string[]
+): string | undefined {
+	const groups = new Set(newGroups.map((name) => name.toLowerCase()));
+	const shared = categoryNames.find((name) => groups.has(name.toLowerCase()));
+	return shared === undefined ? undefined : `newGroups and newCategories both list ${shared}.`;
+}
+
 function unlistedIn(
 	names: readonly (string | undefined)[],
 	listed: readonly string[],
@@ -190,6 +199,7 @@ function inconsistencyIn({ newGroups, newCategories, changes, transfers }: Omit<
 	return (
 		duplicateIn(newGroups, 'newGroups') ??
 		duplicateIn(categoryNames, 'newCategories') ??
+		groupAndCategoryShareIn(newGroups, categoryNames) ??
 		duplicateIn(
 			changes.map(({ transactionId, line }) =>
 				line === undefined ? transactionId : `${transactionId} line ${String(line)}`

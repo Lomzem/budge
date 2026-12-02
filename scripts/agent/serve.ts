@@ -9,6 +9,7 @@ import {
 	MAX_TARGETS,
 	MIN_BATCH_ITEMS
 } from '../../convex/lib/agentLimits';
+import { isWholeCents, MAX_DOLLARS } from '../../convex/lib/agentBody';
 import { NEW_NAME_LIMIT, PROPOSAL_CHANGE_LIMIT, PROPOSAL_ID } from '../../convex/lib/agentProposal';
 import { TRANSACTIONS_LIMIT } from '../../convex/lib/agentQuery';
 import { MAX_REPEAT_MONTHS } from '../../src/lib/domain/budget';
@@ -70,6 +71,7 @@ async function readBudge(path: string, parameters: Parameters) {
 }
 
 const readOnly = { readOnlyHint: true, openWorldHint: false };
+const noArguments = z.strictObject({});
 
 const isoMonth = z.string().regex(/^\d{4}-\d{2}$/);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -90,7 +92,7 @@ const APPLY_DESCRIPTION = [
 	'Sending the same id again answers with the first result and changes nothing, so retry with the same id after a failure.'
 ].join(' ');
 
-const transferSide = z.object({
+const transferSide = z.strictObject({
 	transactionId: z.string(),
 	revision: z.string().describe('revision returned by budge_transactions')
 });
@@ -110,32 +112,32 @@ const newGroup = z.string().describe('name of a Group created earlier in this ba
 const position = z.number().int().min(0).describe('position among siblings, from 0');
 
 const categoryOperation = z.discriminatedUnion('op', [
-	z.object({ op: z.literal('createGroup'), name: z.string() }),
-	z.object({ op: z.literal('renameGroup'), groupId, name: z.string() }),
-	z.object({ op: z.literal('moveGroup'), groupId, index: position }),
-	z.object({ op: z.literal('setGroupHidden'), groupId, hidden: z.boolean() }),
-	z.object({
+	z.strictObject({ op: z.literal('createGroup'), name: z.string() }),
+	z.strictObject({ op: z.literal('renameGroup'), groupId, name: z.string() }),
+	z.strictObject({ op: z.literal('moveGroup'), groupId, index: position }),
+	z.strictObject({ op: z.literal('setGroupHidden'), groupId, hidden: z.boolean() }),
+	z.strictObject({
 		op: z.literal('removeGroup'),
 		groupId,
 		destinationGroupId: groupId.optional().describe('where its Categories go'),
 		destinationNewGroup: newGroup.optional().describe('where its Categories go')
 	}),
-	z.object({
+	z.strictObject({
 		op: z.literal('createCategory'),
 		name: z.string(),
 		groupId: groupId.optional(),
 		newGroup: newGroup.optional()
 	}),
-	z.object({ op: z.literal('renameCategory'), categoryId, name: z.string() }),
-	z.object({
+	z.strictObject({ op: z.literal('renameCategory'), categoryId, name: z.string() }),
+	z.strictObject({
 		op: z.literal('moveCategory'),
 		categoryId,
 		groupId: groupId.optional(),
 		newGroup: newGroup.optional(),
 		index: position.optional()
 	}),
-	z.object({ op: z.literal('setCategoryHidden'), categoryId, hidden: z.boolean() }),
-	z.object({
+	z.strictObject({ op: z.literal('setCategoryHidden'), categoryId, hidden: z.boolean() }),
+	z.strictObject({
 		op: z.literal('removeCategory'),
 		categoryId,
 		destinationId: categoryId.optional().describe('the Category that takes its history'),
@@ -153,7 +155,12 @@ const SET_TARGETS_DESCRIPTION = [
 	'Answers with each Category and its Target in dollars, matching target.definition in budge_budget_month.'
 ].join(' ');
 
-const dollars = z.number().positive().describe('dollars, at most two decimal places');
+const signedDollars = z
+	.number()
+	.min(-MAX_DOLLARS)
+	.max(MAX_DOLLARS)
+	.refine(isWholeCents, 'Amounts must be whole cents.');
+const dollars = signedDollars.positive().describe('dollars, at most two decimal places');
 
 const ASSIGN_MONEY_DESCRIPTION = [
 	'Assign money in one month in one atomic batch. Budge applies the operations in order, so a later cover or assignNeeded sees the earlier ones. If any operation is refused, Budge changes nothing and answers with the refused operation and why.',
@@ -164,42 +171,42 @@ const ASSIGN_MONEY_DESCRIPTION = [
 ].join(' ');
 
 const assignOperation = z.discriminatedUnion('op', [
-	z.object({
+	z.strictObject({
 		op: z.literal('setAssigned'),
 		categoryId,
-		amount: z.number().describe('the new Assigned in dollars; 0 or negative releases money')
+		amount: signedDollars.describe('the new Assigned in dollars; 0 or negative releases money')
 	}),
-	z.object({
+	z.strictObject({
 		op: z.literal('moveMoney'),
 		fromCategoryId: categoryId,
 		toCategoryId: categoryId,
 		amount: dollars
 	}),
-	z.object({
+	z.strictObject({
 		op: z.literal('cover'),
 		categoryId: categoryId.describe('the overspent Category'),
 		fromCategoryId: categoryId
 			.optional()
 			.describe('the Category that gives the money; omit to use Ready to Assign')
 	}),
-	z.object({ op: z.literal('assignNeeded'), categoryId })
+	z.strictObject({ op: z.literal('assignNeeded'), categoryId })
 ]);
 
 const APPROVE_DESCRIPTION = [
 	'Approve or unapprove Transactions in one atomic batch: approved true approves them, false returns them to Unapproved.',
 	'Budge changes only approval. Category, Payee, memo, amount, date, Cleared, Remembered Categories, and Bank Changes stay as they are.',
-	'Reconciled Transactions stay approved: a batch that unapproves one changes nothing. List each Transaction once.',
+	'Reconciled Transactions cannot be unapproved: a batch that unapproves one changes nothing. List each Transaction once.',
 	'Answers with updatedCount, the number of Transactions whose approval changed; Transactions that already had it do not count.'
 ].join(' ');
 
 const target = z.discriminatedUnion('kind', [
-	z.object({
+	z.strictObject({
 		kind: z.literal('monthly'),
 		amount: dollars,
 		mode: z.enum(['refill', 'setAside']),
 		dueDay: z.number().int().min(1).max(31).optional().describe('day of the month it is due')
 	}),
-	z.object({
+	z.strictObject({
 		kind: z.literal('byDate'),
 		amount: dollars,
 		firstDate: isoDate.describe('YYYY-MM-DD the amount is due'),
@@ -219,9 +226,9 @@ function registerBudgetTools(server: McpServer) {
 		{
 			title: 'Manage Budge Categories',
 			description: MANAGE_CATEGORIES_DESCRIPTION,
-			inputSchema: {
+			inputSchema: z.strictObject({
 				operations: z.array(categoryOperation).min(MIN_BATCH_ITEMS).max(MAX_CATEGORY_OPERATIONS)
-			},
+			}),
 			annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false }
 		},
 		async ({ operations }) => await callBudge('/agent/categories', { body: { operations } })
@@ -232,12 +239,14 @@ function registerBudgetTools(server: McpServer) {
 		{
 			title: 'Set Budge Targets',
 			description: SET_TARGETS_DESCRIPTION,
-			inputSchema: {
+			inputSchema: z.strictObject({
 				targets: z
-					.array(z.object({ categoryId, target: target.nullable().describe('null clears it') }))
+					.array(
+						z.strictObject({ categoryId, target: target.nullable().describe('null clears it') })
+					)
 					.min(MIN_BATCH_ITEMS)
 					.max(MAX_TARGETS)
-			},
+			}),
 			annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false }
 		},
 		async ({ targets }) => await callBudge('/agent/targets', { body: { targets } })
@@ -248,11 +257,11 @@ function registerBudgetTools(server: McpServer) {
 		{
 			title: 'Assign Budge money',
 			description: ASSIGN_MONEY_DESCRIPTION,
-			inputSchema: {
+			inputSchema: z.strictObject({
 				month: isoMonth.describe('YYYY-MM'),
 				today: isoDate.optional().describe("the owner's local date, YYYY-MM-DD; defaults to today"),
 				operations: z.array(assignOperation).min(MIN_BATCH_ITEMS).max(MAX_ASSIGN_OPERATIONS)
-			},
+			}),
 			annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false }
 		},
 		async ({ month, today, operations }) =>
@@ -266,10 +275,10 @@ function registerBudgetTools(server: McpServer) {
 		{
 			title: 'Approve Budge Transactions',
 			description: APPROVE_DESCRIPTION,
-			inputSchema: {
+			inputSchema: z.strictObject({
 				transactionIds: z.array(z.string()).min(MIN_BATCH_ITEMS).max(MAX_APPROVAL_TRANSACTIONS),
 				approved: z.boolean().describe('true approves; false unapproves')
-			},
+			}),
 			annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false }
 		},
 		async ({ transactionIds, approved }) =>
@@ -283,7 +292,7 @@ function registerProposalTools(server: McpServer) {
 		{
 			title: 'Apply a Budge Categorization Proposal',
 			description: APPLY_DESCRIPTION,
-			inputSchema: {
+			inputSchema: z.strictObject({
 				id: proposalId,
 				newGroups: z
 					.array(z.string())
@@ -292,7 +301,7 @@ function registerProposalTools(server: McpServer) {
 					.describe('new Category Group names'),
 				newCategories: z
 					.array(
-						z.object({
+						z.strictObject({
 							name: z.string(),
 							groupId: z.string().optional().describe('an existing Category Group'),
 							newGroup: z.string().optional().describe('a name from newGroups')
@@ -302,7 +311,7 @@ function registerProposalTools(server: McpServer) {
 					.optional(),
 				changes: z
 					.array(
-						z.object({
+						z.strictObject({
 							transactionId: z.string(),
 							line: z.number().int().min(0).optional().describe('split line position, from 0'),
 							fromCategoryId: z.string().nullable(),
@@ -314,7 +323,7 @@ function registerProposalTools(server: McpServer) {
 					.optional(),
 				transfers: z
 					.array(
-						z.object({
+						z.strictObject({
 							first: transferSide.describe(
 								'imported Transaction whose date and memo the Transfer keeps'
 							),
@@ -324,7 +333,7 @@ function registerProposalTools(server: McpServer) {
 					.max(PROPOSAL_CHANGE_LIMIT)
 					.optional()
 					.describe('pairs of imported Transactions to link as Transfers')
-			},
+			}),
 			annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false }
 		},
 		async (proposal) => await callBudge('/agent/proposals', { body: proposal })
@@ -336,7 +345,7 @@ function registerProposalTools(server: McpServer) {
 			title: 'Undo a Budge Categorization Proposal',
 			description:
 				"Undo an applied Categorization Proposal. Budge restores only the Transactions that still have the Category the proposal gave them and the linked Transfer pairs whose sides still match the applied result; it keeps the owner's later changes and reports them in keptTransactionIds. It removes the new Categories and Category Groups the proposal added unless something now uses them. Undoing the same id again answers with the first result.",
-			inputSchema: { id: proposalId },
+			inputSchema: z.strictObject({ id: proposalId }),
 			annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false }
 		},
 		async ({ id }) => await callBudge('/agent/proposals/undo', { body: { id } })
@@ -348,13 +357,14 @@ function registerProposalTools(server: McpServer) {
 			title: 'Budge Categorization Proposals',
 			description:
 				'The 20 most recent applied Categorization Proposals, newest first, with when each was applied, how many changes it applied and refused, and whether it was undone. Use it to find the id of a proposal to undo.',
+			inputSchema: noArguments,
 			annotations: readOnly
 		},
 		async () => await readBudge('/agent/proposals', {})
 	);
 }
 
-export function serveAgentTools() {
+export function agentToolServer() {
 	const server = new McpServer({ name: 'budge', version: '1.0.0' });
 
 	server.registerTool(
@@ -362,7 +372,9 @@ export function serveAgentTools() {
 		{
 			title: 'Budge budget month',
 			description: `The owner's budget for one month: Ready to Assign (with its Category id for inflows), each Category Group and Category with Assigned, Activity, Available, and Target, hidden Categories, Overspending, and upcoming Targets. ${MONEY_NOTE}`,
-			inputSchema: { month: isoMonth.optional().describe('YYYY-MM; defaults to this month') },
+			inputSchema: z.strictObject({
+				month: isoMonth.optional().describe('YYYY-MM; defaults to this month')
+			}),
 			annotations: readOnly
 		},
 		async ({ month }) =>
@@ -378,6 +390,7 @@ export function serveAgentTools() {
 			title: 'Budge Categories',
 			description:
 				"The owner's Category Groups and their Categories in Budget order, including hidden and empty Groups. Each has id, name, hidden, and position (its order among its siblings, from 0). hidden is each item's own flag; a hidden Group also hides its Categories. readyToAssignId is the Ready to Assign Category, or null before the budget has one.",
+			inputSchema: noArguments,
 			annotations: readOnly
 		},
 		async () => await readBudge('/agent/categories', {})
@@ -388,6 +401,7 @@ export function serveAgentTools() {
 		{
 			title: 'Budge Accounts',
 			description: `The owner's Accounts with kind (cash or creditCard), balance, and last Reconciliation date. ${MONEY_NOTE}`,
+			inputSchema: noArguments,
 			annotations: readOnly
 		},
 		async () => await readBudge('/agent/accounts', {})
@@ -398,7 +412,7 @@ export function serveAgentTools() {
 		{
 			title: 'Budge Transactions',
 			description: `One page of the owner's Transactions, newest first (best matches first when you pass search). Each row has id, revision, date, kind (normal, split, transfer, startingBalance), Account, Payee, Category, amount, memo, cleared, reconciled, approved, split lines, transfer Account, and Bank Text. Pass nextCursor back as cursor for the next page. ${MONEY_NOTE}`,
-			inputSchema: {
+			inputSchema: z.strictObject({
 				from: isoDate.optional().describe('first date, YYYY-MM-DD'),
 				to: isoDate.optional().describe('last date, YYYY-MM-DD'),
 				accountId: z.string().optional(),
@@ -418,7 +432,7 @@ export function serveAgentTools() {
 					.optional()
 					.describe('rows per page, default 50'),
 				cursor: z.string().optional()
-			},
+			}),
 			annotations: readOnly
 		},
 		async (filters) => await readBudge('/agent/transactions', filters)
@@ -427,5 +441,9 @@ export function serveAgentTools() {
 	registerBudgetTools(server);
 	registerProposalTools(server);
 
-	return server.connect(new StdioServerTransport());
+	return server;
+}
+
+export function serveAgentTools() {
+	return agentToolServer().connect(new StdioServerTransport());
 }

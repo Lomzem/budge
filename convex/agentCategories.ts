@@ -9,6 +9,7 @@ import {
 	mergeCategory,
 	moveCategory,
 	moveCategoryGroup,
+	nameTakenIn,
 	readCategoryTree,
 	removeCategoryGroup
 } from './lib/categories';
@@ -110,16 +111,8 @@ async function requireNameNoOtherItemHas(
 	where: string,
 	self?: Id<'categoryGroups'> | Id<'categories'>
 ) {
-	for await (const group of ctx.db.query('categoryGroups')) {
-		if (group._id !== self && sameName(group.name, name)) {
-			throw publicError('INVALID_INPUT', `${where}: ${name} is already a Category Group's name.`);
-		}
-	}
-	for await (const category of ctx.db.query('categories')) {
-		if (category._id !== self && sameName(category.name, name)) {
-			throw publicError('INVALID_INPUT', `${where}: ${name} is already a Category's name.`);
-		}
-	}
+	const taken = await nameTakenIn(ctx, [name], self);
+	if (taken !== null) throw publicError('INVALID_INPUT', `${where}: ${taken}`);
 }
 
 async function removeGroup(

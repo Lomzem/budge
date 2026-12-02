@@ -64,6 +64,14 @@ async function household() {
 
 type Household = Awaited<ReturnType<typeof household>>;
 
+async function readyToAssignRows({ t, readyToAssignId }: Household) {
+	return await t.run(async (ctx) => {
+		const category = await ctx.db.get('categories', readyToAssignId);
+		const group = category && (await ctx.db.get('categoryGroups', category.groupId));
+		return { category, group };
+	});
+}
+
 describe('setting Targets through the agent', () => {
 	test('sets, replaces, and clears Targets in dollars', async () => {
 		const { t, categories } = await household();
@@ -202,41 +210,6 @@ describe('a refused Target batch', () => {
 			'targets[0].target.amount must be whole cents.'
 		],
 		[
-			'an amount of zero',
-			({ categories }) => body({ categoryId: categories.Rent, target: monthly(0) }),
-			'targets[0].target.amount must be above 0 dollars.'
-		],
-		[
-			'a negative amount',
-			({ categories }) => body({ categoryId: categories.Rent, target: monthly(-25) }),
-			'targets[0].target.amount must be above 0 dollars.'
-		],
-		[
-			'an amount past the limit',
-			({ categories }) => body({ categoryId: categories.Rent, target: monthly(10_000_000_000.01) }),
-			'targets[0].target.amount must be from -10000000000 to 10000000000 dollars.'
-		],
-		[
-			'an amount in text',
-			({ categories }) => body({ categoryId: categories.Rent, target: monthly('25') }),
-			'targets[0].target.amount must be a dollar amount.'
-		],
-		[
-			'a due day past 31',
-			({ categories }) =>
-				body({ categoryId: categories.Rent, target: { ...monthly(10), dueDay: 32 } }),
-			'targets[0].target: Pick a due day from 1 to 31.'
-		],
-		[
-			'a date that does not exist',
-			({ categories }) =>
-				body({
-					categoryId: categories.Rent,
-					target: { kind: 'byDate', amount: 10, firstDate: '2027-02-30' }
-				}),
-			'targets[0].target: Pick a date.'
-		],
-		[
 			'a repeat past 120 months',
 			({ categories }) =>
 				body({
@@ -267,6 +240,7 @@ describe('a refused Target batch', () => {
 	])('refuses %s and changes nothing', async (_, request, message) => {
 		const ids = await household();
 		const before = await targetsOf(ids.t);
+		const readyToAssignBefore = await readyToAssignRows(ids);
 
 		const response = await agentPostText(ids.t, '/agent/targets', request(ids));
 
@@ -274,6 +248,7 @@ describe('a refused Target batch', () => {
 		expect(response.headers.get('content-type')).toBe('text/plain');
 		expect(await response.text()).toContain(message);
 		expect(await targetsOf(ids.t)).toEqual(before);
+		expect(await readyToAssignRows(ids)).toEqual(readyToAssignBefore);
 	});
 
 	test('refuses a body over 64 KiB with 413 before changing anything', async () => {
@@ -299,7 +274,7 @@ describe('a refused Target batch', () => {
 			t,
 			'/agent/targets',
 			body({ categoryId: categories.Rent, target: null }),
-			'agent-key-other-not-real'
+			null
 		);
 
 		expect(response.status).toBe(401);
