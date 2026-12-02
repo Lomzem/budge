@@ -15,6 +15,8 @@ import type {
 } from "convex/server";
 import type * as accounts from "../accounts.js";
 import type * as agent from "../agent.js";
+import type * as agentApprovals from "../agentApprovals.js";
+import type * as agentBudget from "../agentBudget.js";
 import type * as agentCategories from "../agentCategories.js";
 import type * as agentProposals from "../agentProposals.js";
 import type * as agentTargets from "../agentTargets.js";
@@ -34,6 +36,8 @@ import type * as lib_agentLimits from "../lib/agentLimits.js";
 import type * as lib_agentProposal from "../lib/agentProposal.js";
 import type * as lib_agentQuery from "../lib/agentQuery.js";
 import type * as lib_agentWire from "../lib/agentWire.js";
+import type * as lib_assignMoney from "../lib/assignMoney.js";
+import type * as lib_assignOperations from "../lib/assignOperations.js";
 import type * as lib_bankChanges from "../lib/bankChanges.js";
 import type * as lib_budget from "../lib/budget.js";
 import type * as lib_categories from "../lib/categories.js";
@@ -78,6 +82,8 @@ import type * as transactions from "../transactions.js";
 declare const fullApi: ApiFromModules<{
   accounts: typeof accounts;
   agent: typeof agent;
+  agentApprovals: typeof agentApprovals;
+  agentBudget: typeof agentBudget;
   agentCategories: typeof agentCategories;
   agentProposals: typeof agentProposals;
   agentTargets: typeof agentTargets;
@@ -97,6 +103,8 @@ declare const fullApi: ApiFromModules<{
   "lib/agentProposal": typeof lib_agentProposal;
   "lib/agentQuery": typeof lib_agentQuery;
   "lib/agentWire": typeof lib_agentWire;
+  "lib/assignMoney": typeof lib_assignMoney;
+  "lib/assignOperations": typeof lib_assignOperations;
   "lib/bankChanges": typeof lib_bankChanges;
   "lib/budget": typeof lib_budget;
   "lib/categories": typeof lib_categories;

@@ -3,6 +3,7 @@ import type { Infer } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
 import type { accountRows } from '../accounts';
 import type { agentTransactionPage } from '../agent';
+import type { AssignedMoney } from '../agentBudget';
 import type { budgetMonth } from '../budget';
 import type { categoryTree } from './categories';
 import type { StoredTarget } from './targets';
@@ -97,6 +98,24 @@ export function targetsForAgent({
 		targets: targets.map(({ categoryId, target }) => ({
 			categoryId,
 			target: target && targetForAgent(target)
+		}))
+	};
+}
+
+export function assignedMoneyForAgent({
+	month,
+	readyToAssign,
+	results,
+	updatedCategories
+}: AssignedMoney) {
+	return {
+		month,
+		readyToAssign: dollars(readyToAssign),
+		results: results.map((result) => ({ ...result, amount: dollars(result.amount) })),
+		updatedCategories: updatedCategories.map(({ categoryId, assigned, available }) => ({
+			categoryId,
+			assigned: dollars(assigned),
+			available: dollars(available)
 		}))
 	};
 }

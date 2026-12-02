@@ -3,6 +3,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 
 import {
+	MAX_APPROVAL_TRANSACTIONS,
+	MAX_ASSIGN_OPERATIONS,
 	MAX_CATEGORY_OPERATIONS,
 	MAX_TARGETS,
 	MIN_BATCH_ITEMS
@@ -78,12 +80,12 @@ const proposalId = z
 	.describe('an ID you choose for this proposal: letters, digits, and . _ : -');
 
 const APPLY_DESCRIPTION = [
-	'Apply a Categorization Proposal the owner approved. Call it only after you showed the owner every change and Transfer link in chat and the owner said yes to it; never apply anything the owner has not seen.',
-	'Propose only changes you are sure of. List Transactions you are unsure of as questions to the owner instead of guessing.',
+	'Recategorize Transactions and link imported Transfers in one Categorization Proposal that budge_undo_proposal can undo.',
+	'Include only changes you are sure of. Leave out Transactions you are unsure of and ask the owner about them instead of guessing.',
 	'Each item in changes names a Transaction, the Category you read for it (fromCategoryId, null when it had none), and either an existing toCategoryId or a toNewCategory listed in newCategories. Inflows (positive amounts) may target Ready to Assign using readyToAssign.id from budge_budget_month; outflows cannot. For a split Transaction, give line: the position of the split line in the splits you read, counting from 0.',
 	`Each item in transfers links two imported Transactions (such as a card payment) as one Transfer, naming first and second with each side’s transactionId and revision from budge_transactions. Both sides must be imported Transactions (each with a Bank Row) in different Accounts (at least one Cash Account; card payments move money out of a Cash Account) with opposite amounts within ${String(MATCH_WINDOW_DAYS)} days, and neither may already be a Transfer, Split, or Starting Balance. The linked Transfer takes first’s date and memo and keeps both Accounts’ balances, Cleared status, approval, and Bank Rows.`,
 	`Prefer existing Categories. A new Category or Category Group whose name matches an existing one, ignoring case, refuses the whole proposal. A proposal must list at least one item across changes and transfers, up to ${String(PROPOSAL_CHANGE_LIMIT)} total.`,
-	'Budge never changes Remembered Categories or approval; category changes keep amount, date, Account, Payee, and split amounts as they are.',
+	'Budge never changes Remembered Categories or approval; category changes keep amount, date, Account, Payee, and split amounts as they are. Approve Transactions with budge_approve_transactions.',
 	'Each change answers with an outcome: applied; changed (the Transaction or split line no longer has the Category you read, or no longer exists; read it again); transfer and startingBalance (these take no Category); split (name a line); notAllowed (the target is hidden, in a hidden Group, removed, a Credit Card Payment Category, or Ready to Assign for a non-inflow). Each transfer answers with: applied; changed (either side is gone or changed since read); transfer, startingBalance, or split (either side is one); notEligible (failed Transfer eligibility or second is Reconciled on a different date).',
 	'Sending the same id again answers with the first result and changes nothing, so retry with the same id after a failure.'
 ].join(' ');
@@ -153,6 +155,43 @@ const SET_TARGETS_DESCRIPTION = [
 
 const dollars = z.number().positive().describe('dollars, at most two decimal places');
 
+const ASSIGN_MONEY_DESCRIPTION = [
+	'Assign money in one month in one atomic batch. Budge applies the operations in order, so a later cover or assignNeeded sees the earlier ones. If any operation is refused, Budge changes nothing and answers with the refused operation and why.',
+	'setAssigned sets a Category’s Assigned to amount. moveMoney moves amount from one Category’s Assigned to another’s. cover adds what brings the Category’s Available up to $0, taken from fromCategoryId when given, else from Ready to Assign. assignNeeded adds, from Ready to Assign, what the Category’s Target still needs or what a Credit Card Payment Category leaves uncovered.',
+	'Guardrail: Budge refuses a batch that leaves Ready to Assign below $0, or leaves a Category whose Assigned it changes with Available below $0, unless that amount was already that low before the batch. Moving money between Categories and unassigning stay allowed while Ready to Assign is negative.',
+	'Amounts are dollars with at most two decimal places. Normal and Credit Card Payment Categories take money, hidden ones included; Ready to Assign does not. month is the cutover month or later. today decides which inflows count in Ready to Assign, as in budge_budget_month.',
+	'Answers with Ready to Assign, the amount each operation applied, and the new Assigned and Available of each Category the batch names, in dollars.'
+].join(' ');
+
+const assignOperation = z.discriminatedUnion('op', [
+	z.object({
+		op: z.literal('setAssigned'),
+		categoryId,
+		amount: z.number().describe('the new Assigned in dollars; 0 or negative releases money')
+	}),
+	z.object({
+		op: z.literal('moveMoney'),
+		fromCategoryId: categoryId,
+		toCategoryId: categoryId,
+		amount: dollars
+	}),
+	z.object({
+		op: z.literal('cover'),
+		categoryId: categoryId.describe('the overspent Category'),
+		fromCategoryId: categoryId
+			.optional()
+			.describe('the Category that gives the money; omit to use Ready to Assign')
+	}),
+	z.object({ op: z.literal('assignNeeded'), categoryId })
+]);
+
+const APPROVE_DESCRIPTION = [
+	'Approve or unapprove Transactions in one atomic batch: approved true approves them, false returns them to Unapproved.',
+	'Budge changes only approval. Category, Payee, memo, amount, date, Cleared, Remembered Categories, and Bank Changes stay as they are.',
+	'Reconciled Transactions stay approved: a batch that unapproves one changes nothing. List each Transaction once.',
+	'Answers with updatedCount, the number of Transactions whose approval changed; Transactions that already had it do not count.'
+].join(' ');
+
 const target = z.discriminatedUnion('kind', [
 	z.object({
 		kind: z.literal('monthly'),
@@ -174,7 +213,7 @@ const target = z.discriminatedUnion('kind', [
 	})
 ]);
 
-function registerCategoryTools(server: McpServer) {
+function registerBudgetTools(server: McpServer) {
 	server.registerTool(
 		'budge_manage_categories',
 		{
@@ -202,6 +241,39 @@ function registerCategoryTools(server: McpServer) {
 			annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false }
 		},
 		async ({ targets }) => await callBudge('/agent/targets', { body: { targets } })
+	);
+
+	server.registerTool(
+		'budge_assign_money',
+		{
+			title: 'Assign Budge money',
+			description: ASSIGN_MONEY_DESCRIPTION,
+			inputSchema: {
+				month: isoMonth.describe('YYYY-MM'),
+				today: isoDate.optional().describe("the owner's local date, YYYY-MM-DD; defaults to today"),
+				operations: z.array(assignOperation).min(MIN_BATCH_ITEMS).max(MAX_ASSIGN_OPERATIONS)
+			},
+			annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false }
+		},
+		async ({ month, today, operations }) =>
+			await callBudge('/agent/budget/assign', {
+				body: { month, today: today ?? localDate(), operations }
+			})
+	);
+
+	server.registerTool(
+		'budge_approve_transactions',
+		{
+			title: 'Approve Budge Transactions',
+			description: APPROVE_DESCRIPTION,
+			inputSchema: {
+				transactionIds: z.array(z.string()).min(MIN_BATCH_ITEMS).max(MAX_APPROVAL_TRANSACTIONS),
+				approved: z.boolean().describe('true approves; false unapproves')
+			},
+			annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false }
+		},
+		async ({ transactionIds, approved }) =>
+			await callBudge('/agent/transactions/approval', { body: { transactionIds, approved } })
 	);
 }
 
@@ -263,7 +335,7 @@ function registerProposalTools(server: McpServer) {
 		{
 			title: 'Undo a Budge Categorization Proposal',
 			description:
-				"Undo an applied Categorization Proposal when the owner asks. Budge restores only the Transactions that still have the Category the proposal gave them and the linked Transfer pairs whose sides still match the applied result; it keeps the owner's later changes and reports them in keptTransactionIds. It removes the new Categories and Category Groups the proposal added unless something now uses them. Undoing the same id again answers with the first result.",
+				"Undo an applied Categorization Proposal. Budge restores only the Transactions that still have the Category the proposal gave them and the linked Transfer pairs whose sides still match the applied result; it keeps the owner's later changes and reports them in keptTransactionIds. It removes the new Categories and Category Groups the proposal added unless something now uses them. Undoing the same id again answers with the first result.",
 			inputSchema: { id: proposalId },
 			annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false }
 		},
@@ -275,7 +347,7 @@ function registerProposalTools(server: McpServer) {
 		{
 			title: 'Budge Categorization Proposals',
 			description:
-				'The 20 most recent applied Categorization Proposals, newest first, with when each was applied, how many changes it applied and refused, and whether it was undone. Use it to find the id of a proposal the owner wants to undo.',
+				'The 20 most recent applied Categorization Proposals, newest first, with when each was applied, how many changes it applied and refused, and whether it was undone. Use it to find the id of a proposal to undo.',
 			annotations: readOnly
 		},
 		async () => await readBudge('/agent/proposals', {})
@@ -352,7 +424,7 @@ export function serveAgentTools() {
 		async (filters) => await readBudge('/agent/transactions', filters)
 	);
 
-	registerCategoryTools(server);
+	registerBudgetTools(server);
 	registerProposalTools(server);
 
 	return server.connect(new StdioServerTransport());

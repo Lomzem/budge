@@ -10,6 +10,7 @@ import { internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { env, httpAction, internalQuery, type QueryCtx } from './_generated/server';
 import { accountRows, readAccounts } from './accounts';
+import type { Approval } from './agentApprovals';
 import type { ManagedCategories } from './agentCategories';
 import type { ApplyAnswer, RecentProposals, UndoAnswer } from './agentProposals';
 import { budgetMonth } from './budget';
@@ -24,6 +25,7 @@ import {
 } from './lib/agentQuery';
 import {
 	accountsForAgent,
+	assignedMoneyForAgent,
 	budgetForAgent,
 	categoriesForAgent,
 	targetsForAgent,
@@ -227,6 +229,16 @@ export const manageCategoriesRoute: PublicHttpAction = atomicWriteRoute(
 export const setTargetsRoute: PublicHttpAction = atomicWriteRoute(
 	internal.agentTargets.set,
 	targetsForAgent
+);
+
+export const assignMoneyRoute: PublicHttpAction = atomicWriteRoute(
+	internal.agentBudget.assign,
+	assignedMoneyForAgent
+);
+
+export const approveTransactionsRoute: PublicHttpAction = atomicWriteRoute(
+	internal.agentApprovals.set,
+	(answer: Approval) => answer
 );
 
 export const applyProposalRoute = agentRoute(async (ctx, _query, request) => {

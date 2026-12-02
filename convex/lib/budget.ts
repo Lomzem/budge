@@ -83,16 +83,23 @@ export async function readBudget(ctx: QueryCtx, month: string, today: string) {
 	return computeBudget(await readBudgetInput(ctx, month, today));
 }
 
-type CategoryBudget = Awaited<ReturnType<typeof readBudget>>['hidden'][number];
+export type MonthBudget = Awaited<ReturnType<typeof readBudget>>;
+type CategoryBudget = MonthBudget['hidden'][number];
+
+export function categoryIn(
+	budget: MonthBudget,
+	categoryId: Id<'categories'>
+): CategoryBudget | undefined {
+	return [...budget.groups.flatMap((g) => g.categories), ...budget.hidden].find(
+		(c) => c.id === categoryId
+	);
+}
 
 export async function readCategoryBudget(
 	ctx: QueryCtx,
 	{ month, today, categoryId }: { month: string; today: string; categoryId: Id<'categories'> }
 ): Promise<CategoryBudget | undefined> {
-	const budget = await readBudget(ctx, month, today);
-	return [...budget.groups.flatMap((g) => g.categories), ...budget.hidden].find(
-		(c) => c.id === categoryId
-	);
+	return categoryIn(await readBudget(ctx, month, today), categoryId);
 }
 
 export function overspendingOf(category: CategoryBudget | undefined): number {
