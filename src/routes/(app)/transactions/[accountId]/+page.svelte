@@ -89,7 +89,9 @@
 		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
 			<div class="flex min-w-0 flex-col gap-1">
 				<div class="-mr-2 flex min-w-0 items-center gap-1">
-					<h1 class="truncate text-2xl font-bold tracking-tight">{account.name}</h1>
+					<h1 class="truncate text-2xl font-bold tracking-tight" aria-describedby="account-kind">
+						{account.name}
+					</h1>
 					<DropdownMenu.Root>
 						<DropdownMenu.Trigger>
 							{#snippet child({ props })}
@@ -136,15 +138,15 @@
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
 				</div>
-				<p class="text-sm text-muted-foreground">
+				<p id="account-kind" class="sr-only text-sm text-muted-foreground sm:not-sr-only">
 					{account.kind === 'creditCard' ? 'Credit card' : 'Cash'} Account
 				</p>
-				<p
-					class="min-h-12 text-sm/6 break-words text-muted-foreground sm:min-h-6"
-					data-testid="account-sync"
-				>
-					{#if feeder}
-						{@const attention = attentionOf(feeder)}
+				{#if feeder}
+					{@const attention = attentionOf(feeder)}
+					<p
+						class="min-h-12 text-sm/6 break-words text-muted-foreground sm:min-h-6"
+						data-testid="account-sync"
+					>
 						{formatSynced(feeder.lastSyncedAt, bank.now)} from
 						<a
 							href="{resolve('/bank')}#connection-{feeder._id}"
@@ -156,10 +158,8 @@
 							· <span id="account-sync-attention" class="font-medium text-warning">{attention}</span
 							>
 						{/if}
-					{:else if bank.loaded}
-						Entered by hand or from bank files
-					{/if}
-				</p>
+					</p>
+				{/if}
 			</div>
 			<div
 				class="grid w-full items-end gap-x-4 sm:flex sm:w-auto sm:flex-wrap sm:gap-x-6 sm:gap-y-3"

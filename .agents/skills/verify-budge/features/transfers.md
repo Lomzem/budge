@@ -15,12 +15,12 @@ Move money between Accounts as one linked pair, and link an already imported opp
 
 ## Driving it with Playwright
 
-Journeys (`bun run app verify <name>` reseeds the journey's fixture, drives it, and keeps its evidence; the source is `e2e/journeys/transfers.ts`, also run by `bun run test:e2e:local`):
+### Journeys
 
 - `transfers/pair`: a Transfer appears in both Accounts and deleting one side deletes both (`transfer-pair`).
 - `transfers/import-link`: a Transfer from an import links the other import (`transfer-import`).
 
-The recipes below cover what the journeys leave out.
+### Manual recipes
 
 Preconditions:
 

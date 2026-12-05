@@ -19,11 +19,13 @@ Keep approved or edited Transactions safe when the bank changes history, while a
 
 ## Driving it with Playwright
 
-Journeys (`bun run app verify <name>` reseeds the journey's fixture, drives it, and keeps its evidence; the source is `e2e/journeys/bank-changes.ts`, also run by `bun run test:e2e:local`):
+### Journeys
 
 - `bank-changes/take-the-banks`: `bank-resolve` by taking the bank's version of both flagged rows: the changed one in its editor, the removed one from its row.
 - `bank-changes/late-delete`: a delete that finishes after its confirmation was dismissed leaves the next row's confirmation (opened from the keyboard on the gym row while the first delete is held) open, and that confirmation deletes its own row.
 - `bank-changes/keep-mine`: `bank-resolve` by keeping mine on both: the changed one from its row, the removed one in its editor.
+
+### Manual recipes
 
 Preconditions:
 
@@ -43,7 +45,7 @@ The fixture syncs Sample Credit Union twice through the production sync mutation
 - **Quiet (`bank-quiet`):** require the pet row's amount −$19.02 and button name containing `Unapproved`, and no button `/^SAMPLE CAR WASH 0904/`. Neither row carries a flag.
 - **Take the bank's (beyond `bank-changes/take-the-banks`):** check the Account balance moved by −$4.75 and +$9.91 and reload to prove persistence.
 - **Keep mine (beyond `bank-changes/keep-mine`):** require both flags gone after reload and the balance unchanged.
-- At 320×640 the flag stays under the Payee, with the date and Category lines, plus the Account line in the all-Accounts register only (the Date, Category, Memo and Approve columns drop away). Click the Payee to open the dialog at that width.
+- At 320×640 the flag stays under the Payee, with the date and Category lines, plus the Account line in the all-Accounts register only (the Date, Category, Memo and Approve columns drop away; Approve for an Unapproved row is beside the amount). Click the Payee to open the dialog at that width.
 - **Many Bank Rows (`bank-many-rows`):** no fixture has more than ten Bank Rows on one Transaction. Held-Account mapping and file imports can Match a Plaid-backed Cleared Transaction. For this many-feed recipe, build the precondition setup-only with a temporary internal mutation (never committed) after seeding `bank-sync`: save a manual Checking Transaction, then for each of twelve feeds on one new connection record the Account, sync one matching row, map it to Checking and run `internal.heldAccounts.settle`; finally sync a modification of the last feed. Give the last feed distinct Bank Text. Require the row flagged, the row reading `Bank changed this…` in the register, the dialog's warning banner `The bank now says…` above a `Bank Text` list of ten entries with the flagged row first, and the statement above; `Keep mine` clears the flag after reload; searching the last feed's distinct Bank Text finds the Transaction. Delete the module and restore `convex/_generated` afterwards.
 
 ## Gotchas
@@ -52,5 +54,5 @@ The fixture syncs Sample Credit Union twice through the production sync mutation
 - **Manual drive:** taking a bank amount that differs from a Split Transaction’s total is rejected with guidance to edit its lines first, then keep your version. Bank removal cannot delete a Transaction or Transfer while another Bank Row still backs either side; require the alert and unchanged balances.
 
 - `convex/bankChanges.test.ts` owns sync and resolution semantics (edited versus untouched, Transfers, reconciled rows). Drive the UI here; do not reassert backend states.
-- The fixture's bank login token never decrypts, so Sync now and Reconnect on these connections fail with `Bank sync isn't set up on this server.` (the local app has no Plaid credentials; with credentials it would be `Bank sync isn't set up on this server.`) That is expected and does not block these journeys.
+- The fixture's bank login token never decrypts, so Sync now and Reconnect on these connections fail with `Bank sync isn't set up on this server.` (the local app has no Plaid credentials; with credentials but an undecryptable token it would be `Couldn't reach the bank; try again later.`) That is expected and does not block these journeys.
 - Sources: `convex/seedBankSync.ts`; public `imports.resolveBankChange`; `bankRowsShown` in `convex/lib/transactionRows.ts`.

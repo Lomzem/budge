@@ -25,7 +25,10 @@ export const targets = {
 				cents(await page.getByRole('textbox', { name: `Assigned for ${name}` }).inputValue());
 			const region = page.getByRole('region', { name });
 			const dialog = page.getByRole('dialog');
-			const bar = page.getByRole('progressbar', { name: `${name} Target` }).first();
+			const categoryRow = page.getByRole('row').filter({
+				has: page.getByRole('textbox', { name: `Assigned for ${name}` })
+			});
+			const bar = categoryRow.getByRole('progressbar', { name: `${name} Target` });
 			const upcoming = page.getByRole('region', { name: 'Upcoming' });
 			const row = upcoming.getByRole('listitem').filter({ hasText: name });
 			const nameButton = page.getByRole('button', { name, exact: true });
@@ -55,6 +58,7 @@ export const targets = {
 					await dialog.getByRole('button', { name: 'Save' }).click();
 					await expect(dialog).toBeHidden();
 					await expect(region.getByText('$25.00 more needed')).toBeVisible();
+					await expect(categoryRow.getByText('$25.00 more needed')).toBeVisible();
 					await expect
 						.poll(async () => Number(await bar.getAttribute('aria-valuenow')))
 						.toBeLessThan(100);
@@ -69,27 +73,48 @@ export const targets = {
 				}
 			);
 
-			await step('Assign $25.00 in the table funds it, as the inspector offers too', async () => {
-				await expect(region.getByRole('button', { name: 'Assign $25.00' })).toBeVisible();
-				const fromTable = page.getByRole('button', {
-					name: `Assign $25.00 to ${name}`,
-					exact: true
-				});
-				await fromTable.click();
-				await expect(bar).toHaveAttribute('aria-valuenow', '100');
-				await expect(region).not.toContainText(/\bFunded\b/);
-				await expect(fromTable).toHaveCount(0);
-				await expect(region.getByRole('button', { name: 'Assign $25.00' })).toHaveCount(0);
-				await expect(nameButton).toBeFocused();
-				await nameButton.click();
-				await expect(row).toBeVisible();
-				await expect(row).not.toContainText(/\b(Not funded|Funded|No)\b/);
-				await expect.poll(assigned).toBe(twentyFiveDollarsMoreThanAssigned);
-				await reloadOnceSaved(page);
-				await expect.poll(assigned).toBe(twentyFiveDollarsMoreThanAssigned);
-			});
+			const readyBeforeFunding = await step(
+				'Assign $25.00 in the table funds both Target bars',
+				async () => {
+					await expect(region.getByRole('button', { name: 'Assign $25.00' })).toBeVisible();
+					const fromTable = page.getByRole('button', {
+						name: `Assign $25.00 to ${name}`,
+						exact: true
+					});
+					const ready = await centsIn(page.getByTestId('ready-to-assign'));
+					await fromTable.click();
+					await expect(bar).toHaveAttribute('aria-valuenow', '100');
+					await expect(categoryRow).not.toContainText(/\bFunded\b/);
+					await expect(region.getByRole('progressbar', { name: `${name} Target` })).toHaveAttribute(
+						'aria-valuenow',
+						'100'
+					);
+					await expect(region).not.toContainText(/\bFunded\b/);
+					await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(ready - 2_500);
+					await expect(fromTable).toHaveCount(0);
+					await expect(region.getByRole('button', { name: 'Assign $25.00' })).toHaveCount(0);
+					await expect(nameButton).toBeFocused();
+					return ready;
+				}
+			);
 
 			await step(
+				'the funded Target stays Upcoming and keeps its funding after reload',
+				async () => {
+					await nameButton.click();
+					await expect(row).toBeVisible();
+					await expect(row).not.toContainText(/\b(Not funded|Funded|No)\b/);
+					await expect.poll(assigned).toBe(twentyFiveDollarsMoreThanAssigned);
+					await reloadOnceSaved(page);
+					await expect.poll(assigned).toBe(twentyFiveDollarsMoreThanAssigned);
+					await expect(categoryRow).not.toContainText(/\bFunded\b/);
+					await expect
+						.poll(() => centsIn(page.getByTestId('ready-to-assign')))
+						.toBe(readyBeforeFunding - 2_500);
+				}
+			);
+
+			const stopTouching = await step(
 				'on a 320 px phone Upcoming is collapsed before the table and opens the due month',
 				async () => {
 					await page.goto('about:blank');
@@ -110,37 +135,45 @@ export const targets = {
 					const ready = await centsIn(page.getByTestId('ready-to-assign'));
 					await tap(page, row.getByRole('button'));
 					await expect(dialog).toHaveAccessibleName(name);
+					await expect(dialog.getByRole('progressbar', { name: `${name} Target` })).toHaveAttribute(
+						'aria-valuenow',
+						'100'
+					);
+					await expect(dialog).not.toContainText(/\bFunded\b/);
 					await expect(month).toHaveAccessibleName(dueMonth ?? '');
 					await expect(dialog.getByRole('textbox', { name: 'Assigned this month' })).toHaveValue(
 						typed(twentyFiveDollarsMoreThanAssigned)
 					);
 					await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(ready);
-
-					await tap(page, dialog.getByRole('button', { name: `${name} actions` }));
-					await tap(page, page.getByRole('menuitem', { name: 'Hide', exact: true }));
-					await expect(dialog).toBeHidden();
-					await expect(row).toContainText('Hidden');
-					await tap(page, row.getByRole('button'));
-					await expect(dialog).toHaveAccessibleName(name);
-					await expect(dialog.getByRole('textbox', { name: 'Assigned this month' })).toHaveValue(
-						typed(twentyFiveDollarsMoreThanAssigned)
-					);
-					await tap(page, dialog.getByRole('button', { name: `Close ${name}` }));
-					await expect(
-						page
-							.getByRole('region', { name: 'Hidden', exact: true })
-							.getByRole('button', { name: `Show ${name}` })
-					).toBeVisible();
-					await reloadOnceSaved(page);
-					await expect(
-						page
-							.getByRole('region', { name: 'Hidden', exact: true })
-							.getByRole('button', { name: `Show ${name}` })
-					).toBeVisible();
-					await page.goto('about:blank');
-					await stopTouching();
+					return stopTouching;
 				}
 			);
+
+			await step('a hidden Target remains reachable from Upcoming after hiding', async () => {
+				await tap(page, dialog.getByRole('button', { name: `${name} actions` }));
+				await tap(page, page.getByRole('menuitem', { name: 'Hide', exact: true }));
+				await expect(dialog).toBeHidden();
+				await expect(row).toContainText('Hidden');
+				await tap(page, row.getByRole('button'));
+				await expect(dialog).toHaveAccessibleName(name);
+				await expect(dialog.getByRole('textbox', { name: 'Assigned this month' })).toHaveValue(
+					typed(twentyFiveDollarsMoreThanAssigned)
+				);
+				await tap(page, dialog.getByRole('button', { name: `Close ${name}` }));
+				await expect(
+					page
+						.getByRole('region', { name: 'Hidden', exact: true })
+						.getByRole('button', { name: `Show ${name}` })
+				).toBeVisible();
+				await reloadOnceSaved(page);
+				await expect(
+					page
+						.getByRole('region', { name: 'Hidden', exact: true })
+						.getByRole('button', { name: `Show ${name}` })
+				).toBeVisible();
+			});
+			await page.goto('about:blank');
+			await stopTouching();
 		}
 	}
 } satisfies Record<string, Journey>;

@@ -519,7 +519,7 @@ export const plaid = {
 				await expect(page.getByRole('status').filter({ hasText: /^Stopped/ })).toHaveText(
 					'Stopped syncing Sample Statement Savings ending 6604. Its Transactions stay in Savings. Bring it back from the Bank page.'
 				);
-				await expect(page.getByTestId('account-sync')).not.toContainText('Sample Community Bank');
+				await expect(page.getByTestId('account-sync')).toHaveCount(0);
 			});
 
 			await step('the Bank card lists it under Ignored bank Accounts', async () => {

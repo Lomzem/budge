@@ -1122,6 +1122,22 @@ export const transactions = {
 			await page.setViewportSize({ width: 320, height: 640 });
 			const table = page.locator('[data-slot="table-container"]');
 
+			await step(
+				'the named Card register reaches its first approval without scrolling',
+				async () => {
+					const approve = table.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+					await expectClearOf(
+						approve,
+						page.getByRole('navigation', { name: 'Sections', exact: true })
+					);
+					await approve.click({ trial: true });
+					await expect(page.getByTestId('account-sync')).toHaveCount(0);
+					await expect(
+						page.getByRole('heading', { level: 1, name: 'Card' })
+					).toHaveAccessibleDescription('Credit card Account');
+				}
+			);
+
 			await step('Accounts lists the Unapproved bookshop row without sideways scroll', async () => {
 				await page.goto('/transactions');
 				await expect(

@@ -12,9 +12,11 @@ Download invented budget source data as JSON or one CSV per table, excluding pri
 
 ## Driving it with Playwright
 
-Journeys (`bun run app verify <name>` reseeds the journey's fixture, drives it, and keeps its evidence; the source is `e2e/journeys/export.ts`, also run by `bun run test:e2e:local`):
+### Journeys
 
 - `export/files`: JSON matches the journey’s independent source-table inventory and omits `bankConnections.provider`; CSV filenames match that inventory past ten files and the Accounts CSV contains its name header and Checking. Actual JSON/CSVs are kept under the journey’s `downloads/` evidence folder.
+
+### Manual recipes
 
 Preconditions:
 

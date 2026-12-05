@@ -18,12 +18,12 @@ Reuse a Payee's remembered Category, change it when Remember is checked (on by d
 
 ## Driving it with Playwright
 
-Journeys (`bun run app verify <name>` reseeds the journey's fixture, drives it, and keeps its evidence; the source is `e2e/journeys/payees.ts`, also run by `bun run test:e2e:local`):
+### Journeys
 
 - `payees/last-category`: the Category memory recipe up to keeping an explicitly picked Category.
 - `payees/remember`: Remember starts checked; unchecking it for a one-off row pick leaves the remembered Rent; by keyboard (ArrowDown, Tab into the list, Tab to Remember, Shift+Tab twice back to the search, Enter) the same Category is remembered and announced; in the dialog Remember also starts checked; a new Payee's explicitly unchecked save stays unremembered and a checked one is remembered; on a 320 px phone Remember is clear of the tab bar.
 
-The recipes below cover what the journeys leave out.
+### Manual recipes
 
 Preconditions:
 
