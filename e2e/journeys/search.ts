@@ -116,7 +116,7 @@ export const search = {
 			);
 
 			await step(
-				'Last 30 days fills From and To with local dates and lists only rows inside them; a typed From reads as custom dates',
+				'Last 30 days applies local bounds without date inputs; Custom dates reveals editable bounds and keeps arbitrary URL dates',
 				async () => {
 					const today = localToday();
 					const inRange = new Set(
@@ -131,16 +131,32 @@ export const search = {
 							rows.some((row) => !inRange.has(row.date))
 					);
 					await choose(page.getByLabel('Dates', { exact: true }), 'Last 30 days');
-					await expect(page.getByLabel('From', { exact: true })).toHaveValue(addDays(today, -29));
-					await expect(page.getByLabel('To', { exact: true })).toHaveValue(today);
+					await expect(page.getByLabel('From', { exact: true })).toBeHidden();
+					await expect(page.getByLabel('To', { exact: true })).toBeHidden();
+					await expect
+						.poll(() => new URL(page.url()).searchParams.get('from'))
+						.toBe(addDays(today, -29));
+					await expect.poll(() => new URL(page.url()).searchParams.get('to')).toBe(today);
 					await datesOnceListed(
 						page,
 						(rows) => rows.length > 0 && rows.every((row) => inRange.has(row.date))
 					);
-					await page.getByLabel('From', { exact: true }).fill(addDays(today, -3));
+					await choose(page.getByLabel('Dates', { exact: true }), 'Custom dates');
+					const from = page.getByLabel('From', { exact: true });
+					await expect(from).toHaveValue(addDays(today, -29));
+					await expect(page.getByLabel('To', { exact: true })).toHaveValue(today);
+					await from.fill(addDays(today, -3));
+					await from.fill(addDays(today, -29));
+					await expect(from).toBeFocused();
+					await from.fill(addDays(today, -3));
+					await expect
+						.poll(() => new URL(page.url()).searchParams.get('from'))
+						.toBe(addDays(today, -3));
+					await reloadOnceSaved(page);
+					await expect(from).toHaveValue(addDays(today, -3));
 					await expect(page.getByLabel('Dates', { exact: true })).toHaveText('Custom dates');
 					await choose(page.getByLabel('Dates', { exact: true }), 'Any dates');
-					await expect(page.getByLabel('From', { exact: true })).toHaveValue('');
+					await expect(from).toBeHidden();
 					await expect.poll(() => listedDates(page)).toEqual(everyDate);
 				}
 			);
@@ -193,7 +209,7 @@ export const search = {
 	},
 	phone: {
 		title:
-			'the search and filters are labeled and fit a 320 px screen, and folded filters stay in view as removable chips',
+			'the search and filters are labeled and fit a 320 px screen, and folded filters stay in view as plain removal controls',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 320, height: 640 });
@@ -204,9 +220,15 @@ export const search = {
 				await expect(page.getByLabel('Payee', { exact: true })).toBeHidden();
 				await toggle.click();
 				await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-				for (const label of ['Search', 'Account', 'Category', 'Payee', 'Dates', 'From', 'To']) {
+				for (const label of ['Search', 'Account', 'Category', 'Payee', 'Dates']) {
 					await expect(page.getByLabel(label, { exact: true })).toBeVisible();
 				}
+				await expect(page.getByLabel('From', { exact: true })).toBeHidden();
+				await choose(page.getByLabel('Dates', { exact: true }), 'Custom dates');
+				await expect(page.getByLabel('From', { exact: true })).toBeVisible();
+				await expect(page.getByLabel('To', { exact: true })).toBeVisible();
+				await choose(page.getByLabel('Dates', { exact: true }), 'Any dates');
+				await expect(page.getByLabel('From', { exact: true })).toBeHidden();
 			});
 
 			await step('search works with nothing scrolling sideways', async () => {
@@ -217,7 +239,7 @@ export const search = {
 			});
 
 			await step(
-				'with Filters folded, each active filter stays in view as a chip that the Filters count matches',
+				'with Filters folded, each active filter stays in view as a removal control that the Filters count matches',
 				async () => {
 					await choose(page.getByLabel('Payee', { exact: true }), 'Sample Landlord');
 					await choose(page.getByLabel('Dates', { exact: true }), 'This year');
@@ -225,10 +247,10 @@ export const search = {
 					await toggle.click();
 					await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 					await expect(page.getByLabel('Payee', { exact: true })).toBeHidden();
-					const chips = page.getByRole('list', { name: 'Active filters' }).getByRole('button');
-					await expect(chips).toHaveCount(2);
-					await expect(chips.nth(0)).toHaveAccessibleName('Remove Payee: Sample Landlord');
-					await expect(chips.nth(1)).toHaveAccessibleName('Remove Dates: This year');
+					const controls = page.getByRole('list', { name: 'Active filters' }).getByRole('button');
+					await expect(controls).toHaveCount(2);
+					await expect(controls.nth(0)).toHaveAccessibleName('Remove Payee: Sample Landlord');
+					await expect(controls.nth(1)).toHaveAccessibleName('Remove Dates: This year');
 					await expect(toggle).toHaveText(/2$/);
 					await expect
 						.poll(async () => new Set(await listedPayees(page)))
@@ -238,14 +260,14 @@ export const search = {
 			);
 
 			await step(
-				'removing a chip drops just that filter and moves focus to the next chip, then to Filters',
+				'removing a filter drops just that filter and moves focus to the next control, then to Filters',
 				async () => {
-					const chips = page.getByRole('list', { name: 'Active filters' }).getByRole('button');
+					const controls = page.getByRole('list', { name: 'Active filters' }).getByRole('button');
 					const toggle = page.getByRole('button', { name: /^Filters\b/ });
-					await chips.first().click();
-					await expect(chips).toHaveCount(1);
-					await expect(chips.first()).toHaveAccessibleName('Remove Dates: This year');
-					await expect(chips.first()).toBeFocused();
+					await controls.first().click();
+					await expect(controls).toHaveCount(1);
+					await expect(controls.first()).toHaveAccessibleName('Remove Dates: This year');
+					await expect(controls.first()).toBeFocused();
 					await expect.poll(() => new URL(page.url()).searchParams.get('payee')).toBeNull();
 					await expect.poll(async () => new Set(await listedPayees(page)).size).toBeGreaterThan(1);
 					await page.keyboard.press('Enter');

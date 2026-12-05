@@ -104,7 +104,7 @@ export const transfers = {
 					).toBeChecked();
 					await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
 					await dialog.getByLabel('Memo').fill(memo);
-					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+					await dialog.getByRole('button', { name: 'Save & approve', exact: true }).click();
 					await expect(dialog).toBeHidden();
 					await expect(linked.getByText('To Savings').filter({ visible: true })).toBeVisible();
 				}

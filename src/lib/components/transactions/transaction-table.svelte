@@ -8,7 +8,7 @@
 	import type { ClassValue } from 'svelte/elements';
 	import { useConvexClient, useMutation, useQuery } from 'convex-svelte';
 	import { tick, untrack } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
+	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 
 	import { page } from '$app/state';
 	import { api } from '$convex/_generated/api';
@@ -72,6 +72,8 @@
 	let { accountId }: { accountId?: Id<'accounts'> | undefined } = $props();
 
 	const PAGE_SIZE = 50;
+	const compactActions = new MediaQuery('(max-width: 639px)', false);
+	const actionSize = $derived(compactActions.current ? 'sm' : 'default');
 
 	function bankFlag(row: Row) {
 		if (row.bankRows.some((bankRow) => bankRow.state === 'removed')) return 'Bank removed this';
@@ -1036,11 +1038,11 @@
 
 <div class="flex flex-col gap-3">
 	<div class="flex flex-wrap items-center gap-2">
-		<Button bind:ref={addButton} onclick={add}>
+		<Button bind:ref={addButton} onclick={add} size={actionSize}>
 			<PlusIcon aria-hidden="true" />
 			Add Transaction
 		</Button>
-		<Button variant="outline" onclick={() => (importOpen = true)}>
+		<Button variant="outline" onclick={() => (importOpen = true)} size={actionSize}>
 			<UploadIcon aria-hidden="true" />
 			<span>Import <span class="max-sm:sr-only">file</span></span>
 		</Button>
@@ -1143,19 +1145,43 @@
 	<div class={['@container', rows.length === 0 && !loading && 'hidden']}>
 		<Table.Root layout="fixed">
 			<colgroup><col class="w-8 sm:w-12" /></colgroup>
-			<Table.Header labels="lg">
+			<Table.Header>
 				<Table.Row>
-					<Table.Head width="select"><span class="sr-only">Select</span></Table.Head>
+					<Table.Head width="select">
+						<Checkbox
+							bind:checked={
+								() => rows.length > 0 && selected.length === rows.length,
+								(checked: boolean) => {
+									selection.set(
+										rows.map((row) => row._id),
+										checked
+									);
+								}
+							}
+							indeterminate={selecting && selected.length < rows.length}
+							disabled={rows.length === 0}
+							id="transaction-select-all"
+							aria-label="Select all {rows.length} shown"
+							title="Select all shown"
+						/>
+					</Table.Head>
 					{#if !byPayee}
 						<Table.Head width="date" showFrom="2xl">Date</Table.Head>
 					{/if}
 					{#if allAccounts}
 						<Table.Head width="name" showFrom="5xl">Account</Table.Head>
 					{/if}
-					<Table.Head>{byPayee ? 'Date' : 'Payee'}</Table.Head>
+					<Table.Head>
+						<span class="@max-lg:sr-only">{byPayee ? 'Date' : 'Payee'}</span>
+						<label for="transaction-select-all" aria-hidden="true" class="cursor-pointer @lg:hidden"
+							>All {rows.length} shown</label
+						>
+					</Table.Head>
 					<Table.Head width="name" showFrom="4xl">Category</Table.Head>
 					<Table.Head width="note" showFrom={memoFrom}>Memo</Table.Head>
-					<Table.Head width="amount" align="end">Amount</Table.Head>
+					<Table.Head width="amount" align="end">
+						<span class="@max-lg:sr-only">Amount</span>
+					</Table.Head>
 					<Table.Head width="check" align="center" showFrom="lg">Cleared</Table.Head>
 					<Table.Head width="action" showFrom="2xl"
 						><span class="sr-only">Approval</span></Table.Head
@@ -1201,7 +1227,7 @@
 	bind:open={dialogOpen}
 	transaction={editing}
 	{preset}
-	defaultAccountId={accountId}
+	defaultAccountId={scopeAccountId}
 	returnFocus={editingFocus}
 	ondone={(message: string) => {
 		savedHandOffWaiting = handedOffWaiting;
@@ -1213,7 +1239,7 @@
 		deletedId = transactionId;
 	}}
 />
-<ImportDialog bind:open={importOpen} defaultAccountId={accountId} />
+<ImportDialog bind:open={importOpen} defaultAccountId={scopeAccountId} />
 
 <AlertDialog.Root
 	open={confirmRemoval !== null}

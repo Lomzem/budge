@@ -41,7 +41,7 @@
 	let filtersOpen = $state(false);
 	let searchInput: HTMLInputElement | null = $state(null);
 	let filtersToggle: HTMLButtonElement | null = $state(null);
-	let chipList: HTMLElement | null = $state(null);
+	let activeFilterList: HTMLElement | null = $state(null);
 
 	const statusChoices: Choices = [
 		{ value: '', label: 'Any status' },
@@ -57,12 +57,22 @@
 	}
 
 	const dateRange = $derived(dateRangeOf(values, localToday()));
+	let customBounds = $state<{ from: string; to: string } | null>(null);
+	const editingCustomDates = $derived(
+		customBounds?.from === values.from && customBounds.to === values.to
+	);
+	const dateChoice = $derived(editingCustomDates ? 'custom' : dateRange);
+
+	function editDate(bound: 'from' | 'to', value: string) {
+		values = { ...values, [bound]: value };
+		customBounds = { from: values.from, to: values.to };
+	}
 
 	function dateChoices(): Choices {
 		return [
 			{ value: '', label: 'Any dates' },
 			...dateRanges,
-			...(dateRange === 'custom' ? [{ value: 'custom', label: 'Custom dates' }] : [])
+			{ value: 'custom', label: 'Custom dates' }
 		];
 	}
 
@@ -74,13 +84,13 @@
 		return `${formatDate(values.from)} – ${formatDate(values.to)}`;
 	}
 
-	interface Chip {
+	interface ActiveFilter {
 		readonly key: string;
 		readonly label: string;
 		readonly cleared: Partial<TransactionFilterValues>;
 	}
 
-	const chips: Chip[] = $derived.by(() => {
+	const activeFilters: ActiveFilter[] = $derived.by(() => {
 		const named = (key: keyof TransactionFilterValues, label: string, choices: Choices) =>
 			values[key] === ''
 				? []
@@ -107,12 +117,13 @@
 				: [{ key: 'dates', label: `Dates: ${datesLabel()}`, cleared: { from: '', to: '' } }])
 		];
 	});
-	const narrowed = $derived(chips.length);
+	const narrowed = $derived(activeFilters.length);
 
-	async function removeChip(chip: Chip, index: number) {
-		values = { ...values, ...chip.cleared };
+	async function removeFilter(filter: ActiveFilter, index: number) {
+		if (filter.key === 'dates') customBounds = null;
+		values = { ...values, ...filter.cleared };
 		await tick();
-		const left = [...(chipList?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+		const left = [...(activeFilterList?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
 		(left[Math.min(index, left.length - 1)] ?? filtersToggle)?.focus();
 	}
 
@@ -176,6 +187,7 @@
 				variant="ghost"
 				disabled={!active}
 				onclick={() => {
+					customBounds = null;
 					values = { ...noFilters };
 					searchInput?.focus();
 				}}
@@ -185,20 +197,22 @@
 			</Button>
 		</div>
 	</div>
-	{#if chips.length > 0}
+	{#if activeFilters.length > 0}
 		<ul
-			bind:this={chipList}
+			bind:this={activeFilterList}
 			aria-label="Active filters"
 			class={['flex flex-wrap gap-2 @3xl:hidden', filtersOpen && 'hidden']}
 		>
-			{#each chips as chip, index (chip.key)}
+			{#each activeFilters as filter, index (filter.key)}
 				<li class="flex max-w-full min-w-0">
 					<button
 						type="button"
-						class="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-secondary px-3 text-sm font-medium text-secondary-foreground transition-colors select-none hover:bg-secondary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:h-11"
-						onclick={() => removeChip(chip, index)}
+						class="inline-flex min-h-8 max-w-full min-w-0 items-center gap-1 rounded-sm px-1 text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11"
+						onclick={() => removeFilter(filter, index)}
 					>
-						<span class="min-w-0 truncate"><span class="sr-only">Remove </span>{chip.label}</span>
+						<span class="min-w-0 break-words"
+							><span class="sr-only">Remove </span>{filter.label}</span
+						>
 						<XIcon aria-hidden="true" class="size-4 shrink-0" />
 					</button>
 				</li>
@@ -209,7 +223,10 @@
 		id="transaction-filter-fields"
 		class={[
 			'grid-cols-2 gap-3 @3xl:grid',
-			showAccount ? '@3xl:grid-cols-4 @6xl:grid-cols-7' : '@3xl:grid-cols-3 @5xl:grid-cols-6',
+			dateChoice === 'custom' && showAccount && '@3xl:grid-cols-4 @6xl:grid-cols-7',
+			dateChoice === 'custom' && !showAccount && '@3xl:grid-cols-3 @5xl:grid-cols-6',
+			dateChoice !== 'custom' && showAccount && '@3xl:grid-cols-3 @4xl:grid-cols-5',
+			dateChoice !== 'custom' && !showAccount && '@3xl:grid-cols-4',
 			filtersOpen ? 'grid' : 'hidden'
 		]}
 	>
@@ -256,9 +273,13 @@
 			<SelectField
 				id="transaction-filter-dates"
 				bind:value={
-					() => dateRange,
+					() => dateChoice,
 					(range: string) => {
-						if (range === 'custom') return;
+						if (range === 'custom') {
+							customBounds = { from: values.from, to: values.to };
+							return;
+						}
+						customBounds = null;
 						const preset = dateRanges.find((choice) => choice.value === range);
 						values = withDateRange(values, preset?.value ?? '', localToday());
 					}
@@ -266,13 +287,33 @@
 				choices={dateChoices()}
 			/>
 		</div>
-		<div class="flex flex-col gap-1">
-			<Label for="transaction-filter-from">From</Label>
-			<Input id="transaction-filter-from" type="date" bind:value={values.from} />
-		</div>
-		<div class="flex flex-col gap-1">
-			<Label for="transaction-filter-to">To</Label>
-			<Input id="transaction-filter-to" type="date" bind:value={values.to} />
-		</div>
+		{#if dateChoice === 'custom'}
+			<div class="flex flex-col gap-1">
+				<Label for="transaction-filter-from">From</Label>
+				<Input
+					id="transaction-filter-from"
+					type="date"
+					bind:value={
+						() => values.from,
+						(value: string) => {
+							editDate('from', value);
+						}
+					}
+				/>
+			</div>
+			<div class="flex flex-col gap-1">
+				<Label for="transaction-filter-to">To</Label>
+				<Input
+					id="transaction-filter-to"
+					type="date"
+					bind:value={
+						() => values.to,
+						(value: string) => {
+							editDate('to', value);
+						}
+					}
+				/>
+			</div>
+		{/if}
 	</div>
 </form>
