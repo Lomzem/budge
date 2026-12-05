@@ -17,7 +17,7 @@ Preview invented bank files before saving; match existing Transactions, retain e
 
 ### Journeys
 
-- `imports/approve`: from Savings, `Import file` opens with the Account preset and focus on the File field, after Settings is loaded. A one-row invented Capital One CSV previews, saves Unapproved, and Approve clears it. All Accounts filtered to Savings opens with Savings and focus on File; Account can still be changed. A second invented file saves into Savings, lowers the Savings balance by the imported amount, and arrives Unapproved.
+- `imports/approve`: from Savings, `Import file` opens with the Account preset and focus on the File field, after Settings is loaded. A one-row invented Capital One CSV previews, saves Unapproved, and Approve clears it. All Accounts filtered to Savings opens with Savings and focus on File; importing there lands in Savings and lowers its balance, and changing Account to Checking imports into Checking and lowers Checking's balance instead.
 - `imports/twin`: at 1280 px a relabelled re-import of a row already imported is held back with a `Likely already here` choice named by its label (`Skip this row`); choosing `Add it as new` imports it.
 - `imports/late-save`: an import save that finishes after the dialog was cancelled leaves the reopened dialog alone.
 

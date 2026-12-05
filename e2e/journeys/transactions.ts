@@ -554,7 +554,7 @@ export const transactions = {
 					await expect(bookshop).toBeEnabled();
 					await expect(searchbox).toBeFocused();
 					await expect(page.getByRole('alert')).toHaveText(
-						"Budge couldn't approve the Transaction. Try again."
+						"Budge couldn't approve SAMPLE BOOKSHOP 0193. Try again."
 					);
 					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
 					await page.getByRole('button', { name: 'Undo', exact: true }).click();
@@ -667,6 +667,29 @@ export const transactions = {
 					await expect(
 						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
 					).toBeVisible();
+					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+				}
+			);
+
+			await step(
+				'a late Undo after the filters change puts the row back without stealing focus or showing a stale Undo status',
+				async () => {
+					const lateUndo = await holdResponseTo(page, 'transactions:unapprove');
+					await reloadOnceSaved(page);
+					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
+					await hardware.click();
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					await page.getByRole('button', { name: 'Undo', exact: true }).click();
+					await lateUndo.held;
+					const searchbox = page.getByRole('searchbox', { name: 'Search' });
+					await searchbox.fill('BOOKSHOP');
+					lateUndo.release();
+					await expect(page.getByRole('button', { name: /edit Transaction on/ })).toHaveCount(1);
+					await expect(searchbox).toBeFocused();
+					await expect(page.getByText(/back to Unapproved/)).toHaveCount(0);
+					await page.getByRole('button', { name: 'Clear search and filters' }).click();
+					await expect(hardware).toBeVisible();
+					await expect(page.getByText(/back to Unapproved/)).toHaveCount(0);
 					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
 				}
 			);
@@ -1266,120 +1289,123 @@ export const transactions = {
 					await expect(checkingApprove).toHaveCount(0);
 					await expect.poll(balance).toBe(checkingBefore);
 				});
+				await page.setViewportSize({ width: 1280, height: 800 });
+				const before = await step('note the Card balance', async () => {
+					await page.goto('/');
+					await openAccount(page, 'Card');
+					return balance();
+				});
+				await page.setViewportSize({ width: 320, height: 640 });
+				const table = page.locator('[data-slot="table-container"]');
+
+				await step(
+					'the named Card register reaches its first approval without scrolling',
+					async () => {
+						const approve = table.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+						await expectClearOf(
+							approve,
+							page.getByRole('navigation', { name: 'Sections', exact: true })
+						);
+						await approve.click({ trial: true });
+						await expect(page.getByTestId('account-sync')).toHaveCount(0);
+						await expect(
+							page.getByRole('heading', { level: 1, name: 'Card' })
+						).toHaveAccessibleDescription('Credit card Account');
+					}
+				);
+
+				await step(
+					'Accounts lists the Unapproved bookshop row without sideways scroll',
+					async () => {
+						await page.goto('/transactions');
+						await expect(
+							page.getByRole('heading', { level: 1, name: 'Transactions', exact: true })
+						).toBeVisible();
+						await expect(
+							table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ })
+						).toBeVisible();
+						expect(
+							await table.evaluate((container) => container.scrollWidth <= container.clientWidth)
+						).toBe(true);
+						await expectNothingPastTheRightEdge(page);
+					}
+				);
+
+				await step('the first Transaction shows above the tab bar without scrolling', async () => {
+					await expectClearOf(
+						table.getByRole('button', { name: /edit Transaction on/ }).first(),
+						page.getByRole('navigation', { name: 'Sections', exact: true })
+					);
+				});
+
+				await step('approve it from its dialog', async () => {
+					await table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ }).click();
+					const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+					const pinned = editing.locator('[data-slot="dialog-bar"]');
+					for (const field of [
+						editing.getByLabel('Category'),
+						editing.getByRole('button', { name: 'Approve', exact: true })
+					]) {
+						await field.scrollIntoViewIfNeeded();
+						await expectClearOf(field, pinned);
+					}
+					await editing.getByRole('button', { name: 'Approve', exact: true }).click();
+					await expect(editing).toBeHidden();
+					await expect(
+						table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit/ })
+					).toBeVisible();
+				});
+
+				await step(
+					'a dirty draft offers Save & approve instead; invalid edits stay in the dialog',
+					async () => {
+						await table.getByRole('button', { name: /^SAMPLE HARDWARE 2208, Unapproved/ }).click();
+						const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+						await editing.getByLabel('Payee').fill('Sample Edited Hardware');
+						await editing.getByLabel('Amount').fill('');
+						const saveAndApprove = editing.getByRole('button', {
+							name: 'Save & approve',
+							exact: true
+						});
+						await expect(editing.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(
+							0
+						);
+						await saveAndApprove.click();
+						await expect(editing.getByLabel('Amount')).toHaveAttribute('aria-invalid', 'true');
+						await expect(editing.getByLabel('Payee')).toHaveValue('Sample Edited Hardware');
+						await editing.getByLabel('Amount').fill('40.00');
+						await choose(editing.getByLabel('Category or Transfer'), 'Groceries');
+						await editing.getByRole('button', { name: 'Add memo', exact: true }).click();
+						await editing.getByLabel('Memo', { exact: true }).fill('Sample review note');
+						await expectClearOf(saveAndApprove, editing.locator('[data-slot="dialog-bar"]'));
+						await expectNothingPastTheRightEdge(page);
+						await saveAndApprove.click();
+						await expect(editing).toBeHidden();
+						await expect(
+							table.getByRole('button', { name: /^Sample Edited Hardware, edit/ })
+						).toBeVisible();
+					}
+				);
+
+				await step(
+					'reload shows the saved fields and the Card balance changes only by the edited amount',
+					async () => {
+						await page.setViewportSize({ width: 1280, height: 800 });
+						await reloadOnceSaved(page);
+						await openAccount(page, 'Card');
+						await expect.poll(balance).toBe(before - 825);
+						await table.getByRole('button', { name: /^Sample Edited Hardware, edit/ }).click();
+						const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+						await expect(editing.getByLabel('Amount')).toHaveValue('40.00');
+						await expect(editing.getByLabel('Category or Transfer')).toHaveText('Groceries');
+						await expect(editing.getByLabel('Memo', { exact: true })).toHaveValue(
+							'Sample review note'
+						);
+					}
+				);
 			} finally {
 				await stopTouching();
 			}
-			await page.setViewportSize({ width: 1280, height: 800 });
-			const before = await step('note the Card balance', async () => {
-				await page.goto('/');
-				await openAccount(page, 'Card');
-				return balance();
-			});
-			await page.setViewportSize({ width: 320, height: 640 });
-			const table = page.locator('[data-slot="table-container"]');
-
-			await step(
-				'the named Card register reaches its first approval without scrolling',
-				async () => {
-					const approve = table.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
-					await expectClearOf(
-						approve,
-						page.getByRole('navigation', { name: 'Sections', exact: true })
-					);
-					await approve.click({ trial: true });
-					await expect(page.getByTestId('account-sync')).toHaveCount(0);
-					await expect(
-						page.getByRole('heading', { level: 1, name: 'Card' })
-					).toHaveAccessibleDescription('Credit card Account');
-				}
-			);
-
-			await step('Accounts lists the Unapproved bookshop row without sideways scroll', async () => {
-				await page.goto('/transactions');
-				await expect(
-					page.getByRole('heading', { level: 1, name: 'Transactions', exact: true })
-				).toBeVisible();
-				await expect(
-					table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ })
-				).toBeVisible();
-				expect(
-					await table.evaluate((container) => container.scrollWidth <= container.clientWidth)
-				).toBe(true);
-				await expectNothingPastTheRightEdge(page);
-			});
-
-			await step('the first Transaction shows above the tab bar without scrolling', async () => {
-				await expectClearOf(
-					table.getByRole('button', { name: /edit Transaction on/ }).first(),
-					page.getByRole('navigation', { name: 'Sections', exact: true })
-				);
-			});
-
-			await step('approve it from its dialog', async () => {
-				await table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ }).click();
-				const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
-				const pinned = editing.locator('[data-slot="dialog-bar"]');
-				for (const field of [
-					editing.getByLabel('Category'),
-					editing.getByRole('button', { name: 'Approve', exact: true })
-				]) {
-					await field.scrollIntoViewIfNeeded();
-					await expectClearOf(field, pinned);
-				}
-				await editing.getByRole('button', { name: 'Approve', exact: true }).click();
-				await expect(editing).toBeHidden();
-				await expect(
-					table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit/ })
-				).toBeVisible();
-			});
-
-			await step(
-				'a dirty draft offers Save & approve instead; invalid edits stay in the dialog',
-				async () => {
-					await table.getByRole('button', { name: /^SAMPLE HARDWARE 2208, Unapproved/ }).click();
-					const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
-					await editing.getByLabel('Payee').fill('Sample Edited Hardware');
-					await editing.getByLabel('Amount').fill('');
-					const saveAndApprove = editing.getByRole('button', {
-						name: 'Save & approve',
-						exact: true
-					});
-					await expect(editing.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(
-						0
-					);
-					await saveAndApprove.click();
-					await expect(editing.getByLabel('Amount')).toHaveAttribute('aria-invalid', 'true');
-					await expect(editing.getByLabel('Payee')).toHaveValue('Sample Edited Hardware');
-					await editing.getByLabel('Amount').fill('40.00');
-					await choose(editing.getByLabel('Category or Transfer'), 'Groceries');
-					await editing.getByRole('button', { name: 'Add memo', exact: true }).click();
-					await editing.getByLabel('Memo', { exact: true }).fill('Sample review note');
-					await expectClearOf(saveAndApprove, editing.locator('[data-slot="dialog-bar"]'));
-					await expectNothingPastTheRightEdge(page);
-					await saveAndApprove.click();
-					await expect(editing).toBeHidden();
-					await expect(
-						table.getByRole('button', { name: /^Sample Edited Hardware, edit/ })
-					).toBeVisible();
-				}
-			);
-
-			await step(
-				'reload shows the saved fields and the Card balance changes only by the edited amount',
-				async () => {
-					await page.setViewportSize({ width: 1280, height: 800 });
-					await reloadOnceSaved(page);
-					await openAccount(page, 'Card');
-					await expect.poll(balance).toBe(before - 825);
-					await table.getByRole('button', { name: /^Sample Edited Hardware, edit/ }).click();
-					const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
-					await expect(editing.getByLabel('Amount')).toHaveValue('40.00');
-					await expect(editing.getByLabel('Category or Transfer')).toHaveText('Groceries');
-					await expect(editing.getByLabel('Memo', { exact: true })).toHaveValue(
-						'Sample review note'
-					);
-				}
-			);
 		}
 	}
 } satisfies Record<string, Journey>;

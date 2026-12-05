@@ -63,7 +63,7 @@
 
 	type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
 	type Categorized = FunctionReturnType<typeof api.transactions.categorizeMany>;
-	type Undoable = { scopeKey: string; text: string } & (
+	type Undoable = { scopeKey: string; typedSearch: string; text: string } & (
 		| { kind: 'approved'; transactionIds: Id<'transactions'>[] }
 		| { kind: 'categorized'; record: Categorized; label: string }
 		| { kind: 'undone' }
@@ -230,12 +230,41 @@
 	let afterRemoval: HTMLElement | undefined;
 	let undoable = $state<Undoable | null>(null);
 	let undoRevision = 0;
+	let destroyed = false;
 	onDestroy(() => {
+		destroyed = true;
 		undoRevision += 1;
 	});
 	const rowApprovals = new SvelteMap<Id<'transactions'>, Id<'accounts'>>();
 	const scopeKey = $derived(JSON.stringify([scope, filters]));
-	const undo = $derived(undoable?.scopeKey === scopeKey ? undoable : null);
+	const undo = $derived(
+		undoable?.scopeKey === scopeKey && undoable.typedSearch === filterValues.search.trim()
+			? undoable
+			: null
+	);
+	function beginOperation() {
+		rowError = '';
+		undoable = null;
+		const revision = ++undoRevision;
+		let from = selection.mark();
+		const typedSearch = filterValues.search;
+		const isCurrent = () => !destroyed && revision === undoRevision;
+		const inView = () =>
+			!destroyed && from.scope === scopeKey && filterValues.search === typedSearch;
+		return {
+			get scope() {
+				return from.scope;
+			},
+			typedSearch: typedSearch.trim(),
+			isCurrent,
+			inView,
+			owns: () => isCurrent() && selection.owns(from) && filterValues.search === typedSearch,
+			clearSelection() {
+				selection.clear();
+				from = selection.mark();
+			}
+		};
+	}
 	function touchedBy(entry: Undoable) {
 		if (entry.kind === 'approved') return entry.transactionIds;
 		if (entry.kind === 'categorized') return entry.record.changes.map((c) => c.transactionId);
@@ -606,13 +635,7 @@
 	async function approveRow(row: Row, payee: string) {
 		if (rowApprovals.has(row._id)) return;
 		rowApprovals.set(row._id, row.accountId);
-		rowError = '';
-		undoable = null;
-		const revision = ++undoRevision;
-		const from = selection.mark();
-		const typedSearch = filterValues.search;
-		const ownsUndo = () =>
-			revision === undoRevision && selection.owns(from) && filterValues.search === typedSearch;
+		const op = beginOperation();
 		const button = shownOf(`[data-approve="${row._id}"]`);
 		const at = listed.findIndex((other) => other._id === row._id);
 		const waiting = [...listed.slice(at + 1), ...listed.slice(0, at).reverse()].filter(
@@ -622,24 +645,24 @@
 		const approved = await attempt(() => approve({ transactionId: row._id }));
 		rowApprovals.delete(row._id);
 		if (!approved.ok) {
-			if (revision === undoRevision) announcement = '';
-			if (from.scope === scopeKey && filterValues.search === typedSearch)
-				rowError = "Budge couldn't approve the Transaction. Try again.";
+			if (op.isCurrent()) announcement = '';
+			if (op.inView()) rowError = `Budge couldn't approve ${payee}. Try again.`;
 			return;
 		}
-		if (!ownsUndo()) {
-			if (revision === undoRevision) announcement = '';
+		if (!op.owns()) {
+			if (op.isCurrent()) announcement = '';
 			return;
 		}
 		undoable = {
 			kind: 'approved',
-			scopeKey: from.scope,
+			scopeKey: op.scope,
+			typedSearch: op.typedSearch,
 			transactionIds: [row._id],
 			text: `Approved ${payee}.`
 		};
 		announce(`Approved ${payee}`);
 		await tick();
-		if (ownsUndo()) focusAfterApproval(waiting, button);
+		if (op.owns()) focusAfterApproval(waiting, button);
 	}
 
 	function focusAfterApproval(waiting: Row[], button: HTMLElement | undefined) {
@@ -706,25 +729,23 @@
 
 	async function approveEvery() {
 		if (approveAllBlocked) return;
-		rowError = '';
+		const op = beginOperation();
 		approvingAll = true;
-		const revision = ++undoRevision;
-		const approvedIn = scopeKey;
-		const from = selection.mark();
 		const transactionIds = approving;
 		const approved = await attempt(() =>
 			transactionIds === null ? approveAll(scope) : approveMany({ transactionIds })
 		);
 		approvingAll = false;
-		if (revision !== undoRevision || !selection.owns(from)) return;
+		if (!op.owns()) return;
 		if (!approved.ok) {
 			rowError = "Budge couldn't approve the Transactions. Try again.";
 			return;
 		}
-		selection.clear();
+		op.clearSelection();
 		undoable = {
 			kind: 'approved',
-			scopeKey: approvedIn,
+			scopeKey: op.scope,
+			typedSearch: op.typedSearch,
 			transactionIds: approved.value,
 			text: approvedText(approved.value.length)
 		};
@@ -738,12 +759,8 @@
 		const choice = rowChoiceFor(option);
 		const changing = categorizable;
 		if (choice === undefined || choice.kind === 'transfer' || bulkCategoryBlocked) return;
-		rowError = '';
-		undoable = null;
+		const op = beginOperation();
 		categorizingMany = true;
-		const revision = ++undoRevision;
-		const changedIn = scopeKey;
-		const from = selection.mark();
 		const label = labelOf(bulkChoices, option) ?? 'their Category';
 		const saved = await attempt(() =>
 			categorizeMany({
@@ -754,20 +771,27 @@
 		);
 		categorizingMany = false;
 		bulkPick = NOTHING_PICKED;
-		if (revision !== undoRevision || !selection.owns(from)) return;
+		if (!op.owns()) return;
 		if (!saved.ok) {
 			rowError = saved.error?.message ?? "Budge couldn't change the Categories. Try again.";
 			return;
 		}
-		selection.clear();
+		op.clearSelection();
 		const text = `${counted(changing.length, 'Transaction')} now ${label}${approveToo ? ' and approved' : ''}.`;
 		if (saved.value.changes.length === 0) {
 			announce(text);
 			return;
 		}
-		undoable = { kind: 'categorized', scopeKey: changedIn, record: saved.value, label, text };
+		undoable = {
+			kind: 'categorized',
+			scopeKey: op.scope,
+			typedSearch: op.typedSearch,
+			record: saved.value,
+			label,
+			text
+		};
 		await tick();
-		undoButton?.focus();
+		if (op.owns()) undoButton?.focus();
 	}
 
 	function clearSelection() {
@@ -786,9 +810,7 @@
 	async function undoLast() {
 		if (undo === null || undo.kind === 'undone') return;
 		const entry = undo;
-		const revision = ++undoRevision;
-		undoable = null;
-		rowError = '';
+		const op = beginOperation();
 		const restored = await attempt(async () => {
 			if (entry.kind === 'approved') {
 				const count = await unapprove({ transactionIds: entry.transactionIds });
@@ -798,7 +820,7 @@
 			const putBack = back > 0 || kept === 0 ? [`${counted(back, 'Transaction')} put back.`] : [];
 			return [...putBack, ...(kept > 0 ? [keptText(entry.label, kept, back)] : [])].join(' ');
 		});
-		if (revision !== undoRevision) return;
+		if (!op.owns()) return;
 		if (!restored.ok) {
 			undoable ??= entry;
 			rowError =
@@ -807,9 +829,14 @@
 					: "Budge couldn't put the Categories back. Try again.";
 			return;
 		}
-		const text = restored.value;
-		undoable = { kind: 'undone', scopeKey: entry.scopeKey, text };
+		undoable = {
+			kind: 'undone',
+			scopeKey: op.scope,
+			typedSearch: op.typedSearch,
+			text: restored.value
+		};
 		await tick();
+		if (!op.owns()) return;
 		const control = entry.kind === 'approved' ? 'data-approve' : 'data-category';
 		const back = firstShown(touchedBy(entry), (row) => shownOf(`[${control}="${row._id}"]`));
 		(back ?? approveAllButton)?.focus();

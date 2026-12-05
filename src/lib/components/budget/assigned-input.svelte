@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getBudgetMonth } from '$lib/budget.svelte';
@@ -28,11 +29,15 @@
 
 	let draft: string | null = $state(null);
 	let invalid = $state(false);
-	const error = $derived.by(() => {
-		if (invalid)
-			return 'Enter an amount, such as 120.00, 100+20, or +5 to add. Escape puts back the saved amount.';
-		return refused ? "Budge couldn't save Assigned. Try again." : '';
-	});
+	const touch = new MediaQuery('(pointer: coarse)', false);
+	const invalidMessage = $derived(
+		touch.current
+			? 'Enter an amount, such as 120.00, 100+20, or +5 to add.'
+			: 'Enter an amount, such as 120.00, 100+20, or +5 to add. Escape puts back the saved amount.'
+	);
+	const invalidHint = $derived(
+		touch.current ? 'Try 120.00, 100+20 or +5.' : 'Try 120.00, 100+20 or +5. Esc restores.'
+	);
 	const errorId = $props.id();
 	let field: HTMLInputElement | null = $state(null);
 
@@ -108,7 +113,7 @@
 			}
 			next.focus();
 		}
-		if (event.key === 'Escape' && (error !== '' || draft !== null)) {
+		if (event.key === 'Escape' && (invalid || refused || draft !== null)) {
 			event.stopPropagation();
 			invalid = false;
 			draft = null;
@@ -127,25 +132,24 @@
 		onblur={commit}
 		onkeydown={keydown}
 		aria-label={label}
-		aria-invalid={error ? true : undefined}
-		aria-describedby={error || edit?.status === 'saving' ? errorId : undefined}
+		aria-invalid={invalid || refused ? true : undefined}
+		aria-describedby={invalid || refused || edit?.status === 'saving' ? errorId : undefined}
 		inputmode="decimal"
 		autocomplete="off"
 		aria-keyshortcuts="ArrowUp ArrowDown"
 		data-assigned
 	/>
-	{#if error}<span id={errorId} role="alert" class="sr-only">{error}</span>{/if}
 	{#if invalid}
+		<span id={errorId} role="alert" class="sr-only">{invalidMessage}</span>
 		<span
 			{@attach (node: HTMLElement) => {
 				node.scrollIntoView({ block: 'nearest' });
 			}}
 			aria-hidden="true"
-			class="mt-1 block text-xs whitespace-normal text-destructive"
-			>Try 120.00, 100+20 or +5. Esc restores.</span
+			class="mt-1 block text-xs whitespace-normal text-destructive">{invalidHint}</span
 		>
 	{:else if refused}
-		<span class="mt-1 block text-xs text-destructive">Not saved</span>
+		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive">Not saved</span>
 		<button
 			type="button"
 			class="min-h-7 w-full rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 pointer-coarse:min-h-11"

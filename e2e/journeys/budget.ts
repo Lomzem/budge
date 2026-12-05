@@ -273,11 +273,12 @@ export const budget = {
 	},
 	'assign-refusal': {
 		title:
-			'a refused assignment keeps the attempted amount in its month and permits retry without retyping',
+			'a refused assignment keeps the attempted amount in its month, shares it with the phone inspector, and permits retry without retyping',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			const refusal = await failFirstCallTo(page, 'budget:setAssigned');
 			const assigned = page.getByRole('textbox', { name: 'Assigned for Groceries' });
+			const groceriesRow = page.getByRole('row').filter({ has: assigned });
 			const ready = () => centsIn(page.getByTestId('ready-to-assign'));
 			const before = await step('read the saved amount', async () => {
 				await openBudget(page);
@@ -289,6 +290,7 @@ export const budget = {
 				await refusal.called('budget:setAssigned');
 				refusal.failWithServerError('budget:setAssigned');
 				await expect(assigned).toHaveAttribute('aria-invalid', 'true');
+				await expect(groceriesRow.getByRole('alert')).toHaveText('Not saved');
 				await expect(assigned).toHaveValue(typed(before.assigned + 500));
 				await expect.poll(ready).toBe(before.ready);
 			});
@@ -299,17 +301,47 @@ export const budget = {
 				await page.getByRole('button', { name: 'Previous month', exact: true }).click();
 				await expect(assigned).toHaveAttribute('aria-invalid', 'true');
 				await expect(assigned).toHaveValue(typed(before.assigned + 500));
-				await page
-					.getByRole('row')
-					.filter({ has: assigned })
-					.getByRole('button', { name: 'Retry', exact: true })
-					.click();
+				await groceriesRow.getByRole('button', { name: 'Retry', exact: true }).click();
 				await expect.poll(ready).toBe(before.ready - 500);
 				await reloadOnceSaved(page);
 				await expect(assigned).toHaveValue(typed(before.assigned + 500));
 				await expect(assigned).not.toHaveAttribute('aria-invalid', 'true');
 				await expect.poll(ready).toBe(before.ready - 500);
 			});
+			await step(
+				'on a phone, a refused table assignment shows in the inspector and retrying it there updates the table',
+				async () => {
+					const phoneRefusal = await failFirstCallTo(page, 'budget:setAssigned');
+					await page.setViewportSize({ width: 320, height: 640 });
+					await reloadOnceSaved(page);
+					await assigned.fill('+10');
+					await assigned.press('Enter');
+					await phoneRefusal.called('budget:setAssigned');
+					phoneRefusal.failWithServerError('budget:setAssigned');
+					await expect(assigned).toHaveAttribute('aria-invalid', 'true');
+					await expect(groceriesRow.getByRole('alert')).toHaveText('Not saved');
+					await expect(assigned).toHaveValue(typed(before.assigned + 1_500));
+					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+					const inspector = page.getByRole('dialog', { name: 'Groceries', exact: true });
+					const inspectorAssigned = inspector.getByRole('textbox', {
+						name: 'Assigned this month',
+						exact: true
+					});
+					await expect(inspectorAssigned).toHaveValue(typed(before.assigned + 1_500));
+					await expect(inspectorAssigned).toHaveAttribute('aria-invalid', 'true');
+					await expect(inspector.getByRole('alert')).toHaveText('Not saved');
+					await inspector.getByRole('button', { name: 'Retry', exact: true }).click();
+					await expect(inspectorAssigned).not.toHaveAttribute('aria-invalid', 'true');
+					await expect(inspector.getByRole('alert')).toHaveCount(0);
+					await inspector.getByRole('button', { name: 'Close Groceries', exact: true }).click();
+					await expect(assigned).toHaveValue(typed(before.assigned + 1_500));
+					await expect(assigned).not.toHaveAttribute('aria-invalid', 'true');
+					await expect.poll(ready).toBe(before.ready - 1_500);
+					await reloadOnceSaved(page);
+					await expect(assigned).toHaveValue(typed(before.assigned + 1_500));
+					await expect.poll(ready).toBe(before.ready - 1_500);
+				}
+			);
 		}
 	},
 	'needs-you': {
