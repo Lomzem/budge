@@ -10,13 +10,13 @@ Set Monthly or By date Targets, fund the missing amount, and see the upcoming ob
 
 ## How to get to it (user POV)
 
-- Budget → Category inspector → Add Target or Edit Target; Upcoming sits in the side panel at 1024 px and up while no Category is open (the inspector takes the panel when one is), and below the table on narrower screens.
+- Budget → Category inspector → Add Target or Edit Target; Upcoming sits in the side panel at 1024 px and up while no Category is open (the inspector takes the panel when one is), and in a collapsed disclosure before the table on narrower screens. Choose an Upcoming item to open its Category inspector in the due month, including hidden Categories; nothing is assigned just by opening it.
 
 ## Driving it with Playwright
 
 Journeys (`bun run app verify <name>` reseeds the journey's fixture, drives it, and keeps its evidence; the source is `e2e/journeys/targets.ts`, also run by `bun run test:e2e:local`):
 
-- `targets/monthly`: the Monthly recipe through Target funding and the Upcoming list (`target-monthly`, `target-assign`, `target-upcoming`), funding from the table's `Assign $25.00 to Emergency Fund` button, which returns focus to the Category name. The funded item stays in Upcoming without the `Not funded` marker. Before funding, the Target bar reports under 100%. Assigned survives reload, and at 320 px Upcoming starts below the table's bottom edge.
+- `targets/monthly`: the Monthly recipe through Target funding and the Upcoming list (`target-monthly`, `target-assign`, `target-upcoming`), funding from the table's `Assign $25.00 to Emergency Fund` button, which returns focus to the Category name. The funded item stays in Upcoming without the `Not funded` marker. Before funding, the Target bar reports under 100%. Assigned survives reload, and the desktop Upcoming item opens the inspector without funding it. At 320 px Upcoming is collapsed before the table, opens the due month from another month, and a hidden Target is still reachable without restoring visibility.
 
 The recipes below cover what the journeys leave out.
 
@@ -31,7 +31,7 @@ Preconditions:
 ## Gotchas
 
 - Target controls appear only on non-payment Categories; Credit Card Payment Categories show Card payment instead.
-- Target progress appears in the Budget table as well as the inspector; the Monthly journey checks table progress. **Manual drive:** compare both surfaces. Target descriptions use commas before the due day or repeat interval. Upcoming uses today, even when viewing another month. Each item shows date, Category and amount. `Not funded` appears only on unfunded items due this month; due exactly 30 days ahead is excluded, and Amount shows the full Target amount rather than the funding shortfall.
+- Target progress appears in the Budget table as well as the inspector; the Monthly journey checks table progress. **Manual drive:** compare both surfaces. Target descriptions use commas before the due day or repeat interval. Upcoming uses today, even when viewing another month. Each item shows date, Category and an explicit Target amount; hidden Categories are labeled Hidden. `Not funded` appears only on unfunded items due this month; due exactly 30 days ahead is excluded, and Amount shows the full Target amount rather than the funding shortfall.
 - **Manual drive:** invalid/nonpositive Amount shows an alert; By date needs a date and Repeat needs a whole interval of 1–120 months. Require failed validation to leave the dialog open and the saved Target unchanged.
 
 - Due day changes scheduling, not amount. Month-end due dates clamp; repeat interval is 1–120 months.

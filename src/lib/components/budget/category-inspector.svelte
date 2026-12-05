@@ -33,6 +33,7 @@
 
 	let {
 		category,
+		hidden = false,
 		view,
 		editAssigned = false,
 		readyToAssign,
@@ -42,6 +43,7 @@
 		focusAfterRemoval
 	}: {
 		category: CategoryBudget;
+		hidden?: boolean;
 
 		view: BudgetView;
 
@@ -65,6 +67,7 @@
 
 	let direction: 'intoThis' | 'outOfThis' = $state('intoThis');
 	let otherId = $state('');
+	let donorPicker: { openPicker: () => void } | undefined = $state();
 	let amount = $state('');
 	let moving = $state(false);
 	let moveError = $state('');
@@ -197,6 +200,7 @@
 		const picker = document.getElementById('move-category');
 		picker?.scrollIntoView({ block: 'nearest' });
 		picker?.focus();
+		donorPicker?.openPicker();
 	}
 
 	function swap() {
@@ -241,11 +245,15 @@
 			}}
 		>
 			{#snippet children(name: string)}
-				<h2 class="min-w-0 flex-1 text-lg font-bold break-words">{name}</h2>
+				<h2 class="min-w-0 flex-1 text-lg font-bold break-words">
+					{name}
+					{#if hidden}<span class="block text-xs font-normal text-muted-foreground">Hidden</span
+						>{/if}
+				</h2>
 			{/snippet}
 		</InlineName>
 		<div class="flex shrink-0 items-center">
-			{#if menu.length > 0}
+			{#if menu.length > 0 && !hidden}
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
@@ -286,7 +294,10 @@
 				readyToAssign < 0 ? 'bg-destructive-tint' : 'bg-funded-tint'
 			]}
 		>
-			<span class="whitespace-nowrap">Ready to Assign</span>
+			<span class="whitespace-nowrap">
+				Ready to Assign
+				{#if budget.hasAssignmentEdits}<span class="block text-xs">Last saved totals</span>{/if}
+			</span>
 			<span
 				class={[
 					'font-bold whitespace-nowrap tabular-nums',
@@ -302,11 +313,14 @@
 				<div class="flex items-center justify-between gap-4">
 					<dt class="min-w-0 text-muted-foreground">{row.label}</dt>
 					<dd>
-						<AssignedInput
-							amount={row.cents}
-							label={row.label}
-							onsave={(cents: number) => budget.setAssigned(openedForId, cents)}
-						/>
+						{#key view.month}
+							<AssignedInput
+								month={view.month}
+								categoryId={openedForId}
+								amount={row.cents}
+								label={row.label}
+							/>
+						{/key}
 					</dd>
 				</div>
 			{:else}
@@ -430,6 +444,7 @@
 			<div class="flex min-w-0 flex-col gap-2">
 				<Label for="move-category">{otherLabel}</Label>
 				<CategoryPicker
+					bind:this={donorPicker}
 					id="move-category"
 					required
 					aria-invalid={moveInvalid === 'move-category' ? true : undefined}

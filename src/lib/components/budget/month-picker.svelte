@@ -126,6 +126,19 @@
 					</Button>
 				{/each}
 			</div>
+			{#if !budget.onThisMonth}
+				<div class="mt-2 grid sm:hidden">
+					<Button
+						variant="outline"
+						disabled={before(thisMonth)}
+						onclick={() => {
+							pick(thisMonth);
+						}}
+					>
+						This month
+					</Button>
+				</div>
+			{/if}
 		</div>
 	</Popover.Content>
 </Popover.Root>

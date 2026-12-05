@@ -69,6 +69,10 @@
 		open = true;
 	}
 
+	export function openPicker() {
+		if (!disabled) show('');
+	}
+
 	function openFromKey(event: KeyboardEvent) {
 		if (open || disabled || event.ctrlKey || event.metaKey || event.altKey) return;
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

@@ -1,7 +1,17 @@
 import { expect } from '@playwright/test';
 
 import { ordinal } from '../../src/lib/domain/dates';
-import { cents, choose, openBudget, typed, reloadOnceSaved, type Journey } from './journey';
+import {
+	cents,
+	centsIn,
+	choose,
+	openBudget,
+	tap,
+	typed,
+	useATouchScreen,
+	reloadOnceSaved,
+	type Journey
+} from './journey';
 
 export const targets = {
 	monthly: {
@@ -52,7 +62,10 @@ export const targets = {
 					await nameButton.click();
 					await expect(row).toContainText('Not funded');
 					await expect(row).not.toContainText(/\b(Funded|No)\b/);
-					await nameButton.click();
+					const ready = await centsIn(page.getByTestId('ready-to-assign'));
+					await row.getByRole('button').click();
+					await expect(region).toContainText('$25.00 more needed');
+					await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(ready);
 				}
 			);
 
@@ -76,21 +89,58 @@ export const targets = {
 				await expect.poll(assigned).toBe(twentyFiveDollarsMoreThanAssigned);
 			});
 
-			await step('on a phone the Upcoming list follows the table', async () => {
-				await page.setViewportSize({ width: 320, height: 640 });
-				await expect(upcoming).toBeVisible();
-				const table = page.getByRole('main').getByRole('table');
-				await expect
-					.poll(async () => {
-						const [tableBox, upcomingBox] = await Promise.all([
-							table.boundingBox(),
-							upcoming.boundingBox()
-						]);
-						if (tableBox === null || upcomingBox === null) return false;
-						return upcomingBox.y >= tableBox.y + tableBox.height;
-					})
-					.toBe(true);
-			});
+			await step(
+				'on a 320 px phone Upcoming is collapsed before the table and opens the due month',
+				async () => {
+					await page.goto('about:blank');
+					await page.setViewportSize({ width: 320, height: 640 });
+					const stopTouching = await useATouchScreen(page);
+					await openBudget(page);
+					const month = page.getByRole('button', { name: /, choose a month$/ });
+					const dueMonth = await month.getAttribute('aria-label');
+					await tap(page, page.getByRole('button', { name: 'Previous month', exact: true }));
+					await expect(month).not.toHaveAccessibleName(dueMonth ?? '');
+					const disclosure = upcoming.getByRole('button', { name: /^Upcoming/ });
+					await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+					await expect(row).toHaveCount(0);
+					await expect(disclosure).toBeInViewport();
+					await tap(page, disclosure);
+					await expect(row.getByRole('button')).toBeInViewport();
+					await expect(row).toContainText('Target');
+					const ready = await centsIn(page.getByTestId('ready-to-assign'));
+					await tap(page, row.getByRole('button'));
+					await expect(dialog).toHaveAccessibleName(name);
+					await expect(month).toHaveAccessibleName(dueMonth ?? '');
+					await expect(dialog.getByRole('textbox', { name: 'Assigned this month' })).toHaveValue(
+						typed(twentyFiveDollarsMoreThanAssigned)
+					);
+					await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(ready);
+
+					await tap(page, dialog.getByRole('button', { name: `${name} actions` }));
+					await tap(page, page.getByRole('menuitem', { name: 'Hide', exact: true }));
+					await expect(dialog).toBeHidden();
+					await expect(row).toContainText('Hidden');
+					await tap(page, row.getByRole('button'));
+					await expect(dialog).toHaveAccessibleName(name);
+					await expect(dialog.getByRole('textbox', { name: 'Assigned this month' })).toHaveValue(
+						typed(twentyFiveDollarsMoreThanAssigned)
+					);
+					await tap(page, dialog.getByRole('button', { name: `Close ${name}` }));
+					await expect(
+						page
+							.getByRole('region', { name: 'Hidden', exact: true })
+							.getByRole('button', { name: `Show ${name}` })
+					).toBeVisible();
+					await reloadOnceSaved(page);
+					await expect(
+						page
+							.getByRole('region', { name: 'Hidden', exact: true })
+							.getByRole('button', { name: `Show ${name}` })
+					).toBeVisible();
+					await page.goto('about:blank');
+					await stopTouching();
+				}
+			);
 		}
 	}
 } satisfies Record<string, Journey>;

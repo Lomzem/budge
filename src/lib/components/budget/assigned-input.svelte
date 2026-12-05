@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 
-	import { attempt } from '$lib/attempt';
+	import type { Id } from '$convex/_generated/dataModel';
+	import { getBudgetMonth } from '$lib/budget.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { formatCents, parseAssigned } from '$lib/domain/money';
 
@@ -9,72 +10,60 @@
 		amount,
 		label,
 		quiet = false,
-		onsave
+		month,
+		categoryId
 	}: {
 		amount: number;
-
 		label: string;
 		quiet?: boolean;
-
-		onsave: (cents: number) => Promise<void>;
+		month: string;
+		categoryId: Id<'categories'>;
 	} = $props();
 
+	const budget = getBudgetMonth();
 	const shown = (cents: number) => formatCents(cents).replace('$', '');
+	const edit = $derived(budget.assignmentEdit(month, categoryId));
+	const base = $derived(edit?.amount ?? amount);
+	const refused = $derived(edit?.status === 'refused');
 
 	let draft: string | null = $state(null);
-	let edited = $state(false);
-	let error = $state('');
-	let hint = $state('');
-	let sent: number | null = $state(null);
-	let latest = 0;
+	let invalid = $state(false);
+	const error = $derived.by(() => {
+		if (invalid)
+			return 'Enter an amount, such as 120.00, 100+20, or +5 to add. Escape puts back the saved amount.';
+		return refused ? "Budge couldn't save Assigned. Try again." : '';
+	});
 	const errorId = $props.id();
+	let field: HTMLInputElement | null = $state(null);
 
-	const read = () => draft ?? shown(sent ?? amount);
+	const read = () => draft ?? shown(base);
 	const write = (typed: string) => {
 		draft = typed;
-		edited = true;
-	};
-	const display = (cents: number) => {
-		draft = shown(cents);
-		edited = false;
 	};
 
 	function start(event: FocusEvent) {
-		if (error === '') display(sent ?? amount);
 		(event.currentTarget as HTMLInputElement).select();
 	}
 
-	async function save(cents: number) {
-		if (cents === (sent ?? amount)) return;
-		sent = cents;
-		const ticket = ++latest;
-		const saved = await attempt(() => onsave(cents));
-		if (ticket !== latest) return;
-		sent = null;
-		if (!saved.ok) {
-			error = "Budge couldn't save Assigned. Try again.";
-			hint = "Couldn't save. Try again.";
-		}
-	}
-
-	function settle(): number | undefined {
-		if (draft === null) return undefined;
-		if (!edited) return sent ?? amount;
-		const cents = parseAssigned(draft, amount);
+	function settle(retry = false): number | undefined {
+		if (draft === null && !(retry && refused)) return base;
+		const cents = draft === null ? base : parseAssigned(draft, base);
 		if (cents === undefined) {
-			error =
-				'Enter an amount, such as 120.00, 100+20, or +5 to add. Escape puts back the saved amount.';
-			hint = 'Try 120.00, 100+20 or +5. Esc restores.';
+			invalid = true;
 			return undefined;
 		}
-		error = '';
-		hint = '';
-		void save(cents);
+		invalid = false;
+		if (cents !== base || refused) void budget.setAssigned(month, categoryId, cents);
 		return cents;
 	}
 
 	function commit() {
 		if (settle() !== undefined) draft = null;
+	}
+
+	function retry() {
+		field?.focus();
+		if (settle(true) !== undefined) draft = null;
 	}
 
 	async function reselect(target: HTMLInputElement) {
@@ -95,14 +84,14 @@
 		const target = event.currentTarget as HTMLInputElement;
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			const cents = settle();
+			const cents = settle(true);
 			if (cents === undefined) {
 				void reselect(target);
 				return;
 			}
 			const next = following(target, 1, target.closest('table'));
 			if (next === undefined) {
-				display(cents);
+				draft = null;
 				void reselect(target);
 				return;
 			}
@@ -119,11 +108,11 @@
 			}
 			next.focus();
 		}
-		if (event.key === 'Escape' && (error !== '' || edited)) {
+		if (event.key === 'Escape' && (error !== '' || draft !== null)) {
 			event.stopPropagation();
-			error = '';
-			hint = '';
-			display(amount);
+			invalid = false;
+			draft = null;
+			budget.discardRefusedAssignment(month, categoryId);
 			void reselect(target);
 		}
 	}
@@ -132,26 +121,40 @@
 <div class="ml-auto w-26 *:text-right *:tabular-nums max-sm:*:px-2 sm:w-28">
 	<Input
 		variant={quiet ? 'cell' : 'default'}
+		bind:ref={field}
 		bind:value={read, write}
 		onfocus={start}
 		onblur={commit}
 		onkeydown={keydown}
 		aria-label={label}
 		aria-invalid={error ? true : undefined}
-		aria-describedby={error ? errorId : undefined}
+		aria-describedby={error || edit?.status === 'saving' ? errorId : undefined}
 		inputmode="decimal"
 		autocomplete="off"
 		aria-keyshortcuts="ArrowUp ArrowDown"
 		data-assigned
 	/>
 	{#if error}<span id={errorId} role="alert" class="sr-only">{error}</span>{/if}
-	{#if hint}
+	{#if invalid}
 		<span
 			{@attach (node: HTMLElement) => {
 				node.scrollIntoView({ block: 'nearest' });
 			}}
 			aria-hidden="true"
-			class="mt-1 block text-xs whitespace-normal text-destructive">{hint}</span
+			class="mt-1 block text-xs whitespace-normal text-destructive"
+			>Try 120.00, 100+20 or +5. Esc restores.</span
 		>
+	{:else if refused}
+		<span class="mt-1 block text-xs text-destructive">Not saved</span>
+		<button
+			type="button"
+			class="min-h-7 w-full rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 pointer-coarse:min-h-11"
+			onpointerdown={(event) => {
+				event.preventDefault();
+			}}
+			onclick={retry}>Retry</button
+		>
+	{:else if edit?.status === 'saving'}
+		<span id={errorId} class="mt-1 block text-xs text-muted-foreground">Saving…</span>
 	{/if}
 </div>

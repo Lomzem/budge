@@ -14,7 +14,6 @@
 	import { SECTIONS } from '$lib/views';
 
 	import BrandMark from './brand-mark.svelte';
-	import SectionBadge from './section-badge.svelte';
 
 	const accounts = getAccounts();
 	const bank = getBankConnections();
@@ -50,13 +49,18 @@
 						<Icon aria-hidden="true" class="size-5 shrink-0 text-muted-foreground" />
 						<span class="flex-1">{section.label}</span>
 						{#if section.href === '/transactions' && unapprovedCount > 0}
-							<SectionBadge count={formatUnapprovedCount(unapprovedCount)} label="Unapproved" />
+							<span class="text-xs font-semibold tabular-nums"
+								>{formatUnapprovedCount(unapprovedCount)}<span class="sr-only">
+									Unapproved</span
+								></span
+							>
 						{:else if section.href === '/bank' && bank.needingYou > 0}
-							<SectionBadge
-								count={String(bank.needingYou)}
-								label="need you"
-								tone={bank.broken ? 'bad' : 'warn'}
-							/>
+							<span
+								class={[
+									'text-xs font-semibold tabular-nums',
+									bank.broken ? 'text-destructive' : 'text-warning'
+								]}>{bank.needingYou}<span class="sr-only"> need you</span></span
+							>
 						{/if}
 					</a>
 				</li>

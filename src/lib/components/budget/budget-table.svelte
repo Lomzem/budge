@@ -4,7 +4,7 @@
 	import { tick } from 'svelte';
 
 	import type { Id } from '$convex/_generated/dataModel';
-	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
+	import type { BudgetView } from '$lib/budget.svelte';
 	import { CategoryActions } from '$lib/categoryActions.svelte';
 	import DeleteCategoryDialog from '$lib/components/categories/delete-category-dialog.svelte';
 	import DeleteGroupDialog from '$lib/components/categories/delete-group-dialog.svelte';
@@ -33,6 +33,7 @@
 
 	let {
 		groups,
+		month,
 		selectedId,
 		collapsed,
 		onselect,
@@ -40,6 +41,7 @@
 		onadd
 	}: {
 		groups: BudgetView['groups'];
+		month: string;
 
 		selectedId: Id<'categories'> | null;
 
@@ -52,7 +54,6 @@
 		onadd: (group: { id: Id<'categoryGroups'>; name: string }) => void;
 	} = $props();
 
-	const budget = getBudgetMonth();
 	const actions = new CategoryActions();
 
 	const movable = $derived(groups.filter((group) => group.kind === 'normal'));
@@ -459,12 +460,15 @@
 									>
 										<Table.Cell>{@render name(category)}</Table.Cell>
 										<Table.Cell align="end">
-											<AssignedInput
-												quiet
-												amount={category.assigned}
-												label="Assigned for {category.name}"
-												onsave={(cents: number) => budget.setAssigned(category.id, cents)}
-											/>
+											{#key month}
+												<AssignedInput
+													quiet
+													{month}
+													categoryId={category.id}
+													amount={category.assigned}
+													label="Assigned for {category.name}"
+												/>
+											{/key}
 											{@render stackedAvailable(category.available, status?.class ?? '')}
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="xl">

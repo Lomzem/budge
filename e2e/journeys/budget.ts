@@ -1,7 +1,7 @@
 import { expect, type Locator } from '@playwright/test';
 
 import { formatCents } from '../../src/lib/domain/money';
-import { holdResponseTo, pausableSync } from '../heldResponse';
+import { failFirstCallTo, holdResponseTo, pausableSync } from '../heldResponse';
 import {
 	cents,
 	centsIn,
@@ -185,6 +185,133 @@ export const budget = {
 			});
 		}
 	},
+	'assign-relative': {
+		title: 'two relative assignments while the first save is held add both amounts',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			const saving = await holdResponseTo(page, 'budget:setAssigned');
+			const assigned = page.getByRole('textbox', { name: 'Assigned for Groceries' });
+			const ready = () => centsIn(page.getByTestId('ready-to-assign'));
+			const cells = page.getByRole('row').filter({ has: assigned }).getByRole('cell');
+			const group = page
+				.getByRole('row')
+				.filter({
+					has: page.getByRole('button', { name: 'Everyday', exact: true })
+				})
+				.getByRole('cell');
+			const groupAssigned = async () =>
+				cents(/−?\$[\d,]+\.\d{2}/.exec(await group.first().innerText())?.[0] ?? '');
+			const before = await step('read the saved Budget', async () => {
+				await page.setViewportSize({ width: 1280, height: 800 });
+				await openBudget(page);
+				return {
+					assigned: cents(await assigned.inputValue()),
+					ready: await ready(),
+					available: await centsIn(cells.last()),
+					group: await groupAssigned()
+				};
+			});
+			await step('add $5 twice before the first save returns', async () => {
+				await assigned.fill('+5');
+				await assigned.press('Enter');
+				await saving.held;
+				await expect(assigned).toHaveValue(typed(before.assigned + 500));
+				await assigned.fill('+5');
+				await assigned.press('Enter');
+				await expect(assigned).toHaveValue(typed(before.assigned + 1000));
+				await expect(page.getByText('Last saved totals')).toBeVisible();
+				await expect(page.getByText('Saving…', { exact: true })).toBeVisible();
+				await expect.poll(ready).toBe(before.ready);
+				saving.landEarliest();
+				await expect.poll(ready).not.toBe(before.ready);
+				await expect(assigned).toHaveValue(typed(before.assigned + 1000));
+				await expect(page.getByText('Saving…', { exact: true })).toBeVisible();
+				await assigned.fill('+5');
+				saving.release();
+			});
+			await step('both additions affect the complete Budget and persist', async () => {
+				await expect.poll(ready).toBe(before.ready - 1000);
+				await expect.poll(() => centsIn(cells.last())).toBe(before.available + 1000);
+				await expect.poll(groupAssigned).toBe(before.group + 1000);
+				await expect(assigned).toHaveValue('+5');
+				await assigned.press('Escape');
+				await expect(page.getByText('Last saved totals')).toHaveCount(0);
+				await reloadOnceSaved(page);
+				await expect(assigned).toHaveValue(typed(before.assigned + 1000));
+				await expect.poll(ready).toBe(before.ready - 1000);
+				await page.getByRole('button', { name: 'Next month', exact: true }).click();
+				await expect(assigned).toHaveValue(typed(0));
+				await expect.poll(() => centsIn(cells.last())).toBe(before.available + 1000);
+			});
+			await step(
+				'assigning to a card-funded deficit reduces the waiting amount, not Payment Available',
+				async () => {
+					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
+					const dining = page.getByRole('textbox', { name: 'Assigned for Dining Out' });
+					const card = page
+						.getByRole('row')
+						.filter({ has: page.getByRole('button', { name: 'Card', exact: true }) });
+					const waiting = card.getByText(/waiting on Dining Out/);
+					const beforeWaiting = cents(/\$[\d,]+\.\d{2}/.exec(await waiting.innerText())?.[0] ?? '');
+					const payment = await centsIn(card.getByRole('cell').last());
+					const readyBefore = await ready();
+					await dining.fill('+10');
+					await dining.press('Enter');
+					await expect(waiting).toHaveText(
+						`${formatCents(beforeWaiting - 1000)} waiting on Dining Out`
+					);
+					await expect.poll(() => centsIn(card.getByRole('cell').last())).toBe(payment);
+					await expect.poll(ready).toBe(readyBefore - 1000);
+					await reloadOnceSaved(page);
+					await expect(waiting).toHaveText(
+						`${formatCents(beforeWaiting - 1000)} waiting on Dining Out`
+					);
+					await expect.poll(ready).toBe(readyBefore - 1000);
+				}
+			);
+		}
+	},
+	'assign-refusal': {
+		title:
+			'a refused assignment keeps the attempted amount in its month and permits retry without retyping',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			const refusal = await failFirstCallTo(page, 'budget:setAssigned');
+			const assigned = page.getByRole('textbox', { name: 'Assigned for Groceries' });
+			const ready = () => centsIn(page.getByTestId('ready-to-assign'));
+			const before = await step('read the saved amount', async () => {
+				await openBudget(page);
+				return { assigned: cents(await assigned.inputValue()), ready: await ready() };
+			});
+			await step('the save is refused after focus has moved', async () => {
+				await assigned.fill('+5');
+				await assigned.press('Enter');
+				await refusal.called('budget:setAssigned');
+				refusal.failWithServerError('budget:setAssigned');
+				await expect(assigned).toHaveAttribute('aria-invalid', 'true');
+				await expect(assigned).toHaveValue(typed(before.assigned + 500));
+				await expect.poll(ready).toBe(before.ready);
+			});
+			await step('the refusal is scoped to its month and can be retried', async () => {
+				await page.getByRole('button', { name: 'Next month', exact: true }).click();
+				await expect(assigned).toHaveValue(typed(0));
+				await expect(assigned).not.toHaveAttribute('aria-invalid', 'true');
+				await page.getByRole('button', { name: 'Previous month', exact: true }).click();
+				await expect(assigned).toHaveAttribute('aria-invalid', 'true');
+				await expect(assigned).toHaveValue(typed(before.assigned + 500));
+				await page
+					.getByRole('row')
+					.filter({ has: assigned })
+					.getByRole('button', { name: 'Retry', exact: true })
+					.click();
+				await expect.poll(ready).toBe(before.ready - 500);
+				await reloadOnceSaved(page);
+				await expect(assigned).toHaveValue(typed(before.assigned + 500));
+				await expect(assigned).not.toHaveAttribute('aria-invalid', 'true');
+				await expect.poll(ready).toBe(before.ready - 500);
+			});
+		}
+	},
 	'needs-you': {
 		title:
 			'each Needs you item leads to what needs the owner: a filtered register or the overspent Category',
@@ -257,6 +384,58 @@ export const budget = {
 				const name = (await opened.textContent())?.trim() ?? '';
 				await expect(page.getByRole('region', { name, exact: true })).toContainText('Overspent by');
 			});
+
+			await step('hidden deficits remain actionable without showing the Categories', async () => {
+				await page.setViewportSize({ width: 1280, height: 800 });
+				await openBudget(page);
+				for (const name of ['Dining Out', 'Coffee']) {
+					const category = page.getByRole('button', { name, exact: true });
+					await category.click({ button: 'right' });
+					await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
+					await expect(category).toHaveCount(0);
+				}
+				const hidden = page.getByRole('region', { name: 'Hidden', exact: true });
+				await expect(hidden.getByRole('button', { name: 'Show Dining Out' })).toBeVisible();
+				await needsYou.getByRole('button', { name: '2 Categories overspent' }).click();
+				await expect(page.getByRole('region', { name: 'Dining Out', exact: true })).toContainText(
+					'Overspent by'
+				);
+				await expect(hidden.getByRole('button', { name: 'Show Dining Out' })).toBeVisible();
+				await needsYou.getByRole('button', { name: '2 Categories overspent' }).click();
+				await expect(page.getByRole('region', { name: 'Coffee', exact: true })).toContainText(
+					'Overspent by'
+				);
+				await reloadOnceSaved(page);
+				await expect(hidden.getByRole('button', { name: 'Show Coffee' })).toBeVisible();
+			});
+
+			await step(
+				'every exception action is on screen at 320 px, and a touch opens a hidden deficit',
+				async () => {
+					await page.goto('about:blank');
+					await page.setViewportSize({ width: 320, height: 640 });
+					const stopTouching = await useATouchScreen(page);
+					await openBudget(page);
+					for (const action of await needsYou
+						.getByRole('link')
+						.or(needsYou.getByRole('button'))
+						.all()) {
+						await expect(action).toBeInViewport({ ratio: 1 });
+						expect((await action.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+						if (await action.evaluate((node) => node.tagName === 'BUTTON'))
+							await expectTapTargetHeight(action, 44);
+					}
+					await expectNothingPastTheRightEdge(page);
+					await tap(page, needsYou.getByRole('button', { name: '2 overspent' }));
+					await expect(page.getByRole('dialog', { name: 'Dining Out' })).toContainText(
+						'Overspent by'
+					);
+					await tap(page, page.getByRole('button', { name: 'Close Dining Out' }));
+					await expect(needsYou.getByRole('button', { name: '2 overspent' })).toBeFocused();
+					await page.goto('about:blank');
+					await stopTouching();
+				}
+			);
 		}
 	},
 	'month-jump': {
@@ -310,6 +489,16 @@ export const budget = {
 				await expect(picker).toBeFocused();
 				await reloadOnceSaved(page);
 				await expect(page.getByText(monthName(12), { exact: true })).toBeVisible();
+			});
+
+			await step('This month is one action within the narrow month picker', async () => {
+				await picker.click();
+				await months.getByRole('button', { name: 'This month', exact: true }).click();
+				await expect(picker).toHaveAccessibleName(`${monthName(0)}, choose a month`);
+				await expect(picker).toBeFocused();
+				await picker.click();
+				await showYear(monthOf(12).getFullYear());
+				await months.getByRole('button', { name: monthName(12), exact: true }).click();
 			});
 
 			await step('the arrows still step one month', async () => {

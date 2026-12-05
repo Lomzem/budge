@@ -13,7 +13,7 @@ Navigate between budgeting views and retain theme choice.
 
 - Desktop (`lg` and up): the `Sections and Accounts` sidebar lists the Sections, then each Account under its Cash/Credit group with balances; `Add Account` sits beside the Accounts heading.
 - Phone: the `Sections` tab bar at the bottom. Transactions lists the Accounts as a `nav` named `Accounts` above `All Accounts`, inside the `Your Accounts` disclosure (collapsed unless opened before; arriving with a query string forces it closed); an Account page keeps the Transactions tab current (`aria-current="true"`).
-- Badges: Transactions shows the Unapproved count, Bank the things that need the owner. Screen readers hear `Transactions 3 Unapproved`.
+- Plain counts: Transactions shows the Unapproved count, Bank the things that need the owner. The current phone tab uses bold, underlined text; count arrival does not move the icons. Below `sm`, counts over 99 read `99+` visually; the accessible name retains the full formatted count. Screen readers hear `Transactions 3 Unapproved`.
 - Settings → `Theme` radio group.
 
 ## Driving it with Playwright
@@ -39,9 +39,9 @@ Preconditions:
 
 ## Gotchas
 
-- **Load:** a hard load of any Section paints the sidebar (or the phone tab bar) with the Sections at once, with `Loading…` in the page area; the Accounts list, the badges and the page join together once the owner check, the Accounts, the Bank Connections, the current Budget month and the shell queries (`src/lib/shellQueries.svelte.ts`) have each loaded or failed, so a first switch to any Section shows no `Loading…`. Only a forbidden account or an unreachable server (any of the owner check, the Accounts or a shell query failed) shows the centered Budge screen.
+- **Load:** a hard load of any Section paints the sidebar (or the phone tab bar) with the Sections at once, with `Loading…` in the page area; the Accounts list, the counts and the page join together once the owner check, the Accounts, the Bank Connections, the current Budget month and the shell queries (`src/lib/shellQueries.svelte.ts`) have each loaded or failed, so a first switch to any Section shows no `Loading…`. Only a forbidden account or an unreachable server (any of the owner check, the Accounts or a shell query failed) shows the centered Budge screen.
 - **Focus after a dialog:** closing any dialog focuses what opened it (for a dialog opened from a menu item, the menu's trigger), else the destination its page names (each feature file lists them), else `#main`; focus on `<body>` after a dialog closes is a bug. When another dialog stays open beneath it, focus stays inside that dialog: on its opener, destination or fallback when inside it, else its first focusable control.
-- **Manual drive:** keyboard-activate `Skip to content` and require focus on `#main`. In the sidebar, verify the Unapproved and Bank badges, Cash/Credit group totals and each Account balance against the `Your Accounts` disclosure at phone width.
+- **Manual drive:** keyboard-activate `Skip to content` and require focus on `#main`. In the sidebar, verify the Unapproved and Bank counts, Cash/Credit group totals and each Account balance against the `Your Accounts` disclosure at phone width.
 
 - Desktop Chromium mobile emulation does not prove iOS installation, safe areas, standalone auth or resume. No real-device proof in this run.
 - Sources: `e2e/journeys/shell.ts`; no additional public Convex API. Deployment/CI and capacity measurements are operational prerequisites, not UI paths; they remain outside local verification.

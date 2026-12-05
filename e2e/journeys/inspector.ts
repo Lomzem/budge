@@ -5,7 +5,6 @@ import { failFirstCallTo, holdResponseTo, pausableSync } from '../heldResponse';
 import {
 	cents,
 	centsIn,
-	choicesOf,
 	choose,
 	clickTheSpotOf,
 	openBudget,
@@ -382,12 +381,13 @@ export const inspector = {
 					).toBeVisible();
 					await inspector.getByRole('button', { name: 'Cover from another Category' }).click();
 					const from = inspector.getByRole('button', { name: 'From', exact: true });
-					await expect(from).toBeFocused();
+					const listbox = page.getByRole('listbox');
+					await expect(listbox).toBeVisible();
 					const overspentBy = await available(overspent);
 					expect(overspentBy).toBeLessThan(0);
 					const shortfall = cents(await inspector.getByLabel('Amount').inputValue());
 					expect(shortfall).toBe(-overspentBy);
-					const richest = (await choicesOf(from))
+					const richest = (await listbox.getByRole('option').allInnerTexts())
 						.map((label) => ({ label, available: cents(/\((.*)\)$/.exec(label)?.[1] ?? '') }))
 						.sort((a, b) => b.available - a.available)[0];
 					if (richest === undefined || richest.available < shortfall) {
@@ -395,7 +395,12 @@ export const inspector = {
 					}
 					const donor = richest.label.replace(/ \(.*\)$/, '');
 					const donorBefore = await available(donor);
-					await choose(from, richest.label);
+					await page.keyboard.press('Escape');
+					await expect(from).toBeFocused();
+					await inspector.getByRole('button', { name: 'Cover from another Category' }).click();
+					await listbox.getByRole('option', { name: richest.label, exact: true }).click();
+					await expect(inspector.getByLabel('Amount')).toBeFocused();
+					await expect.poll(() => available(overspent)).toBe(overspentBy);
 					await inspector.getByLabel('Amount').press('Enter');
 					await expect(inspector).not.toContainText('Overspent by');
 					await expect.poll(() => available(overspent)).toBe(0);

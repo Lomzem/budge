@@ -282,21 +282,3 @@
 @utility touch-callout-default {
 	-webkit-touch-callout: default;
 }
-
-@utility fade-edges {
-	mask-image: linear-gradient(
-		to right,
-		transparent 0,
-		black var(--fade-start, 0px),
-		black calc(100% - var(--fade-end, 0px)),
-		transparent 100%
-	);
-}
-
-@utility fade-start {
-	--fade-start: 2.5rem;
-}
-
-@utility fade-end {
-	--fade-end: 2.5rem;
-}

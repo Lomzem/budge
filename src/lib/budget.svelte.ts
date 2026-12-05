@@ -1,14 +1,33 @@
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import { useMutation, useQuery, type UseQueryReturn } from 'convex-svelte';
 import { createContext } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
+import { attempt } from '$lib/attempt';
 import { addMonths, localToday, monthOf } from '$lib/domain/dates';
 
 export type BudgetView = FunctionReturnType<typeof api.budget.month>;
 
+interface AssignmentEdit {
+	amount: number;
+	status: 'saving' | 'refused';
+}
+
 export class BudgetMonth {
+	readonly #assignmentEdits = new SvelteMap<string, AssignmentEdit>();
+	readonly hasAssignmentEdits = $derived.by(() => {
+		if ([...this.#assignmentEdits.values()].some((edit) => edit.status === 'saving')) return true;
+		const view = this.shown;
+		return (
+			view !== undefined &&
+			[...view.groups.flatMap((group) => group.categories), ...view.hidden].some(
+				(category) => this.assignmentEdit(view.month, category.id) !== undefined
+			)
+		);
+	});
+
 	month = $state('');
 
 	today = $state(localToday());
@@ -77,8 +96,23 @@ export class BudgetMonth {
 		this.today = localToday();
 	}
 
-	async setAssigned(categoryId: Id<'categories'>, amount: number) {
-		await this.#setAssigned({ month: this.month, categoryId, amount });
+	assignmentEdit(month: string, categoryId: Id<'categories'>) {
+		return this.#assignmentEdits.get(`${month}:${categoryId}`);
+	}
+
+	discardRefusedAssignment(month: string, categoryId: Id<'categories'>) {
+		const key = `${month}:${categoryId}`;
+		if (this.#assignmentEdits.get(key)?.status === 'refused') this.#assignmentEdits.delete(key);
+	}
+
+	async setAssigned(month: string, categoryId: Id<'categories'>, amount: number) {
+		const key = `${month}:${categoryId}`;
+		const edit: AssignmentEdit = { amount, status: 'saving' };
+		this.#assignmentEdits.set(key, edit);
+		const saved = await attempt(() => this.#setAssigned({ month, categoryId, amount }));
+		if (this.#assignmentEdits.get(key) !== edit) return;
+		if (saved.ok) this.#assignmentEdits.delete(key);
+		else this.#assignmentEdits.set(key, { amount, status: 'refused' });
 	}
 
 	async moveMoney(
