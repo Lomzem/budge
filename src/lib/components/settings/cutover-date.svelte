@@ -12,6 +12,7 @@
 
 	import LaterCutoverDialog from './later-cutover-dialog.svelte';
 
+	const id = $props.id();
 	const { settings } = getShellQueries();
 	const setCutoverDate = useMutation(api.settings.setCutoverDate);
 
@@ -55,8 +56,8 @@
 	}
 </script>
 
-<section aria-labelledby="cutover-heading" class="flex flex-col gap-3">
-	<h2 id="cutover-heading" class="text-lg font-bold">Cutover date</h2>
+<section aria-labelledby="{id}-heading" class="flex flex-col gap-3">
+	<h2 id="{id}-heading" class="text-lg font-bold">Cutover date</h2>
 	{#if changing || cutoverDate === null}
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<form
@@ -71,7 +72,7 @@
 		>
 			<div class="w-44">
 				<Input
-					id="cutover-date"
+					id="{id}-date"
 					type="date"
 					aria-label="Cutover date"
 					bind:ref={dateInput}

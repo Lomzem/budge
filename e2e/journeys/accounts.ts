@@ -249,6 +249,9 @@ export const accounts = {
 					const choose = page.getByRole('dialog', { name: 'Sample Savings Plus ending 4417' });
 					const savings = choose.getByRole('radio', { name: 'Into Savings' });
 					await expect(savings).toHaveAccessibleDescription('Already fed by Sample Community Bank');
+					await expect(choose.getByRole('radio', { name: 'Into Card', exact: true })).toHaveCount(
+						0
+					);
 					await savings.check();
 					await choose.getByRole('button', { name: 'Import its transactions' }).click();
 					await confirmStartingBalance(page, 'Starting balance', '1,000.00');
@@ -274,17 +277,14 @@ export const accounts = {
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			await step(
-				'Sample Rewards Card refuses a cash Account, then comes in as a new credit card owing $100.00',
+				'Sample Rewards Card offers only existing credit cards, then comes in as a new card owing $100.00',
 				async () => {
 					const held = await openHeld(page, 'Sample Rewards Card ending 9021');
 					const choose = page.getByRole('dialog', { name: 'Sample Rewards Card ending 9021' });
 					await expect(choose).toContainText('2 transactions waiting');
-					await choose.getByRole('radio', { name: 'Into Checking' }).check();
-					const importIt = choose.getByRole('button', { name: 'Import its transactions' });
-					await expect(importIt).toHaveAttribute('aria-disabled', 'true');
-					await expect(importIt).toHaveAccessibleDescription(
-						/^The bank says it's a credit card, but Checking is a cash Account/
-					);
+					await expect(choose.getByRole('radio', { name: 'Into Checking' })).toHaveCount(0);
+					await expect(choose.getByRole('radio', { name: 'Into Savings' })).toHaveCount(0);
+					await expect(choose.getByRole('radio', { name: 'Into Card', exact: true })).toBeVisible();
 					await choose.getByRole('radio', { name: 'Into a new Account' }).check();
 					await expect(choose.getByLabel('Name')).toHaveValue('Sample Rewards Card');
 					await choose.getByLabel('Name').fill('Rewards Card');
@@ -319,6 +319,11 @@ export const accounts = {
 				async () => {
 					const button = await openHeld(page, 'An unnamed bank Account', '1 transaction waiting');
 					await expect(choose.getByRole('radio', { name: 'Into a new Account' })).toBeChecked();
+					for (const name of ['Checking', 'Savings', 'Card']) {
+						await expect(
+							choose.getByRole('radio', { name: `Into ${name}`, exact: true })
+						).toBeVisible();
+					}
 					await choose.getByLabel('Name').fill('Service Account');
 					await expect(choose.getByRole('radio', { name: /^Cash/ })).not.toBeChecked();
 					await expect(choose.getByRole('radio', { name: 'Credit card' })).not.toBeChecked();
@@ -512,9 +517,9 @@ export const accounts = {
 			const intoSavings = feedOf(page, 'Sample Credit Union', 'Sample Savings Plus ending 4417');
 
 			await step(
-				'at 390 px, set Sample Savings Plus up into Savings and skip its starting balance: its Check balance takes focus',
+				'at 320 px, set Sample Savings Plus up into Savings and skip its starting balance: its Check balance takes focus',
 				async () => {
-					await page.setViewportSize({ width: 390, height: 740 });
+					await page.setViewportSize({ width: 320, height: 640 });
 					await openHeld(page, 'Sample Savings Plus ending 4417');
 					const choose = page.getByRole('dialog', { name: 'Sample Savings Plus ending 4417' });
 					await choose.getByRole('radio', { name: 'Into Savings' }).check();
@@ -533,6 +538,9 @@ export const accounts = {
 			await step('the card says it goes into Savings, starting balance not confirmed', async () => {
 				await expect(intoSavings.getByRole('link', { name: 'Savings' })).toBeVisible();
 				await expect(intoSavings).toContainText(unconfirmed);
+				await expect(
+					heldRegion(page).getByText('Sample Savings Plus', { exact: true })
+				).toHaveCount(0);
 			});
 
 			await step('stop syncing it into Savings, and bring it back for setup', async () => {

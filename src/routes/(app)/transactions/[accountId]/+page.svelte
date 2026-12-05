@@ -140,25 +140,22 @@
 					{account.kind === 'creditCard' ? 'Credit card' : 'Cash'} Account
 				</p>
 				<p
-					class="line-clamp-2 min-h-12 text-sm/6 break-words text-muted-foreground sm:line-clamp-1 sm:min-h-6"
+					class="min-h-12 text-sm/6 break-words text-muted-foreground sm:min-h-6"
 					data-testid="account-sync"
 				>
 					{#if feeder}
 						{@const attention = attentionOf(feeder)}
-						{#if attention !== null}
-							<a
-								href="{resolve('/bank')}#connection-{feeder._id}"
-								aria-label="{attention}: {feeder.name}"
-								class="mr-1 rounded-full bg-warning-tint px-2 py-0.5 text-xs font-bold text-warning underline-offset-4 hover:underline"
-								>{attention}</a
-							>
-						{/if}
 						{formatSynced(feeder.lastSyncedAt, bank.now)} from
 						<a
-							href={resolve('/bank')}
+							href="{resolve('/bank')}#connection-{feeder._id}"
+							aria-describedby={attention === null ? undefined : 'account-sync-attention'}
 							class="font-medium text-foreground underline underline-offset-4 hover:no-underline"
 							>{feeder.name}</a
 						>
+						{#if attention !== null}
+							· <span id="account-sync-attention" class="font-medium text-warning">{attention}</span
+							>
+						{/if}
 					{:else if bank.loaded}
 						Entered by hand or from bank files
 					{/if}

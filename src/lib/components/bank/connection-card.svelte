@@ -8,7 +8,7 @@
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import LandmarkIcon from '@lucide/svelte/icons/landmark';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
-	import { tick, untrack } from 'svelte';
+	import { tick } from 'svelte';
 
 	import { resolve } from '$app/paths';
 	import type { Id } from '$convex/_generated/dataModel';
@@ -31,13 +31,11 @@
 
 	let {
 		connection,
-		outcomes,
 		onsetup,
 		oncheck,
 		onremoved
 	}: {
 		connection: BankConnection;
-		outcomes: ReadonlyMap<Id<'connectionAccounts'>, string>;
 		onsetup: (account: HeldAccount) => void;
 		oncheck: (accountId: Id<'accounts'>) => void;
 		onremoved: (connectionId: Id<'bankConnections'>, report: string) => void;
@@ -145,49 +143,8 @@
 	);
 	const reconnectReason = $derived(connection.bankLogin ? undefined : `problems-${connection._id}`);
 
-	interface Seen {
-		_id: Id<'connectionAccounts'>;
-		label: string;
-		name: string;
-		mask: string | null;
-		waiting: string;
-	}
-	interface Row extends Seen {
-		held: HeldAccount | null;
-		outcome: string | null;
-	}
-	let seen: Seen[] = $state([]);
 	const held = $derived(bank.heldFrom(connection._id));
 	const nothingNeedsYou = $derived(problems.length === 0 && !feedsNeedYou && held.length === 0);
-
-	$effect(() => {
-		const known = untrack(() => seen);
-		for (const account of held) {
-			const label = labelOf(account);
-			const waiting = rowsOf(account);
-			const row = {
-				_id: account._id,
-				label,
-				name: account.name ?? 'An unnamed bank Account',
-				mask: account.mask,
-				waiting
-			};
-			const index = known.findIndex((candidate) => candidate._id === account._id);
-			if (index === -1) seen.push(row);
-			else if (known[index]?.label !== label || known[index].waiting !== waiting) {
-				seen[index] = row;
-			}
-		}
-	});
-
-	const rows: Row[] = $derived(
-		seen.flatMap((row) => {
-			const account = held.find((candidate) => candidate._id === row._id) ?? null;
-			const outcome = account === null ? (outcomes.get(row._id) ?? null) : null;
-			if (account === null && outcome === null) return [];
-			return [{ ...row, held: account, outcome }];
-		})
-	);
 
 	let confirmRemove = $state(false);
 	let removing = $state(false);
@@ -460,44 +417,36 @@
 			</div>
 		</div>
 	</div>
-	{#if rows.length > 0}
+	{#if held.length > 0}
 		<section
 			aria-labelledby="held-{connection._id}"
 			class="flex flex-col gap-1 border-t px-4 pt-3 pb-4 sm:px-5"
 		>
 			<h4 id="held-{connection._id}" class="font-bold">New bank Accounts</h4>
 			<ul class="flex flex-col divide-y">
-				{#each rows as row (row._id)}
+				{#each held as account (account._id)}
 					<li class="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
 						<div class="flex min-w-0 flex-1 basis-48 flex-col">
-							<span class="font-bold break-words">{row.name}</span>
-							{#if row.mask !== null}
-								<span class="text-sm text-muted-foreground">Ending {row.mask}</span>
+							<span class="font-bold break-words">{account.name ?? 'An unnamed bank Account'}</span>
+							{#if account.mask !== null}
+								<span class="text-sm text-muted-foreground">Ending {account.mask}</span>
 							{/if}
 							<span class="text-sm text-muted-foreground">
-								{row.outcome ?? row.waiting}
+								{rowsOf(account)}
 							</span>
 						</div>
-						{#if row.held !== null && row.outcome === null}
-							{@const account = row.held}
-							<div class="grid min-w-24">
-								<Button
-									variant="outline"
-									data-setup={row._id}
-									aria-label="Set up {row.label}"
-									onclick={() => {
-										onsetup(account);
-									}}
-								>
-									Set up
-								</Button>
-							</div>
-						{:else}
-							<span class="flex h-9 items-center gap-1.5 text-sm text-funded">
-								<CircleCheckIcon aria-hidden="true" class="size-4" />
-								Done
-							</span>
-						{/if}
+						<div class="grid min-w-24">
+							<Button
+								variant="outline"
+								data-setup={account._id}
+								aria-label="Set up {labelOf(account)}"
+								onclick={() => {
+									onsetup(account);
+								}}
+							>
+								Set up
+							</Button>
+						</div>
 					</li>
 				{/each}
 			</ul>
