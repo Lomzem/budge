@@ -85,11 +85,14 @@
 </svelte:head>
 
 {#if account}
-	<div class="flex flex-col gap-4">
-		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
-			<div class="flex min-w-0 flex-col gap-1">
-				<div class="-mr-2 flex min-w-0 items-center gap-1">
-					<h1 class="truncate text-2xl font-bold tracking-tight" aria-describedby="account-kind">
+	<div class="flex flex-col gap-3 sm:gap-4">
+		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-2 sm:gap-y-4">
+			<div class="flex w-full min-w-0 flex-col sm:w-auto sm:gap-1">
+				<div class="flex min-w-0 items-center gap-1 sm:-mr-2">
+					<h1
+						class="min-w-0 text-2xl font-bold tracking-tight break-words sm:truncate"
+						aria-describedby="account-kind"
+					>
 						{account.name}
 					</h1>
 					<DropdownMenu.Root>
@@ -144,14 +147,14 @@
 				{#if feeder}
 					{@const attention = attentionOf(feeder)}
 					<p
-						class="min-h-12 text-sm/6 break-words text-muted-foreground sm:min-h-6"
+						class="relative min-h-12 text-sm/6 break-words text-muted-foreground sm:min-h-6 pointer-coarse:sm:min-h-11"
 						data-testid="account-sync"
 					>
 						{formatSynced(feeder.lastSyncedAt, bank.now)} from
 						<a
 							href="{resolve('/bank')}#connection-{feeder._id}"
 							aria-describedby={attention === null ? undefined : 'account-sync-attention'}
-							class="font-medium text-foreground underline underline-offset-4 hover:no-underline"
+							class="font-medium text-foreground underline underline-offset-4 hover:no-underline pointer-coarse:after:absolute pointer-coarse:after:inset-0"
 							>{feeder.name}</a
 						>
 						{#if attention !== null}
@@ -162,14 +165,14 @@
 				{/if}
 			</div>
 			<div
-				class="grid w-full items-end gap-x-4 sm:flex sm:w-auto sm:flex-wrap sm:gap-x-6 sm:gap-y-3"
+				class="grid w-full items-center gap-x-2 sm:flex sm:w-auto sm:flex-wrap sm:items-end sm:gap-x-6 sm:gap-y-3"
 			>
 				<div class="contents sm:flex sm:flex-col sm:items-end">
-					<p class="col-start-1 text-sm font-bold">Balance</p>
+					<p class="col-start-1 row-start-1 text-sm font-bold">Balance</p>
 					<p
 						data-testid="account-balance"
 						class={[
-							'col-start-1 w-fit text-2xl font-bold',
+							'col-span-2 col-start-1 row-start-2 w-fit text-2xl font-bold',
 							account.balance < 0 && 'text-destructive'
 						]}
 					>
@@ -178,7 +181,7 @@
 				</div>
 				<div class="contents sm:flex sm:flex-col sm:items-start sm:gap-1">
 					<p
-						class="col-start-1 mt-1 text-sm text-muted-foreground sm:mt-0"
+						class="col-span-2 col-start-2 row-start-1 text-right text-sm text-muted-foreground sm:text-left"
 						data-testid="last-reconciled"
 					>
 						{#if account.lastReconciledOn}
@@ -189,7 +192,7 @@
 							Not reconciled yet
 						{/if}
 					</p>
-					<div class="col-start-2 row-span-3 row-start-1 self-end justify-self-end">
+					<div class="col-start-3 row-start-2 justify-self-end">
 						<Button variant="outline" size="sm" onclick={() => (reconcileOpen = true)}>
 							Reconcile
 						</Button>

@@ -11,6 +11,8 @@ import {
 	expectNothingPastTheRightEdge,
 	openAccount,
 	reloadOnceSaved,
+	touchscreen,
+	useATouchScreen,
 	type Journey
 } from './journey';
 
@@ -1189,6 +1191,85 @@ export const transactions = {
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
 			const balance = () => centsIn(page.getByTestId('account-balance'));
+			const checkingBefore = await step(
+				'note the linked Checking balance and switch to phone',
+				async () => {
+					await page.goto('/');
+					await expect(page.getByRole('heading', { name: 'Budget', level: 1 })).toBeVisible();
+					await expect(page.getByRole('textbox', { name: 'Assigned for Groceries' })).toBeVisible();
+					await openAccount(page, 'Checking');
+					await page.setViewportSize({ width: 320, height: 640 });
+					return balance();
+				}
+			);
+			const stopTouching = await useATouchScreen(page);
+			const checkingApprove = page.getByRole('button', {
+				name: /^Approve SAMPLE PET SUPPLY 0311,/
+			});
+			const checkingPayee = page.getByRole('button', { name: /^SAMPLE PET SUPPLY 0311, edit/ });
+			try {
+				await step('the first Checking approval is fully tappable without scrolling', async () => {
+					await reloadOnceSaved(page);
+					const sync = page.getByTestId('account-sync');
+					await expect(sync).toContainText(/^Synced /);
+					await expect(
+						sync.getByRole('link', { name: 'Sample Credit Union' })
+					).toHaveAccessibleDescription(/^Consent ends /);
+					await expect(checkingApprove).toBeVisible();
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					const nav = page.getByRole('navigation', { name: 'Sections', exact: true });
+					await expect(nav).toBeVisible();
+					const hit = await checkingApprove.evaluate((button) => {
+						const { x, y, width, height } = button.getBoundingClientRect();
+						return {
+							x,
+							y,
+							width,
+							height,
+							misses: [y + 1, y + height / 2, y + height - 1].filter(
+								(at) => !button.contains(document.elementFromPoint(x + width / 2, at))
+							)
+						};
+					});
+					expect(await page.evaluate(() => window.scrollY)).toBe(0);
+					expect(hit.width).toBeGreaterThanOrEqual(44);
+					expect(hit.height).toBeGreaterThanOrEqual(44);
+					expect(
+						hit.misses,
+						`Approve at y=${String(hit.y)}–${String(hit.y + hit.height)} has covered touch points`
+					).toEqual([]);
+					await expectClearOf(checkingApprove, nav);
+					await expectNothingPastTheRightEdge(page);
+				});
+				await step('touching Approve saves the row, keeps balance and moves focus', async () => {
+					const box = await checkingApprove.boundingBox();
+					if (!box) throw new Error('Missing Approve target');
+					const screen = await touchscreen(page);
+					try {
+						await screen.touch('touchStart', [
+							{ id: 1, x: box.x + box.width / 2, y: box.y + box.height - 2 }
+						]);
+						await screen.touch('touchEnd', []);
+					} finally {
+						await screen.detach();
+					}
+					await expect(checkingApprove).toHaveCount(0);
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					await expect(
+						page.getByRole('button', { name: 'Approve all', exact: true })
+					).toBeFocused();
+					await expect.poll(balance).toBe(checkingBefore);
+				});
+				await step('the Checking approval and balance survive reload', async () => {
+					await reloadOnceSaved(page);
+					await expect(checkingPayee).toBeVisible();
+					await expect(checkingApprove).toHaveCount(0);
+					await expect.poll(balance).toBe(checkingBefore);
+				});
+			} finally {
+				await stopTouching();
+			}
+			await page.setViewportSize({ width: 1280, height: 800 });
 			const before = await step('note the Card balance', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Card');
