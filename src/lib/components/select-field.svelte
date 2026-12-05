@@ -9,6 +9,7 @@
 		placeholder = '',
 		disabled = false,
 		required = false,
+		wrap = false,
 		onValueChange,
 		onclosed,
 		...trigger
@@ -21,6 +22,7 @@
 		placeholder?: string;
 		disabled?: boolean;
 		required?: boolean;
+		wrap?: boolean;
 		onValueChange?: (value: string) => void;
 		onclosed?: () => void;
 	} = $props();
@@ -52,8 +54,10 @@
 		disabled: choice.disabled ?? false
 	}))}
 >
-	<Select.Trigger {...trigger} aria-required={required}>
-		<span class="min-w-0 truncate">{chosen?.label ?? placeholder}</span>
+	<Select.Trigger {...trigger} aria-required={required} {wrap}>
+		<span class={wrap ? 'min-w-0 break-words whitespace-normal' : 'min-w-0 truncate'}
+			>{chosen?.label ?? placeholder}</span
+		>
 	</Select.Trigger>
 	<Select.Content>
 		{#each choices as entry, index (index)}

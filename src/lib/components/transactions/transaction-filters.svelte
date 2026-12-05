@@ -231,10 +231,11 @@
 		]}
 	>
 		{#if showAccount}
-			<div class="col-span-2 flex flex-col gap-1 @3xl:col-span-1">
+			<div class="col-span-2 flex min-w-0 flex-col gap-1 @3xl:col-span-1">
 				<Label for="transaction-filter-account">Account</Label>
 				<SelectField
 					id="transaction-filter-account"
+					wrap
 					bind:value={values.accountId}
 					choices={[
 						{ value: '', label: 'All Accounts' },
@@ -243,35 +244,39 @@
 				/>
 			</div>
 		{/if}
-		<div class="flex flex-col gap-1">
+		<div class="flex min-w-0 flex-col gap-1">
 			<Label for="transaction-filter-category">Category</Label>
 			<CategoryPicker
 				id="transaction-filter-category"
+				wrap
 				bind:value={values.categoryId}
 				choices={categoryChoices()}
 			/>
 		</div>
-		<div class="flex flex-col gap-1">
+		<div class="flex min-w-0 flex-col gap-1">
 			<Label for="transaction-filter-status">Status</Label>
 			<SelectField
 				id="transaction-filter-status"
+				wrap
 				bind:value={values.status}
 				choices={statusChoices}
 			/>
 		</div>
-		<div class="flex flex-col gap-1">
+		<div class="flex min-w-0 flex-col gap-1">
 			<Label for="transaction-filter-payee">Payee</Label>
 			<CategoryPicker
 				id="transaction-filter-payee"
+				wrap
 				searchLabel="Search Payees"
 				bind:value={values.payeeId}
 				choices={payeeChoices()}
 			/>
 		</div>
-		<div class="flex flex-col gap-1">
+		<div class="flex min-w-0 flex-col gap-1">
 			<Label for="transaction-filter-dates">Dates</Label>
 			<SelectField
 				id="transaction-filter-dates"
+				wrap
 				bind:value={
 					() => dateChoice,
 					(range: string) => {
@@ -288,7 +293,7 @@
 			/>
 		</div>
 		{#if dateChoice === 'custom'}
-			<div class="flex flex-col gap-1">
+			<div class="flex min-w-0 flex-col gap-1 @max-xs:col-span-2">
 				<Label for="transaction-filter-from">From</Label>
 				<Input
 					id="transaction-filter-from"
@@ -301,7 +306,7 @@
 					}
 				/>
 			</div>
-			<div class="flex flex-col gap-1">
+			<div class="flex min-w-0 flex-col gap-1 @max-xs:col-span-2">
 				<Label for="transaction-filter-to">To</Label>
 				<Input
 					id="transaction-filter-to"

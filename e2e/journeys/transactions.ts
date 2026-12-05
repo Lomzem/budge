@@ -1,7 +1,7 @@
 import { expect, type Locator } from '@playwright/test';
 
 import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
-import { holdResponseTo, withholdQueryResult } from '../heldResponse';
+import { failFirstCallTo, holdResponseTo, withholdQueryResult } from '../heldResponse';
 import {
 	centsIn,
 	choicesOf,
@@ -477,6 +477,7 @@ export const transactions = {
 			'Unapproved Transactions come first under their own heading, and Approve all or Approve shown can be undone',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
+			const held = await holdResponseTo(page, 'transactions:approve');
 			const approveAll = page.getByRole('button', { name: /^Approve (all )?\d/ });
 			const waitingHeading = page.getByRole('rowheader', { name: 'Unapproved', exact: true });
 			const unapprovedRows = () =>
@@ -506,10 +507,56 @@ export const transactions = {
 				async () => {
 					const rowApprove = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
 					await rowApprove.click();
+					await held.held;
+					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
+					await expect(pending).toBeDisabled();
+					await expect(pending).toHaveText('Approving…');
+					await expect(approveAll).toHaveText(label ?? '');
+					await expect(approveAll).toBeDisabled();
+					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
+					const searchbox = page.getByRole('searchbox', { name: 'Search' });
+					await searchbox.focus();
+					held.release();
 					await expect(page.getByText('Approved SAMPLE BOOKSHOP 0193.')).toBeVisible();
+					await expect(searchbox).toBeFocused();
 					await expect(rowApprove).toHaveCount(0);
 					await page.getByRole('button', { name: 'Undo', exact: true }).click();
 					await expect(rowApprove).toBeFocused();
+					await expect(approveAll).toHaveText(label ?? '');
+				}
+			);
+
+			await step(
+				'a refused row approval permits unrelated work, guards a repeated key press, and leaves the newer Undo available',
+				async () => {
+					const refusal = await failFirstCallTo(page, 'transactions:approve');
+					await reloadOnceSaved(page);
+					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
+					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
+					await bookshop.click();
+					await refusal.called('transactions:approve');
+					await expect(pending).toBeDisabled();
+					await pending.press('Enter');
+					await hardware.click();
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					await expect(pending).toBeVisible();
+					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+					const shellLink = page.getByRole('link', {
+						name: `Transactions ${String(total - 1)} Unapproved`
+					});
+					await expect(shellLink).toBeVisible();
+					const searchbox = page.getByRole('searchbox', { name: 'Search' });
+					await searchbox.focus();
+					refusal.failWithServerError('transactions:approve');
+					await expect(bookshop).toBeEnabled();
+					await expect(searchbox).toBeFocused();
+					await expect(page.getByRole('alert')).toHaveText(
+						"Budge couldn't approve the Transaction. Try again."
+					);
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					await page.getByRole('button', { name: 'Undo', exact: true }).click();
+					await expect(hardware).toBeVisible();
 					await expect(approveAll).toHaveText(label ?? '');
 				}
 			);
@@ -591,6 +638,34 @@ export const transactions = {
 					await page.getByRole('button', { name: 'Undo', exact: true }).click();
 					await expect.poll(unapprovedRows).toEqual(waiting);
 					await expect(approveAll).toHaveText(label ?? '');
+				}
+			);
+
+			await step(
+				'a late approval saves after the filters change without moving focus or offering a late Undo',
+				async () => {
+					const late = await holdResponseTo(page, 'transactions:approve');
+					await reloadOnceSaved(page);
+					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+					await bookshop.click();
+					await late.held;
+					const searchbox = page.getByRole('searchbox', { name: 'Search' });
+					await searchbox.fill('HARDWARE');
+					await expect(page.getByRole('button', { name: /^Approve .*shown$/ })).toBeVisible();
+					late.release();
+					await expect(page.getByRole('button', { name: /edit Transaction on/ })).toHaveCount(1);
+					await expect(searchbox).toBeFocused();
+					await page.getByRole('button', { name: 'Clear search and filters' }).click();
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
+					).toBeVisible();
+					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
+					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+					await reloadOnceSaved(page);
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
+					).toBeVisible();
+					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
 				}
 			);
 		}

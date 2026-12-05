@@ -26,13 +26,19 @@
 		ref = $bindable(null),
 		class: className,
 		variant = 'none',
+		wrap = false,
 		...restProps
-	}: PopoverPrimitive.TriggerProps & { variant?: PopoverTriggerVariant } = $props();
+	}: PopoverPrimitive.TriggerProps & { variant?: PopoverTriggerVariant; wrap?: boolean } = $props();
 </script>
 
 <PopoverPrimitive.Trigger
 	bind:ref
 	data-slot="popover-trigger"
-	class={cn(popoverTriggerVariants({ variant }), className)}
+	class={cn(
+		popoverTriggerVariants({ variant }),
+		wrap &&
+			'h-auto min-h-9 grow py-1 @max-xs:gap-1 @max-xs:pl-2 pointer-coarse:h-auto pointer-coarse:min-h-11',
+		className
+	)}
 	{...restProps}
 />

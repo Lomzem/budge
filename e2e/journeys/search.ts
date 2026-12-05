@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
 import { choose, expectNothingPastTheRightEdge, reloadOnceSaved, type Journey } from './journey';
@@ -8,6 +8,21 @@ async function openAllAccounts(page: Page) {
 	await expect(
 		page.getByRole('heading', { level: 1, name: 'Transactions', exact: true })
 	).toBeVisible();
+}
+
+async function expectVisibleValue(field: Locator, value: string) {
+	const text = field.getByText(value, { exact: true });
+	await expect(text).toBeVisible();
+	await expect
+		.poll(() =>
+			text.evaluate((element) =>
+				Math.max(
+					element.scrollWidth - element.clientWidth,
+					element.scrollHeight - element.clientHeight
+				)
+			)
+		)
+		.toBeLessThanOrEqual(1);
 }
 
 async function listedDates(page: Page) {
@@ -161,6 +176,16 @@ export const search = {
 				}
 			);
 
+			await step('long filter values remain readable on desktop', async () => {
+				const category = page.getByLabel('Category', { exact: true });
+				const payee = page.getByLabel('Payee', { exact: true });
+				await choose(category, 'Emergency Fund');
+				await expectVisibleValue(category, 'Emergency Fund');
+				await choose(payee, 'Sample Warehouse Club');
+				await expectVisibleValue(payee, 'Sample Warehouse Club');
+				await page.getByRole('button', { name: 'Clear search and filters' }).click();
+			});
+
 			await step('Clear search and filters resets them', async () => {
 				await choose(page.getByLabel('Category', { exact: true }), 'Gifts');
 				await page.getByRole('button', { name: 'Clear search and filters' }).click();
@@ -223,10 +248,31 @@ export const search = {
 				for (const label of ['Search', 'Account', 'Category', 'Payee', 'Dates']) {
 					await expect(page.getByLabel(label, { exact: true })).toBeVisible();
 				}
+				const category = page.getByLabel('Category', { exact: true });
+				const payee = page.getByLabel('Payee', { exact: true });
+				const dates = page.getByLabel('Dates', { exact: true });
+				await expectVisibleValue(category, 'Any Category');
+				await choose(category, 'Emergency Fund');
+				await expectVisibleValue(category, 'Emergency Fund');
+				await choose(payee, 'Sample Warehouse Club');
+				await expectVisibleValue(payee, 'Sample Warehouse Club');
+				await choose(category, 'Any Category');
+				await choose(payee, 'Any Payee');
 				await expect(page.getByLabel('From', { exact: true })).toBeHidden();
-				await choose(page.getByLabel('Dates', { exact: true }), 'Custom dates');
-				await expect(page.getByLabel('From', { exact: true })).toBeVisible();
-				await expect(page.getByLabel('To', { exact: true })).toBeVisible();
+				await choose(dates, 'Last 30 days');
+				await choose(dates, 'Custom dates');
+				await expectVisibleValue(dates, 'Custom dates');
+				const today = localToday();
+				const from = page.getByLabel('From', { exact: true });
+				const to = page.getByLabel('To', { exact: true });
+				await expect(from).toHaveValue(addDays(today, -29));
+				await expect(to).toHaveValue(today);
+				await from.fill(addDays(today, -7));
+				await expect(from).toBeFocused();
+				await expect
+					.poll(() => new URL(page.url()).searchParams.get('from'))
+					.toBe(addDays(today, -7));
+				await expectNothingPastTheRightEdge(page);
 				await choose(page.getByLabel('Dates', { exact: true }), 'Any dates');
 				await expect(page.getByLabel('From', { exact: true })).toBeHidden();
 			});
