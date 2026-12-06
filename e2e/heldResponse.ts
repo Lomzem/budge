@@ -175,18 +175,24 @@ export async function answerInsteadOfServer(page: Page, ...udfPaths: string[]) {
 export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
 	const calls = new Map<
 		string,
-		{ requestId: unknown; count: number } & PromiseWithResolvers<undefined>
+		{
+			requestId: unknown;
+			frame: Frame | undefined;
+			count: number;
+		} & PromiseWithResolvers<undefined>
 	>(
 		udfPaths.map((udfPath) => [
 			udfPath,
-			{ requestId: undefined, count: 0, ...Promise.withResolvers<undefined>() }
+			{ requestId: undefined, frame: undefined, count: 0, ...Promise.withResolvers<undefined>() }
 		])
 	);
 	let browser: WebSocketRoute | undefined;
+	let upstream: { send(frame: Frame): void } | undefined;
 
 	await page.routeWebSocket(/\/api\/[^/]+\/sync$/, (socket) => {
 		browser = socket;
 		const server = socket.connectToServer();
+		upstream = server;
 		socket.onMessage((frame) => {
 			const message = parse(frame);
 			const call =
@@ -197,6 +203,7 @@ export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
 				call.count += 1;
 				if (call.requestId === undefined) {
 					call.requestId = message.requestId;
+					call.frame = frame;
 					call.resolve(undefined);
 					return;
 				}
@@ -224,17 +231,26 @@ export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
 			const call = callTo(udfPath);
 			const next = Promise.withResolvers<undefined>();
 			call.requestId = undefined;
+			call.frame = undefined;
 			call.promise = next.promise;
 			call.resolve = next.resolve;
 			call.reject = next.reject;
 		},
+		forward(udfPath: string) {
+			const call = callTo(udfPath);
+			if (call.frame === undefined) throw new Error(`${udfPath} has not been called`);
+			const frame = call.frame;
+			call.frame = undefined;
+			upstream?.send(frame);
+		},
 		failWithServerError(udfPath: string) {
-			const { requestId } = callTo(udfPath);
-			if (requestId === undefined) throw new Error(`${udfPath} has not been called`);
+			const call = callTo(udfPath);
+			if (call.requestId === undefined) throw new Error(`${udfPath} has not been called`);
+			call.frame = undefined;
 			browser?.send(
 				JSON.stringify({
 					type: 'MutationResponse',
-					requestId,
+					requestId: call.requestId,
 					success: false,
 					result: 'Server Error',
 					logLines: []

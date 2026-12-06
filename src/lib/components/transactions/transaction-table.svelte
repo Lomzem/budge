@@ -301,12 +301,11 @@
 				undoable = next;
 				return true;
 			},
-			restoreUndo(entry: Undoable) {
-				if (destroyed || revision <= claimedUndoRevision || isRetired(entry, revision)) {
-					return false;
-				}
-				undoable ??= entry;
-				return true;
+			restoreUndo(entry: Undoable): 'restored' | 'superseded' | 'retired' {
+				if (destroyed || isRetired(entry, revision)) return 'retired';
+				if (undoable !== null || revision <= claimedUndoRevision) return 'superseded';
+				undoable = entry;
+				return 'restored';
 			},
 			ownsUndo: () => ownsContext() && claimedUndoRevision === revision && undoable !== null,
 			clearSelection() {
@@ -936,11 +935,13 @@
 			return [...putBack, ...(kept > 0 ? [keptText(entry.label, kept, back)] : [])].join(' ');
 		});
 		if (!restored.ok) {
-			if (op.restoreUndo(entry) && op.inView()) {
+			const outcome = op.restoreUndo(entry);
+			if (outcome !== 'retired' && op.inView()) {
+				const action = entry.kind === 'approved' ? 'undo the approvals' : 'put the Categories back';
 				rowError =
-					entry.kind === 'approved'
-						? "Budge couldn't undo the approvals. Try again."
-						: "Budge couldn't put the Categories back. Try again.";
+					outcome === 'restored'
+						? `Budge couldn't ${action}. Try again.`
+						: `Budge couldn't ${action}.`;
 			}
 			return;
 		}

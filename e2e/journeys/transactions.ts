@@ -778,6 +778,41 @@ export const transactions = {
 					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
 				}
 			);
+
+			await step(
+				'a failed Undo superseded by another approval keeps that newer Undo and reports the failure without inviting a wrong retry',
+				async () => {
+					const refusal = await failFirstCallTo(
+						page,
+						'transactions:approve',
+						'transactions:unapprove'
+					);
+					await reloadOnceSaved(page);
+					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
+					const petSupply = page.getByRole('button', { name: /^Approve SAMPLE PET SUPPLY 0311,/ });
+					const undo = page.getByRole('button', { name: 'Undo', exact: true });
+					await hardware.click();
+					await refusal.called('transactions:approve');
+					refusal.forward('transactions:approve');
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					refusal.failNext('transactions:approve');
+					await petSupply.click();
+					await refusal.called('transactions:approve');
+					await undo.click();
+					await refusal.called('transactions:unapprove');
+					refusal.forward('transactions:approve');
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					refusal.failWithServerError('transactions:unapprove');
+					await expect(page.getByRole('alert')).toHaveText("Budge couldn't undo the approvals.");
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					await undo.click();
+					await expect(petSupply).toBeVisible();
+					await expect(hardware).toHaveCount(0);
+					await reloadOnceSaved(page);
+					await expect(petSupply).toBeVisible();
+					await expect(hardware).toHaveCount(0);
+				}
+			);
 		}
 	},
 	'select-categorize': {
