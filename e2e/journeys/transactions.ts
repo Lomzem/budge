@@ -580,6 +580,15 @@ export const transactions = {
 						"Budge couldn't approve SAMPLE BOOKSHOP 0193. Try again."
 					);
 					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					refusal.failNext('transactions:approve');
+					await bookshop.click();
+					await refusal.called('transactions:approve');
+					refusal.failWithServerError('transactions:approve');
+					await expect(bookshop).toBeEnabled();
+					await expect(page.getByRole('alert')).toHaveText(
+						"Budge couldn't approve SAMPLE BOOKSHOP 0193. Try again."
+					);
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
 					await page.getByRole('button', { name: 'Undo', exact: true }).click();
 					await expect(hardware).toBeVisible();
 					await expect(approveAll).toHaveText(label ?? '');
@@ -943,15 +952,18 @@ export const transactions = {
 					await expect(picked).toHaveCount(0);
 					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Groceries, /);
 					await expect(page.getByText('1 Transaction now Groceries.')).toBeVisible();
+					await choose(categoryIn(bookshop), 'Coffee');
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Coffee, /);
+					await expect(undo).toHaveCount(0);
 					both.release('transactions:approve');
 					await expect(petSupplyApprove).toHaveCount(0);
 					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
 					await undo.click();
 					await expect(petSupplyApprove).toBeVisible();
-					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Groceries, /);
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Coffee, /);
 					await reloadOnceSaved(page);
 					await expect(petSupplyApprove).toBeVisible();
-					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Groceries, /);
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Coffee, /);
 				}
 			);
 

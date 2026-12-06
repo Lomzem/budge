@@ -234,6 +234,7 @@
 	let undoable = $state<Undoable | null>(null);
 	let undoRevision = 0;
 	let claimedUndoRevision = 0;
+	const retiredAt = new SvelteMap<Id<'transactions'>, number>();
 	let destroyed = false;
 	onDestroy(() => {
 		destroyed = true;
@@ -277,7 +278,7 @@
 	);
 	function beginOperation(trackSelection = false) {
 		rowError = '';
-		undoable = null;
+		if (undoable?.kind === 'undone') undoable = null;
 		const revision = ++undoRevision;
 		let from = selection.mark();
 		const typedSearch = filterValues.search;
@@ -295,7 +296,9 @@
 			inView,
 			ownsSelection,
 			claimUndo(next: Undoable) {
-				if (!ownsContext() || revision <= claimedUndoRevision) return false;
+				if (!ownsContext() || revision <= claimedUndoRevision || isRetired(next, revision)) {
+					return false;
+				}
 				claimedUndoRevision = revision;
 				undoable = next;
 				return true;
@@ -312,13 +315,13 @@
 		if (entry.kind === 'categorized') return entry.record.changes.map((c) => c.transactionId);
 		return [];
 	}
+	function isRetired(entry: Undoable, since: number) {
+		return touchedBy(entry).some((id) => (retiredAt.get(id) ?? 0) > since);
+	}
 	function retireUndoOf(transactionId: Id<'transactions'> | undefined) {
-		if (undoable === null || transactionId === undefined) return;
-		if (touchedBy(undoable).includes(transactionId)) {
-			undoable = null;
-			undoRevision += 1;
-			claimedUndoRevision = undoRevision;
-		}
+		if (transactionId === undefined) return;
+		retiredAt.set(transactionId, ++undoRevision);
+		if (undoable !== null && touchedBy(undoable).includes(transactionId)) undoable = null;
 	}
 	const selection = new SelectionPerScope(
 		() => scopeKey,
@@ -917,6 +920,7 @@
 		if (undo === null || undo.kind === 'undone') return;
 		const entry = undo;
 		const op = beginOperation();
+		undoable = null;
 		const restored = await attempt(async () => {
 			if (entry.kind === 'approved') {
 				const count = await unapprove({ transactionIds: entry.transactionIds });

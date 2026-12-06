@@ -24,6 +24,7 @@ export class BudgetMonth {
 	readonly #assignmentEdits = new SvelteMap<string, AssignmentEdit>();
 	readonly #pendingBudgetMutations = new SvelteMap<string, number>();
 	readonly #queuedAssignments = new SvelteMap<string, AssignmentIntent>();
+	readonly #mutationEpoch = new SvelteMap<string, number>();
 	readonly hasRefusedAssignmentEdits = $derived.by(() => {
 		const view = this.shown;
 		return (
@@ -171,9 +172,14 @@ export class BudgetMonth {
 		if (this.#assignmentEdits.get(key)?.status === 'refused') this.#assignmentEdits.delete(key);
 	}
 
+	#bumpEpoch(keys: readonly string[]) {
+		for (const key of keys) this.#mutationEpoch.set(key, (this.#mutationEpoch.get(key) ?? 0) + 1);
+	}
+
 	async setAssigned(month: string, categoryId: Id<'categories'>, amount: number) {
 		if (this.hasPendingBudgetMutation(month, categoryId)) return;
 		const key = this.#key(month, categoryId);
+		this.#bumpEpoch([key]);
 		const edit: AssignmentEdit = { amount, status: 'saving' };
 		this.#assignmentEdits.set(key, edit);
 		const saved = await attempt(() => this.#setAssigned({ month, categoryId, amount }));
@@ -215,6 +221,7 @@ export class BudgetMonth {
 	}
 
 	async #resolveOffMonthQueued(month: string, categoryId: Id<'categories'>, key: string) {
+		const epoch = this.#mutationEpoch.get(key) ?? 0;
 		this.#adjustPending([key], 1);
 		const found = await attempt(() =>
 			this.#client.query(api.budget.month, { month, today: this.today })
@@ -223,6 +230,10 @@ export class BudgetMonth {
 		if (this.hasPendingBudgetMutation(month, categoryId)) return;
 		const latest = this.#queuedAssignments.get(key);
 		if (latest === undefined) return;
+		if ((this.#mutationEpoch.get(key) ?? 0) !== epoch) {
+			this.#flushQueued(month, categoryId, key);
+			return;
+		}
 		if (!found.ok) {
 			if (this.#savedAssigned(month, categoryId) !== undefined || latest.kind === 'set') {
 				this.#flushQueued(month, categoryId, key);
@@ -271,6 +282,7 @@ export class BudgetMonth {
 				return { categoryId, key, prior: current?.status === 'refused' ? current : undefined };
 			});
 		const keys = entries.map((entry) => entry.key);
+		this.#bumpEpoch(keys);
 		this.#adjustPending(keys, 1);
 		let succeeded = false;
 		let value!: T;

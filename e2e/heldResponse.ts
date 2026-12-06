@@ -220,6 +220,14 @@ export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
 		callsTo(udfPath: string) {
 			return callTo(udfPath).count;
 		},
+		failNext(udfPath: string) {
+			const call = callTo(udfPath);
+			const next = Promise.withResolvers<undefined>();
+			call.requestId = undefined;
+			call.promise = next.promise;
+			call.resolve = next.resolve;
+			call.reject = next.reject;
+		},
 		failWithServerError(udfPath: string) {
 			const { requestId } = callTo(udfPath);
 			if (requestId === undefined) throw new Error(`${udfPath} has not been called`);
