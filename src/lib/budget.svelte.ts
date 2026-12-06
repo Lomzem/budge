@@ -25,6 +25,8 @@ export class BudgetMonth {
 	readonly #pendingBudgetMutations = new SvelteMap<string, number>();
 	readonly #queuedAssignments = new SvelteMap<string, AssignmentIntent>();
 	readonly #mutationEpoch = new SvelteMap<string, number>();
+	readonly #queuedRetries = new SvelteMap<string, ReturnType<typeof setTimeout>>();
+	#destroyed = false;
 	readonly hasRefusedAssignmentEdits = $derived.by(() => {
 		const view = this.shown;
 		return (
@@ -76,7 +78,10 @@ export class BudgetMonth {
 				this.refreshToday();
 			}, 60_000);
 			return () => {
+				this.#destroyed = true;
 				clearInterval(timer);
+				for (const retry of this.#queuedRetries.values()) clearTimeout(retry);
+				this.#queuedRetries.clear();
 			};
 		});
 		$effect(() => {
@@ -152,7 +157,9 @@ export class BudgetMonth {
 	}
 
 	cancelQueuedAssignment(month: string, categoryId: Id<'categories'>) {
-		this.#queuedAssignments.delete(this.#key(month, categoryId));
+		const key = this.#key(month, categoryId);
+		this.#clearQueuedRetry(key);
+		this.#queuedAssignments.delete(key);
 	}
 
 	#assignedIn(view: BudgetView | undefined, categoryId: Id<'categories'>) {
@@ -220,14 +227,44 @@ export class BudgetMonth {
 		}
 	}
 
-	async #resolveOffMonthQueued(month: string, categoryId: Id<'categories'>, key: string) {
+	#clearQueuedRetry(key: string) {
+		const timer = this.#queuedRetries.get(key);
+		if (timer === undefined) return;
+		clearTimeout(timer);
+		this.#queuedRetries.delete(key);
+	}
+
+	#scheduleQueuedRetry(
+		month: string,
+		categoryId: Id<'categories'>,
+		key: string,
+		attemptCount: number
+	) {
+		if (this.#destroyed) return;
+		this.#clearQueuedRetry(key);
+		const delay = Math.min(1_000 * 2 ** attemptCount, 10_000);
+		this.#queuedRetries.set(
+			key,
+			setTimeout(() => {
+				this.#queuedRetries.delete(key);
+				this.#flushQueued(month, categoryId, key, attemptCount);
+			}, delay)
+		);
+	}
+
+	async #resolveOffMonthQueued(
+		month: string,
+		categoryId: Id<'categories'>,
+		key: string,
+		attemptCount = 0
+	) {
 		const epoch = this.#mutationEpoch.get(key) ?? 0;
 		this.#adjustPending([key], 1);
 		const found = await attempt(() =>
 			this.#client.query(api.budget.month, { month, today: this.today })
 		);
 		this.#adjustPending([key], -1);
-		if (this.hasPendingBudgetMutation(month, categoryId)) return;
+		if (this.#destroyed || this.hasPendingBudgetMutation(month, categoryId)) return;
 		const latest = this.#queuedAssignments.get(key);
 		if (latest === undefined) return;
 		if ((this.#mutationEpoch.get(key) ?? 0) !== epoch) {
@@ -237,6 +274,8 @@ export class BudgetMonth {
 		if (!found.ok) {
 			if (this.#savedAssigned(month, categoryId) !== undefined || latest.kind === 'set') {
 				this.#flushQueued(month, categoryId, key);
+			} else {
+				this.#scheduleQueuedRetry(month, categoryId, key, attemptCount + 1);
 			}
 			return;
 		}
@@ -247,13 +286,14 @@ export class BudgetMonth {
 		this.#applyQueued(month, categoryId, key, latest, current);
 	}
 
-	#flushQueued(month: string, categoryId: Id<'categories'>, key: string) {
-		if (this.hasPendingBudgetMutation(month, categoryId)) return;
+	#flushQueued(month: string, categoryId: Id<'categories'>, key: string, attemptCount = 0) {
+		if (this.#destroyed || this.hasPendingBudgetMutation(month, categoryId)) return;
+		this.#clearQueuedRetry(key);
 		const queued = this.#queuedAssignments.get(key);
 		if (queued === undefined) return;
 		const current = this.#savedAssigned(month, categoryId);
 		if (queued.kind === 'delta' && current === undefined) {
-			void this.#resolveOffMonthQueued(month, categoryId, key);
+			void this.#resolveOffMonthQueued(month, categoryId, key, attemptCount);
 			return;
 		}
 		this.#queuedAssignments.delete(key);

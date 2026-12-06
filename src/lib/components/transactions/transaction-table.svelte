@@ -307,6 +307,17 @@
 				undoable = entry;
 				return 'restored';
 			},
+			retireOverlapping(ids: readonly Id<'transactions'>[]) {
+				if (ids.length === 0) return;
+				for (const id of ids) retiredAt.set(id, Math.max(retiredAt.get(id) ?? 0, revision));
+				if (
+					undoable !== null &&
+					claimedUndoRevision < revision &&
+					touchedBy(undoable).some((id) => ids.includes(id))
+				) {
+					undoable = null;
+				}
+			},
 			ownsUndo: () => ownsContext() && claimedUndoRevision === revision && undoable !== null,
 			clearSelection() {
 				selection.clear();
@@ -644,7 +655,6 @@
 		if (change === undefined) return;
 		const { choice, remembers, approves } = change;
 		rowError = '';
-		retireUndoOf(row._id);
 		const pick = (latestPick.get(row._id) ?? 0) + 1;
 		latestPick.set(row._id, pick);
 		pendingTransferLookups.delete(row._id);
@@ -661,6 +671,7 @@
 			return;
 		}
 		const saved = await attempt(() => categorize({ transactionId: row._id, choice }));
+		if (saved.ok) retireUndoOf(row._id);
 		if (latestPick.get(row._id) !== pick) return;
 		picked.delete(row._id);
 		if (!saved.ok) {
@@ -673,6 +684,10 @@
 			approves ? `Approved ${payee} as ${label}${kept}` : `${label} saved${kept} for ${payee}`
 		);
 		await tick();
+		finishPickFocus(row, at, waiting, approves);
+	}
+
+	function finishPickFocus(row: Row, at: number, waiting: Row[], approves: boolean) {
 		const focusLost =
 			document.activeElement === document.body || document.activeElement === categoryPickerOf(row);
 		if (approves && focusLost) focusNextUnapproved(waiting);
@@ -726,6 +741,7 @@
 			if (op.inView()) rowError = `Budge couldn't approve ${payee}. Try again.`;
 			return;
 		}
+		op.retireOverlapping([row._id]);
 		if (
 			!op.claimUndo({
 				kind: 'approved',
@@ -765,7 +781,6 @@
 	) {
 		if (resolving) return undefined;
 		rowError = '';
-		retireUndoOf(row._id);
 		resolving = true;
 		const at = listed.findIndex((other) => other._id === row._id);
 		const resolved = await attempt(() => resolveBankChange({ importId, keep }));
@@ -774,6 +789,7 @@
 			rowError = resolved.error?.message ?? "Budge couldn't resolve the bank's change. Try again.";
 			return undefined;
 		}
+		retireUndoOf(row._id);
 		announce(keep === 'bank' ? `Took the bank's version of ${payee}` : `Kept your ${payee}`);
 		await tick();
 		return focusAfterResolve(row, at);
@@ -822,6 +838,7 @@
 			if (op.inView()) rowError = "Budge couldn't approve the Transactions. Try again.";
 			return;
 		}
+		op.retireOverlapping(approved.value);
 		const text = approvedText(approved.value.length);
 		if (!op.ownsSelection()) {
 			if (op.inView()) announce(text);
@@ -883,6 +900,7 @@
 				rowError = saved.error?.message ?? "Budge couldn't change the Categories. Try again.";
 			return;
 		}
+		op.retireOverlapping(saved.value.changes.map((change) => change.transactionId));
 		const text = categorizedText(changing.length, label, approveToo);
 		if (!op.ownsSelection()) {
 			if (op.inView()) announce(text);
