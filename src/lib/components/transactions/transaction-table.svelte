@@ -163,6 +163,9 @@
 	const scopeAccountId = $derived(
 		accountId ?? (applied.accountId === '' ? undefined : (applied.accountId as Id<'accounts'>))
 	);
+	const accountFilterPending = $derived(
+		accountId === undefined && filterValues.accountId !== '' && offered === undefined
+	);
 	const scope = $derived(scopeAccountId === undefined ? {} : { accountId: scopeAccountId });
 	const filters = $derived({
 		...(search === '' ? {} : { search }),
@@ -230,20 +233,29 @@
 	let afterRemoval: HTMLElement | undefined;
 	let undoable = $state<Undoable | null>(null);
 	let undoRevision = 0;
+	let claimedUndoRevision = 0;
 	let destroyed = false;
 	onDestroy(() => {
 		destroyed = true;
 		undoRevision += 1;
+		claimedUndoRevision = undoRevision;
 	});
 	const rowApprovals = new SvelteMap<Id<'transactions'>, Id<'accounts'>>();
+	const pendingTransferLookups = new SvelteMap<
+		Id<'transactions'>,
+		{ count: number; accountId: Id<'accounts'>; approved: boolean }
+	>();
 	let pendingBulkApprove = $state<{
 		scopeAccountId: Id<'accounts'> | undefined;
 		ids: ReadonlySet<Id<'transactions'>> | null;
 	} | null>(null);
-	let pendingBulkCategorize = $state<ReadonlySet<Id<'transactions'>> | null>(null);
+	let pendingBulkCategorize = $state<ReadonlyMap<
+		Id<'transactions'>,
+		{ accountId: Id<'accounts'>; approved: boolean }
+	> | null>(null);
 	const approvingAll = $derived(pendingBulkApprove !== null);
 	const categorizingMany = $derived(pendingBulkCategorize !== null);
-	function rowBusy(row: Row) {
+	function rowMutating(row: Row) {
 		if (rowApprovals.has(row._id)) return true;
 		if (pendingBulkCategorize?.has(row._id)) return true;
 		if (pendingBulkApprove === null) return false;
@@ -253,6 +265,9 @@
 			(pendingBulkApprove.scopeAccountId === undefined ||
 				row.accountId === pendingBulkApprove.scopeAccountId)
 		);
+	}
+	function rowBusy(row: Row) {
+		return rowMutating(row) || pendingTransferLookups.has(row._id);
 	}
 	const scopeKey = $derived(JSON.stringify([scope, filters]));
 	const undo = $derived(
@@ -269,6 +284,7 @@
 		const isCurrent = () => !destroyed && revision === undoRevision;
 		const inView = () =>
 			!destroyed && from.scope === scopeKey && filterValues.search === typedSearch;
+		const ownsSelection = () => inView() && selection.owns(from);
 		return {
 			get scope() {
 				return from.scope;
@@ -276,8 +292,14 @@
 			typedSearch: typedSearch.trim(),
 			isCurrent,
 			inView,
-			ownsSelection: () => inView() && selection.owns(from),
-			owns: () => isCurrent() && selection.owns(from) && filterValues.search === typedSearch,
+			ownsSelection,
+			claimUndo(next: Undoable) {
+				if (!ownsSelection() || revision <= claimedUndoRevision) return false;
+				claimedUndoRevision = revision;
+				undoable = next;
+				return true;
+			},
+			ownsUndo: () => ownsSelection() && claimedUndoRevision === revision && undoable !== null,
 			clearSelection() {
 				selection.clear();
 				from = selection.mark();
@@ -294,6 +316,7 @@
 		if (touchedBy(undoable).includes(transactionId)) {
 			undoable = null;
 			undoRevision += 1;
+			claimedUndoRevision = undoRevision;
 		}
 	}
 	const selection = new SelectionPerScope(
@@ -467,15 +490,26 @@
 	function bulkApproveOverlapsBusy() {
 		if (approving !== null) {
 			return approving.some(
-				(id) => rowApprovals.has(id) || pendingBulkCategorize?.has(id) === true
+				(id) =>
+					rowApprovals.has(id) ||
+					pendingBulkCategorize?.has(id) === true ||
+					pendingTransferLookups.has(id)
 			);
 		}
-		const hasRowApproval = [...rowApprovals.values()].some(
-			(account) => scopeAccountId === undefined || account === scopeAccountId
+		const inScope = (account: Id<'accounts'>) =>
+			scopeAccountId === undefined || account === scopeAccountId;
+		if ([...rowApprovals.values()].some(inScope)) return true;
+		if (
+			pendingBulkCategorize !== null &&
+			[...pendingBulkCategorize.values()].some(
+				(target) => !target.approved && inScope(target.accountId)
+			)
+		) {
+			return true;
+		}
+		return [...pendingTransferLookups.values()].some(
+			(target) => !target.approved && inScope(target.accountId)
 		);
-		if (hasRowApproval) return true;
-		const categorizing = pendingBulkCategorize;
-		return categorizing !== null && rows.some((row) => !row.approved && categorizing.has(row._id));
 	}
 	const approveAllBlocked = $derived(
 		approvingAll ||
@@ -484,6 +518,7 @@
 	);
 
 	function add() {
+		if (accountFilterPending) return;
 		editingSnapshot = undefined;
 		preset = undefined;
 		dialogOpen = true;
@@ -553,10 +588,23 @@
 	const categoryPickerOf = (row: Row | undefined) =>
 		row === undefined ? undefined : shownOf(`[data-category="${row._id}"]`);
 
+	function adjustTransferLookup(row: Row, delta: 1 | -1) {
+		const next = (pendingTransferLookups.get(row._id)?.count ?? 0) + delta;
+		if (next <= 0) pendingTransferLookups.delete(row._id);
+		else {
+			pendingTransferLookups.set(row._id, {
+				count: next,
+				accountId: row.accountId,
+				approved: row.approved
+			});
+		}
+	}
+
 	async function linksAnImport(row: Row, option: string) {
 		const choice = rowChoiceFor(option);
 		if (choice?.kind !== 'transfer' || row.bankRows.length === 0) return false;
 		if (row.transfer?.accountId === choice.accountId) return false;
+		adjustTransferLookup(row, 1);
 		const found = await attempt(() =>
 			convex.query(api.transactions.transferCandidates, {
 				transferAccountId: choice.accountId,
@@ -564,6 +612,7 @@
 				amount: row.amount
 			})
 		);
+		adjustTransferLookup(row, -1);
 		return !found.ok || found.value.length > 0;
 	}
 
@@ -590,7 +639,7 @@
 	}
 
 	async function pickCategory(row: Row, option: string, payee: string, remember: boolean) {
-		if (rowBusy(row)) return;
+		if (rowMutating(row)) return;
 		const change = changeOf(row, option, remember);
 		if (change === undefined) return;
 		const { choice, remembers, approves } = change;
@@ -676,21 +725,22 @@
 			if (op.inView()) rowError = `Budge couldn't approve ${payee}. Try again.`;
 			return;
 		}
-		if (!op.owns()) {
+		if (
+			!op.claimUndo({
+				kind: 'approved',
+				scopeKey: op.scope,
+				typedSearch: op.typedSearch,
+				transactionIds: [row._id],
+				text: `Approved ${payee}.`
+			})
+		) {
 			if (op.inView()) announce(`Approved ${payee}`);
 			else if (announcement === pendingAnnouncement) announcement = '';
 			return;
 		}
-		undoable = {
-			kind: 'approved',
-			scopeKey: op.scope,
-			typedSearch: op.typedSearch,
-			transactionIds: [row._id],
-			text: `Approved ${payee}.`
-		};
 		announce(`Approved ${payee}`);
 		await tick();
-		if (op.owns()) focusAfterApproval(waiting, button);
+		if (op.ownsUndo()) focusAfterApproval(waiting, button);
 	}
 
 	function focusAfterApproval(waiting: Row[], button: HTMLElement | undefined) {
@@ -771,19 +821,28 @@
 			if (op.inView()) rowError = "Budge couldn't approve the Transactions. Try again.";
 			return;
 		}
-		if (!op.ownsSelection()) return;
+		const text = approvedText(approved.value.length);
+		if (!op.ownsSelection()) {
+			if (op.inView()) announce(text);
+			return;
+		}
 		op.clearSelection();
-		undoable = {
-			kind: 'approved',
-			scopeKey: op.scope,
-			typedSearch: op.typedSearch,
-			transactionIds: approved.value,
-			text: approvedText(approved.value.length)
-		};
+		if (
+			!op.claimUndo({
+				kind: 'approved',
+				scopeKey: op.scope,
+				typedSearch: op.typedSearch,
+				transactionIds: approved.value,
+				text
+			})
+		) {
+			announce(text);
+			return;
+		}
 		await tick();
 		if (
 			approved.value.length > 0 &&
-			op.ownsSelection() &&
+			op.ownsUndo() &&
 			document.activeElement === approveAllButton &&
 			undoButton?.isConnected
 		) {
@@ -795,13 +854,19 @@
 		return `Approved ${String(count)} ${count === 1 ? 'Transaction' : 'Transactions'}.`;
 	}
 
+	function categorizedText(count: number, label: string, approveToo: boolean) {
+		return `${counted(count, 'Transaction')} now ${label}${approveToo ? ' and approved' : ''}.`;
+	}
+
 	async function categorizeSelected(option: string, approveToo: boolean) {
 		const choice = rowChoiceFor(option);
 		const changing = categorizable;
 		if (choice === undefined || choice.kind === 'transfer' || bulkCategoryBlocked) return;
 		const op = beginOperation();
 		const ids = changing.map((row) => row._id);
-		pendingBulkCategorize = new Set(ids);
+		pendingBulkCategorize = new Map(
+			changing.map((row) => [row._id, { accountId: row.accountId, approved: row.approved }])
+		);
 		const label = labelOf(bulkChoices, option) ?? 'their Category';
 		const saved = await attempt(() =>
 			categorizeMany({
@@ -817,23 +882,28 @@
 				rowError = saved.error?.message ?? "Budge couldn't change the Categories. Try again.";
 			return;
 		}
-		if (!op.ownsSelection()) return;
+		const text = categorizedText(changing.length, label, approveToo);
+		if (!op.ownsSelection()) {
+			if (op.inView()) announce(text);
+			return;
+		}
 		op.clearSelection();
-		const text = `${counted(changing.length, 'Transaction')} now ${label}${approveToo ? ' and approved' : ''}.`;
-		if (saved.value.changes.length === 0) {
+		if (
+			saved.value.changes.length === 0 ||
+			!op.claimUndo({
+				kind: 'categorized',
+				scopeKey: op.scope,
+				typedSearch: op.typedSearch,
+				record: saved.value,
+				label,
+				text
+			})
+		) {
 			announce(text);
 			return;
 		}
-		undoable = {
-			kind: 'categorized',
-			scopeKey: op.scope,
-			typedSearch: op.typedSearch,
-			record: saved.value,
-			label,
-			text
-		};
 		await tick();
-		if (op.ownsSelection()) undoButton?.focus();
+		if (op.ownsUndo()) undoButton?.focus();
 	}
 
 	function clearSelection() {
@@ -862,23 +932,28 @@
 			const putBack = back > 0 || kept === 0 ? [`${counted(back, 'Transaction')} put back.`] : [];
 			return [...putBack, ...(kept > 0 ? [keptText(entry.label, kept, back)] : [])].join(' ');
 		});
-		if (!op.owns()) return;
 		if (!restored.ok) {
-			undoable ??= entry;
-			rowError =
-				entry.kind === 'approved'
-					? "Budge couldn't undo the approvals. Try again."
-					: "Budge couldn't put the Categories back. Try again.";
+			if (op.isCurrent()) undoable ??= entry;
+			if (op.inView()) {
+				rowError =
+					entry.kind === 'approved'
+						? "Budge couldn't undo the approvals. Try again."
+						: "Budge couldn't put the Categories back. Try again.";
+			}
 			return;
 		}
-		undoable = {
-			kind: 'undone',
-			scopeKey: op.scope,
-			typedSearch: op.typedSearch,
-			text: restored.value
-		};
+		if (
+			!op.claimUndo({
+				kind: 'undone',
+				scopeKey: op.scope,
+				typedSearch: op.typedSearch,
+				text: restored.value
+			})
+		) {
+			return;
+		}
 		await tick();
-		if (!op.owns()) return;
+		if (!op.ownsUndo()) return;
 		const control = entry.kind === 'approved' ? 'data-approve' : 'data-category';
 		const back = firstShown(touchedBy(entry), (row) => shownOf(`[${control}="${row._id}"]`));
 		(back ?? approveAllButton)?.focus();
@@ -1125,7 +1200,7 @@
 		<span class={['min-w-0', className]}>
 			<CategoryPicker
 				inline
-				disabled={rowBusy(row)}
+				disabled={rowMutating(row)}
 				data-category={row._id}
 				aria-label="{pending === undefined
 					? category
@@ -1156,11 +1231,18 @@
 
 <div class="flex flex-col gap-3">
 	<div class="flex flex-wrap items-center gap-2">
-		<Button bind:ref={addButton} onclick={add} size={actionSize}>
+		<Button bind:ref={addButton} disabled={accountFilterPending} onclick={add} size={actionSize}>
 			<PlusIcon aria-hidden="true" />
 			Add Transaction
 		</Button>
-		<Button variant="outline" onclick={() => (importOpen = true)} size={actionSize}>
+		<Button
+			variant="outline"
+			disabled={accountFilterPending}
+			onclick={() => {
+				if (!accountFilterPending) importOpen = true;
+			}}
+			size={actionSize}
+		>
 			<UploadIcon aria-hidden="true" />
 			<span>Import <span class="max-sm:sr-only">file</span></span>
 		</Button>

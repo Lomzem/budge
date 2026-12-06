@@ -17,6 +17,7 @@ interface AssignmentEdit {
 
 export class BudgetMonth {
 	readonly #assignmentEdits = new SvelteMap<string, AssignmentEdit>();
+	readonly #pendingBudgetMutations = new SvelteMap<string, number>();
 	readonly hasRefusedAssignmentEdits = $derived.by(() => {
 		const view = this.shown;
 		return (
@@ -95,17 +96,26 @@ export class BudgetMonth {
 		this.today = localToday();
 	}
 
+	#key(month: string, categoryId: Id<'categories'>) {
+		return `${month}:${categoryId}`;
+	}
+
 	assignmentEdit(month: string, categoryId: Id<'categories'>) {
-		return this.#assignmentEdits.get(`${month}:${categoryId}`);
+		return this.#assignmentEdits.get(this.#key(month, categoryId));
+	}
+
+	hasPendingBudgetMutation(month: string, categoryId: Id<'categories'>) {
+		return (this.#pendingBudgetMutations.get(this.#key(month, categoryId)) ?? 0) > 0;
 	}
 
 	discardRefusedAssignment(month: string, categoryId: Id<'categories'>) {
-		const key = `${month}:${categoryId}`;
+		const key = this.#key(month, categoryId);
 		if (this.#assignmentEdits.get(key)?.status === 'refused') this.#assignmentEdits.delete(key);
 	}
 
 	async setAssigned(month: string, categoryId: Id<'categories'>, amount: number) {
-		const key = `${month}:${categoryId}`;
+		if (this.hasPendingBudgetMutation(month, categoryId)) return;
+		const key = this.#key(month, categoryId);
 		const edit: AssignmentEdit = { amount, status: 'saving' };
 		this.#assignmentEdits.set(key, edit);
 		const saved = await attempt(() => this.#setAssigned({ month, categoryId, amount }));
@@ -114,29 +124,72 @@ export class BudgetMonth {
 		else this.#assignmentEdits.set(key, { amount, status: 'refused' });
 	}
 
+	#adjustPending(keys: readonly string[], delta: 1 | -1) {
+		for (const key of keys) {
+			const next = (this.#pendingBudgetMutations.get(key) ?? 0) + delta;
+			if (next <= 0) this.#pendingBudgetMutations.delete(key);
+			else this.#pendingBudgetMutations.set(key, next);
+		}
+	}
+
+	async #runBudgetMutation<T>(
+		month: string,
+		categoryIds: readonly Id<'categories'>[],
+		run: () => Promise<T>,
+		changed: (result: T) => boolean = () => true
+	) {
+		const entries = categoryIds
+			.filter((id, index) => categoryIds.indexOf(id) === index)
+			.map((categoryId) => {
+				const key = this.#key(month, categoryId);
+				const current = this.#assignmentEdits.get(key);
+				return { key, prior: current?.status === 'refused' ? current : undefined };
+			});
+		const keys = entries.map((entry) => entry.key);
+		this.#adjustPending(keys, 1);
+		const result = await Promise.resolve()
+			.then(run)
+			.finally(() => {
+				this.#adjustPending(keys, -1);
+			});
+		if (!changed(result)) return result;
+		for (const { key, prior } of entries) {
+			if (prior !== undefined && this.#assignmentEdits.get(key) === prior) {
+				this.#assignmentEdits.delete(key);
+			}
+		}
+		return result;
+	}
+
 	async moveMoney(
 		fromCategoryId: Id<'categories'>,
 		toCategoryId: Id<'categories'>,
 		amount: number
 	) {
 		const month = this.month;
-		await this.#moveMoney({ month, fromCategoryId, toCategoryId, amount });
-		this.discardRefusedAssignment(month, fromCategoryId);
-		this.discardRefusedAssignment(month, toCategoryId);
+		await this.#runBudgetMutation(month, [fromCategoryId, toCategoryId], () =>
+			this.#moveMoney({ month, fromCategoryId, toCategoryId, amount })
+		);
 	}
 
 	async cover(categoryId: Id<'categories'>) {
 		const month = this.month;
-		const covered = await this.#cover({ month, categoryId });
-		this.discardRefusedAssignment(month, categoryId);
-		return covered;
+		return await this.#runBudgetMutation(
+			month,
+			[categoryId],
+			() => this.#cover({ month, categoryId }),
+			(covered) => covered > 0
+		);
 	}
 
 	async assignNeeded(categoryId: Id<'categories'>) {
 		const month = this.month;
-		const assigned = await this.#assignNeeded({ month, categoryId });
-		this.discardRefusedAssignment(month, categoryId);
-		return assigned;
+		return await this.#runBudgetMutation(
+			month,
+			[categoryId],
+			() => this.#assignNeeded({ month, categoryId }),
+			(assigned) => assigned > 0
+		);
 	}
 
 	async setTarget(

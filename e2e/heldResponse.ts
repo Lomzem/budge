@@ -160,10 +160,13 @@ export async function answerInsteadOfServer(page: Page, ...udfPaths: string[]) {
 }
 
 export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
-	const calls = new Map<string, { requestId: unknown } & PromiseWithResolvers<undefined>>(
+	const calls = new Map<
+		string,
+		{ requestId: unknown; count: number } & PromiseWithResolvers<undefined>
+	>(
 		udfPaths.map((udfPath) => [
 			udfPath,
-			{ requestId: undefined, ...Promise.withResolvers<undefined>() }
+			{ requestId: undefined, count: 0, ...Promise.withResolvers<undefined>() }
 		])
 	);
 	let browser: WebSocketRoute | undefined;
@@ -177,10 +180,13 @@ export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
 				message.type === 'Mutation' && typeof message.udfPath === 'string'
 					? calls.get(message.udfPath)
 					: undefined;
-			if (call !== undefined && call.requestId === undefined) {
-				call.requestId = message.requestId;
-				call.resolve(undefined);
-				return;
+			if (call !== undefined) {
+				call.count += 1;
+				if (call.requestId === undefined) {
+					call.requestId = message.requestId;
+					call.resolve(undefined);
+					return;
+				}
 			}
 			server.send(frame);
 		});
@@ -197,6 +203,9 @@ export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
 	return {
 		async called(udfPath: string) {
 			await callTo(udfPath).promise;
+		},
+		callsTo(udfPath: string) {
+			return callTo(udfPath).count;
 		},
 		failWithServerError(udfPath: string) {
 			const { requestId } = callTo(udfPath);

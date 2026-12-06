@@ -892,7 +892,7 @@ export const transactions = {
 			);
 
 			await step(
-				'while bulk Categorize is held, the checked row disables Approve and Edit while an unrelated row approves, then release confirms and Undo restores',
+				'while bulk Categorize is held, the checked row disables Approve and Edit while an unrelated row approves, then release clears selection without overwriting the newer Undo',
 				async () => {
 					const saving = await holdRequestTo(page, 'transactions:categorizeMany');
 					await reloadOnceSaved(page);
@@ -917,11 +917,15 @@ export const transactions = {
 						page.getByRole('status').filter({ hasText: 'Approved SAMPLE PET SUPPLY 0311' })
 					).toHaveCount(1);
 					saving.release();
-					await expect(page.getByText('1 Transaction now Dining Out.')).toBeVisible();
+					await expect(
+						page.getByRole('status').filter({ hasText: '1 Transaction now Dining Out.' })
+					).toHaveCount(1);
 					await expect(picked).toHaveCount(0);
 					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Dining Out, /);
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
 					await undo.click();
-					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Uncategorized, /);
+					await expect(petSupplyApprove).toBeVisible();
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Dining Out, /);
 				}
 			);
 

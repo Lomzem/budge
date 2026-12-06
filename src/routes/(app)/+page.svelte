@@ -130,6 +130,11 @@
 	const selectedId = $derived(selection?.id ?? null);
 
 	const shownCategories = $derived(view?.groups.flatMap((group) => group.categories) ?? []);
+	$effect.pre(() => {
+		if (selection?.hidden && !budget.stale && shownCategories.some((c) => c.id === selection?.id)) {
+			selection = { ...selection, hidden: false };
+		}
+	});
 	const selected = $derived(
 		shownCategories.find((c) => c.id === selectedId) ??
 			(selection?.hidden ? view?.hidden.find((c) => c.id === selectedId) : undefined)
@@ -306,8 +311,7 @@
 
 	async function closeInspector() {
 		const id = selectedId;
-		const hidden = selectedHidden;
-		const upcoming = selection?.source === 'upcoming';
+		const openedFrom = selection?.source;
 		selection = null;
 		await tick();
 		if (id === null) return;
@@ -315,8 +319,8 @@
 			(button) => button.checkVisibility()
 		);
 		const source = firstVisible([
-			...(upcoming ? [`[data-upcoming-category-id="${id}"]`] : []),
-			...(hidden ? ['[data-overspent-action]'] : [])
+			...(openedFrom === 'upcoming' ? [`[data-upcoming-category-id="${id}"]`] : []),
+			...(openedFrom === 'overspent' ? ['[data-overspent-action]'] : [])
 		]);
 		(source ?? row ?? mainRegion())?.focus();
 	}
@@ -554,12 +558,14 @@
 					{/if}
 				</div>
 			{:else if wide.current}
-				<UpcomingList
-					upcoming={view.upcoming}
-					today={budget.today}
-					hidden={view.hidden}
-					onselect={openUpcoming}
-				/>
+				<div inert={budget.stale}>
+					<UpcomingList
+						upcoming={view.upcoming}
+						today={budget.today}
+						hidden={view.hidden}
+						onselect={openUpcoming}
+					/>
+				</div>
 			{/if}
 		</section>
 

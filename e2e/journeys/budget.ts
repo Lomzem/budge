@@ -386,6 +386,7 @@ export const budget = {
 						await assigned.fill('+10');
 						await assigned.press('Enter');
 						await restoreRefusal.called('budget:setAssigned');
+						expect(restoreRefusal.callsTo('budget:setAssigned')).toBe(1);
 						restoreRefusal.failWithServerError('budget:setAssigned');
 						const tableRetry = groceriesRow.getByRole('button', {
 							name: 'Retry Assigned for Groceries',
@@ -426,10 +427,12 @@ export const budget = {
 						await tap(page, tableRestore);
 						await expect(assigned).toBeFocused();
 						await expect(assigned).toHaveValue(typed(savedAmount));
+						await expect(assigned).not.toHaveAttribute('aria-busy', 'true');
 						await expect(assigned).not.toHaveAttribute('aria-invalid', 'true');
 						await expect(groceriesRow.getByRole('alert')).toHaveCount(0);
 						await expect(page.getByText('Last saved totals')).toHaveCount(0);
 						await expect.poll(ready).toBe(savedReady);
+						expect(restoreRefusal.callsTo('budget:setAssigned')).toBe(1);
 
 						await tap(page, page.getByRole('button', { name: 'Groceries', exact: true }));
 						const inspectorAssigned = inspector.getByRole('textbox', {
@@ -443,6 +446,7 @@ export const budget = {
 							inspector.getByRole('button', { name: 'Close Groceries', exact: true })
 						);
 						await expect(inspector).toBeHidden();
+						expect(restoreRefusal.callsTo('budget:setAssigned')).toBe(1);
 
 						await reloadOnceSaved(page);
 						await expect(assigned).toHaveValue(typed(savedAmount));
@@ -567,15 +571,28 @@ export const budget = {
 				}
 				const hidden = page.getByRole('region', { name: 'Hidden', exact: true });
 				await expect(hidden.getByRole('button', { name: 'Show Dining Out' })).toBeVisible();
-				await needsYou.getByRole('button', { name: '2 Categories overspent' }).click();
-				await expect(page.getByRole('region', { name: 'Dining Out', exact: true })).toContainText(
-					'Overspent by'
-				);
+				await expect(hidden.getByRole('button', { name: 'Show Coffee' })).toBeVisible();
+				const overspentButton = needsYou.getByRole('button', {
+					name: /^\d+ Categories overspent$/
+				});
+				const overspentCount = Number.parseInt((await overspentButton.textContent()) ?? '', 10);
+				expect(overspentCount).toBeGreaterThanOrEqual(2);
+				const visited = new Set<string>();
+				let previous = '';
+				for (let index = 0; index < overspentCount; index += 1) {
+					await overspentButton.click();
+					const inspector = page.locator('#category-inspector');
+					await expect(inspector).toContainText('Overspent by');
+					await expect
+						.poll(async () => (await inspector.getAttribute('aria-label')) ?? '')
+						.not.toBe(previous);
+					previous = (await inspector.getAttribute('aria-label')) ?? '';
+					visited.add(previous);
+				}
+				expect(visited.has('Dining Out')).toBe(true);
+				expect(visited.has('Coffee')).toBe(true);
 				await expect(hidden.getByRole('button', { name: 'Show Dining Out' })).toBeVisible();
-				await needsYou.getByRole('button', { name: '2 Categories overspent' }).click();
-				await expect(page.getByRole('region', { name: 'Coffee', exact: true })).toContainText(
-					'Overspent by'
-				);
+				await expect(hidden.getByRole('button', { name: 'Show Coffee' })).toBeVisible();
 				await reloadOnceSaved(page);
 				await expect(hidden.getByRole('button', { name: 'Show Coffee' })).toBeVisible();
 			});
@@ -588,6 +605,13 @@ export const budget = {
 					'every exception action is on screen at 320 px, and a touch opens a hidden deficit',
 					async () => {
 						await openBudget(page);
+						const phoneOverspent = needsYou.getByRole('button', { name: /^\d+ overspent$/ });
+						await expect(phoneOverspent).toBeVisible();
+						await expect(needsYou.getByRole('link', { name: /^\d+ Uncategorized$/ })).toBeVisible();
+						await expect(needsYou.getByRole('link', { name: /^\d+ Unapproved$/ })).toBeVisible();
+						expect(
+							Number.parseInt((await phoneOverspent.textContent()) ?? '', 10)
+						).toBeGreaterThanOrEqual(2);
 						for (const action of await needsYou
 							.getByRole('link')
 							.or(needsYou.getByRole('button'))
@@ -598,12 +622,12 @@ export const budget = {
 								await expectTapTargetHeight(action, 44);
 						}
 						await expectNothingPastTheRightEdge(page);
-						await tap(page, needsYou.getByRole('button', { name: '2 overspent' }));
+						await tap(page, phoneOverspent);
 						await expect(page.getByRole('dialog', { name: 'Dining Out' })).toContainText(
 							'Overspent by'
 						);
 						await tap(page, page.getByRole('button', { name: 'Close Dining Out' }));
-						await expect(needsYou.getByRole('button', { name: '2 overspent' })).toBeFocused();
+						await expect(phoneOverspent).toBeFocused();
 					}
 				);
 			} finally {

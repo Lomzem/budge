@@ -26,6 +26,7 @@
 	const edit = $derived(budget.assignmentEdit(month, categoryId));
 	const base = $derived(edit?.amount ?? amount);
 	const refused = $derived(edit?.status === 'refused');
+	const pendingMutation = $derived(budget.hasPendingBudgetMutation(month, categoryId));
 
 	let draft: string | null = $state(null);
 	let invalid = $state(false);
@@ -62,7 +63,10 @@
 			budget.discardRefusedAssignment(month, categoryId);
 			return cents;
 		}
-		if (cents !== base || refused) void budget.setAssigned(month, categoryId, cents);
+		if (cents !== base || refused) {
+			if (pendingMutation) return undefined;
+			void budget.setAssigned(month, categoryId, cents);
+		}
 		return cents;
 	}
 
@@ -71,6 +75,7 @@
 	}
 
 	function retry() {
+		if (pendingMutation) return;
 		field?.focus();
 		if (settle(true) !== undefined) draft = null;
 	}
@@ -185,7 +190,8 @@
 			<button
 				type="button"
 				aria-label="Retry {label}"
-				class="min-h-7 rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
+				aria-disabled={pendingMutation || undefined}
+				class="min-h-7 rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
 				onpointerdown={(event) => {
 					event.preventDefault();
 				}}
