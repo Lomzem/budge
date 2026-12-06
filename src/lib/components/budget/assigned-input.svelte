@@ -33,7 +33,8 @@
 	const refused = $derived(edit?.status === 'refused');
 	const pendingMutation = $derived(budget.hasPendingBudgetMutation(month, categoryId));
 	const queued = $derived(budget.queuedAssignment(month, categoryId));
-	const busy = $derived(edit?.status === 'saving' || pendingMutation || queued !== undefined);
+	const pending = $derived(pendingMutation || queued !== undefined);
+	const busy = $derived(edit?.status === 'saving' || pending);
 
 	let draft: string | null = $state(null);
 	let invalid = $state(false);
@@ -70,7 +71,7 @@
 
 	function settle(retry = false): number | undefined {
 		if (draft === null && !(retry && refused)) return base;
-		if (pendingMutation) {
+		if (pending) {
 			if (draft === null) return undefined;
 			const intent = parseAssignmentIntent(draft);
 			if (intent === undefined || !budget.queueAssignment(month, categoryId, intent, base)) {
@@ -99,7 +100,7 @@
 	}
 
 	function retry() {
-		if (pendingMutation) return;
+		if (pending) return;
 		field?.focus();
 		if (settle(true) !== undefined) draft = null;
 	}
@@ -217,7 +218,7 @@
 			<button
 				type="button"
 				aria-label="Retry {label}"
-				aria-disabled={pendingMutation || undefined}
+				aria-disabled={pending || undefined}
 				class="min-h-7 rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
 				onpointerdown={(event) => {
 					event.preventDefault();

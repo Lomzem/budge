@@ -142,17 +142,20 @@ export class BudgetMonth {
 		intent: AssignmentIntent,
 		fallback: number
 	) {
-		if (!this.hasPendingBudgetMutation(month, categoryId)) {
+		const key = this.#key(month, categoryId);
+		if (!this.hasPendingBudgetMutation(month, categoryId) && !this.#queuedAssignments.has(key)) {
 			const current = this.#savedAssigned(month, categoryId) ?? fallback;
 			const next = applyAssignmentIntent(intent, current);
 			if (next === undefined) return false;
 			void this.setAssigned(month, categoryId, next);
 			return true;
 		}
-		const key = this.#key(month, categoryId);
 		const composed = composeAssignmentIntent(this.#queuedAssignments.get(key), intent);
 		if (composed === undefined) return false;
 		this.#queuedAssignments.set(key, composed);
+		if (!this.hasPendingBudgetMutation(month, categoryId) && composed.kind === 'set') {
+			this.#flushQueued(month, categoryId, key);
+		}
 		return true;
 	}
 
@@ -186,6 +189,8 @@ export class BudgetMonth {
 	async setAssigned(month: string, categoryId: Id<'categories'>, amount: number) {
 		if (this.hasPendingBudgetMutation(month, categoryId)) return;
 		const key = this.#key(month, categoryId);
+		this.#clearQueuedRetry(key);
+		this.#queuedAssignments.delete(key);
 		this.#bumpEpoch([key]);
 		const edit: AssignmentEdit = { amount, status: 'saving' };
 		this.#assignmentEdits.set(key, edit);
