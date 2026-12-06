@@ -68,7 +68,7 @@
 			<Dialog.Title>Add Account</Dialog.Title>
 		</Dialog.Header>
 		{#if cutoverDate === null}
-			<CutoverDate />
+			<CutoverDate headingLevel={3} />
 		{:else if cutoverDate !== undefined}
 			<form class="flex flex-col gap-4" onsubmit={submit}>
 				<div class="flex flex-col gap-2">

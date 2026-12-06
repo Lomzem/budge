@@ -400,7 +400,7 @@
 				>
 					<div class="text-sm font-medium text-muted-foreground">
 						<p>Ready to Assign</p>
-						{#if budget.hasAssignmentEdits}<p class="text-xs">Last saved totals</p>{/if}
+						{#if budget.hasRefusedAssignmentEdits}<p class="text-xs">Last saved totals</p>{/if}
 					</div>
 					<p
 						data-testid="ready-to-assign"

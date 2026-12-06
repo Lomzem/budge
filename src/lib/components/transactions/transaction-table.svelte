@@ -236,6 +236,22 @@
 		undoRevision += 1;
 	});
 	const rowApprovals = new SvelteMap<Id<'transactions'>, Id<'accounts'>>();
+	let pendingBulkApprove = $state<{
+		scopeAccountId: Id<'accounts'> | undefined;
+		ids: ReadonlySet<Id<'transactions'>> | null;
+	} | null>(null);
+	let pendingBulkCategorize = $state<ReadonlySet<Id<'transactions'>> | null>(null);
+	function rowBusy(row: Row) {
+		if (rowApprovals.has(row._id)) return true;
+		if (pendingBulkCategorize?.has(row._id)) return true;
+		if (pendingBulkApprove === null) return false;
+		if (pendingBulkApprove.ids !== null) return pendingBulkApprove.ids.has(row._id);
+		return (
+			!row.approved &&
+			(pendingBulkApprove.scopeAccountId === undefined ||
+				row.accountId === pendingBulkApprove.scopeAccountId)
+		);
+	}
 	const scopeKey = $derived(JSON.stringify([scope, filters]));
 	const undo = $derived(
 		undoable?.scopeKey === scopeKey && undoable.typedSearch === filterValues.search.trim()
@@ -258,6 +274,7 @@
 			typedSearch: typedSearch.trim(),
 			isCurrent,
 			inView,
+			ownsSelection: () => inView() && selection.owns(from),
 			owns: () => isCurrent() && selection.owns(from) && filterValues.search === typedSearch,
 			clearSelection() {
 				selection.clear();
@@ -344,7 +361,7 @@
 		categorizable.length === 0 ||
 			tooManyToCategorize ||
 			categorizingMany ||
-			categorizable.some((row) => rowApprovals.has(row._id))
+			categorizable.some((row) => rowBusy(row))
 	);
 	let selectionBarHeight = $state(0);
 
@@ -446,14 +463,23 @@
 	let approvingAll = $state(false);
 	let handedOffWaiting: Row[] | undefined;
 	let savedHandOffWaiting: Row[] | undefined;
+	function bulkApproveOverlapsBusy() {
+		if (approving !== null) {
+			return approving.some(
+				(id) => rowApprovals.has(id) || pendingBulkCategorize?.has(id) === true
+			);
+		}
+		const hasRowApproval = [...rowApprovals.values()].some(
+			(account) => scopeAccountId === undefined || account === scopeAccountId
+		);
+		if (hasRowApproval) return true;
+		const categorizing = pendingBulkCategorize;
+		return categorizing !== null && rows.some((row) => !row.approved && categorizing.has(row._id));
+	}
 	const approveAllBlocked = $derived(
 		approvingAll ||
 			(approving?.length ?? unapprovedCount.data ?? 0) === 0 ||
-			(approving === null
-				? [...rowApprovals.values()].some(
-						(account) => scopeAccountId === undefined || account === scopeAccountId
-					)
-				: approving.some((id) => rowApprovals.has(id)))
+			bulkApproveOverlapsBusy()
 	);
 
 	function add() {
@@ -504,7 +530,7 @@
 	}
 
 	function edit(row: Row, option?: string) {
-		if (rowApprovals.has(row._id)) return;
+		if (rowBusy(row)) return;
 		handedOffWaiting = undefined;
 		preset = option;
 		deletedId = null;
@@ -563,7 +589,7 @@
 	}
 
 	async function pickCategory(row: Row, option: string, payee: string, remember: boolean) {
-		if (rowApprovals.has(row._id)) return;
+		if (rowBusy(row)) return;
 		const change = changeOf(row, option, remember);
 		if (change === undefined) return;
 		const { choice, remembers, approves } = change;
@@ -633,7 +659,7 @@
 	}
 
 	async function approveRow(row: Row, payee: string) {
-		if (rowApprovals.has(row._id)) return;
+		if (rowBusy(row)) return;
 		rowApprovals.set(row._id, row.accountId);
 		const op = beginOperation();
 		const button = shownOf(`[data-approve="${row._id}"]`);
@@ -669,12 +695,12 @@
 		const focused = document.activeElement;
 		if (focused !== button && !(focused === document.body && !button?.isConnected)) return;
 		const next = waiting.find((other) =>
-			rows.some(
-				(shown) => shown._id === other._id && !shown.approved && !rowApprovals.has(shown._id)
-			)
+			rows.some((shown) => shown._id === other._id && !shown.approved && !rowBusy(shown))
 		);
 		const target =
-			(next && (shownOf(`[data-approve="${next._id}"]`) ?? editButtonOf(next))) ?? approveAllButton;
+			(next && (shownOf(`[data-approve="${next._id}"]`) ?? editButtonOf(next))) ??
+			(undoButton?.isConnected ? undoButton : null) ??
+			approveAllButton;
 		target?.focus();
 	}
 
@@ -730,17 +756,22 @@
 	async function approveEvery() {
 		if (approveAllBlocked) return;
 		const op = beginOperation();
-		approvingAll = true;
 		const transactionIds = approving;
+		approvingAll = true;
+		pendingBulkApprove = {
+			scopeAccountId,
+			ids: transactionIds === null ? null : new Set(transactionIds)
+		};
 		const approved = await attempt(() =>
 			transactionIds === null ? approveAll(scope) : approveMany({ transactionIds })
 		);
 		approvingAll = false;
-		if (!op.owns()) return;
+		pendingBulkApprove = null;
 		if (!approved.ok) {
-			rowError = "Budge couldn't approve the Transactions. Try again.";
+			if (op.inView()) rowError = "Budge couldn't approve the Transactions. Try again.";
 			return;
 		}
+		if (!op.ownsSelection()) return;
 		op.clearSelection();
 		undoable = {
 			kind: 'approved',
@@ -760,22 +791,26 @@
 		const changing = categorizable;
 		if (choice === undefined || choice.kind === 'transfer' || bulkCategoryBlocked) return;
 		const op = beginOperation();
+		const ids = changing.map((row) => row._id);
 		categorizingMany = true;
+		pendingBulkCategorize = new Set(ids);
 		const label = labelOf(bulkChoices, option) ?? 'their Category';
 		const saved = await attempt(() =>
 			categorizeMany({
-				transactionIds: changing.map((row) => row._id),
+				transactionIds: ids,
 				categoryId: choice.kind === 'category' ? choice.categoryId : null,
 				approve: approveToo
 			})
 		);
 		categorizingMany = false;
+		pendingBulkCategorize = null;
 		bulkPick = NOTHING_PICKED;
-		if (!op.owns()) return;
 		if (!saved.ok) {
-			rowError = saved.error?.message ?? "Budge couldn't change the Categories. Try again.";
+			if (op.inView())
+				rowError = saved.error?.message ?? "Budge couldn't change the Categories. Try again.";
 			return;
 		}
+		if (!op.ownsSelection()) return;
 		op.clearSelection();
 		const text = `${counted(changing.length, 'Transaction')} now ${label}${approveToo ? ' and approved' : ''}.`;
 		if (saved.value.changes.length === 0) {
@@ -791,7 +826,7 @@
 			text
 		};
 		await tick();
-		if (op.owns()) undoButton?.focus();
+		if (op.ownsSelection()) undoButton?.focus();
 	}
 
 	function clearSelection() {
@@ -881,7 +916,7 @@
 		<Table.Cell>
 			<button
 				data-edit={row._id}
-				aria-disabled={rowApprovals.has(row._id)}
+				aria-disabled={rowBusy(row)}
 				aria-label="{payee}, {row.approved ? '' : 'Unapproved, '}edit Transaction on {formatDate(
 					row.date
 				)}"
@@ -1004,11 +1039,12 @@
 
 {#snippet rowApprove(row: Row, payee: string)}
 	{@const pending = rowApprovals.has(row._id)}
+	{@const busy = rowBusy(row)}
 	<Button
 		data-approve={row._id}
 		size="sm"
 		variant="outline"
-		aria-disabled={pending}
+		aria-disabled={busy}
 		onclick={() => approveRow(row, payee)}
 		aria-label="{pending ? 'Approving' : 'Approve'} {payee}, {formatDate(row.date)}"
 	>
@@ -1082,7 +1118,7 @@
 		<span class={['min-w-0', className]}>
 			<CategoryPicker
 				inline
-				disabled={rowApprovals.has(row._id)}
+				disabled={rowBusy(row)}
 				data-category={row._id}
 				aria-label="{pending === undefined
 					? category
@@ -1198,7 +1234,9 @@
 					onclick={approveEvery}
 				>
 					<CheckCheckIcon aria-hidden="true" />
-					{#if selecting && selectedUnapproved.length > 0}
+					{#if approvingAll}
+						<span class={['text-left', !selecting && 'min-w-36']}>Approving…</span>
+					{:else if selecting && selectedUnapproved.length > 0}
 						<span class="text-left">
 							Approve {selectedUnapproved.length}<span class="max-sm:sr-only">&nbsp;selected</span>
 						</span>
@@ -1217,7 +1255,7 @@
 		{/if}
 	</div>
 
-	<div class={['@container', rows.length === 0 && !loading && 'hidden']}>
+	<div class={['@container', rows.length === 0 && 'hidden']}>
 		<Table.Root layout="fixed">
 			<colgroup><col class="w-8 sm:w-12" /></colgroup>
 			<Table.Header>

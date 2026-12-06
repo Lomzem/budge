@@ -7,7 +7,7 @@ export const tableColumnVariants = tv({
 			auto: '',
 			fit: 'w-0',
 			fill: 'w-full max-w-0',
-			action: 'w-28',
+			action: 'w-34',
 			check: 'w-16 sm:w-20',
 			select: 'w-8 pr-0 sm:w-12',
 			amount: 'w-28 sm:w-32',

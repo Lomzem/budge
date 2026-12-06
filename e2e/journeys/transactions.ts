@@ -479,6 +479,7 @@ export const transactions = {
 			'Unapproved Transactions come first under their own heading, and Approve all or Approve shown can be undone',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
+			await page.setViewportSize({ width: 1280, height: 800 });
 			const held = await holdResponseTo(page, 'transactions:approve');
 			const approveAll = page.getByRole('button', { name: /^Approve (all )?\d/ });
 			const waitingHeading = page.getByRole('rowheader', { name: 'Unapproved', exact: true });
@@ -513,6 +514,22 @@ export const transactions = {
 					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
 					await expect(pending).toBeDisabled();
 					await expect(pending).toHaveText('Approving…');
+					const fit = await pending.evaluate((button) => {
+						const box = button.getBoundingClientRect();
+						const container = button
+							.closest('[data-slot="table-container"]')
+							?.getBoundingClientRect();
+						const cell = button.closest('td')?.getBoundingClientRect();
+						return {
+							contained:
+								container !== undefined &&
+								box.left >= container.left &&
+								box.right <= container.right + 0.5,
+							insideCell:
+								cell !== undefined && box.left >= cell.left && box.right <= cell.right + 0.5
+						};
+					});
+					expect(fit).toEqual({ contained: true, insideCell: true });
 					await expect(approveAll).toHaveText(label ?? '');
 					await expect(approveAll).toBeDisabled();
 					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
@@ -593,22 +610,43 @@ export const transactions = {
 				}
 			);
 
-			const waiting = await step('Approve all approves them and offers Undo', async () => {
-				const before = await allUnapproved();
-				await approveAll.click();
-				await expect(
-					page.getByText(`Approved ${String(total)} Transaction${total === 1 ? '' : 's'}.`)
-				).toBeVisible();
-				await expect(waitingHeading).toHaveCount(0);
-				return before;
-			});
+			const waiting = await step(
+				'Approve all shows Approving…, blocks overlapping row Approve, and offers Undo',
+				async () => {
+					const heldBulk = await holdResponseTo(page, 'transactions:approveAll');
+					await reloadOnceSaved(page);
+					const before = await allUnapproved();
+					const bookshopApprove = page.getByRole('button', {
+						name: /^Approve SAMPLE BOOKSHOP 0193,/
+					});
+					await approveAll.click();
+					await heldBulk.held;
+					const bulkPending = page.getByRole('button', { name: 'Approving…', exact: true });
+					await expect(bulkPending).toBeVisible();
+					await expect(bulkPending).toBeDisabled();
+					await expect(bookshopApprove).toBeDisabled();
+					await bookshopApprove.click({ force: true });
+					await expect(
+						page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ })
+					).toHaveCount(0);
+					heldBulk.release();
+					await expect(
+						page.getByText(`Approved ${String(total)} Transaction${total === 1 ? '' : 's'}.`)
+					).toBeVisible();
+					await expect(waitingHeading).toHaveCount(0);
+					return before;
+				}
+			);
 
-			await step('Undo puts exactly those back to Unapproved', async () => {
+			await step('Undo puts exactly those back to Unapproved, after reload too', async () => {
 				await page.getByRole('button', { name: 'Undo', exact: true }).click();
 				await expect(approveAll).toHaveText(label ?? '');
 				await expect.poll(unapprovedRows).toEqual(waiting);
 				await expect(waitingHeading).toBeVisible();
 				await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+				await reloadOnceSaved(page);
+				await expect(approveAll).toHaveText(label ?? '');
+				await expect.poll(unapprovedRows).toEqual(waiting);
 			});
 
 			await step(
@@ -1278,9 +1316,7 @@ export const transactions = {
 					}
 					await expect(checkingApprove).toHaveCount(0);
 					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
-					await expect(
-						page.getByRole('button', { name: 'Approve all', exact: true })
-					).toBeFocused();
+					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeFocused();
 					await expect.poll(balance).toBe(checkingBefore);
 				});
 				await step('the Checking approval and balance survive reload', async () => {

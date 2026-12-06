@@ -58,6 +58,10 @@
 			return undefined;
 		}
 		invalid = false;
+		if (refused && cents === amount) {
+			budget.discardRefusedAssignment(month, categoryId);
+			return cents;
+		}
 		if (cents !== base || refused) void budget.setAssigned(month, categoryId, cents);
 		return cents;
 	}
@@ -69,6 +73,14 @@
 	function retry() {
 		field?.focus();
 		if (settle(true) !== undefined) draft = null;
+	}
+
+	function restore() {
+		invalid = false;
+		draft = null;
+		budget.discardRefusedAssignment(month, categoryId);
+		field?.focus();
+		if (field) void reselect(field);
 	}
 
 	async function reselect(target: HTMLInputElement) {
@@ -132,8 +144,9 @@
 		onblur={commit}
 		onkeydown={keydown}
 		aria-label={label}
+		aria-busy={edit?.status === 'saving' || undefined}
 		aria-invalid={invalid || refused ? true : undefined}
-		aria-describedby={invalid || refused || edit?.status === 'saving' ? errorId : undefined}
+		aria-describedby={invalid || refused ? errorId : undefined}
 		inputmode="decimal"
 		autocomplete="off"
 		aria-keyshortcuts="ArrowUp ArrowDown"
@@ -150,15 +163,27 @@
 		>
 	{:else if refused}
 		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive">Not saved</span>
-		<button
-			type="button"
-			class="min-h-7 w-full rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 pointer-coarse:min-h-11"
-			onpointerdown={(event) => {
-				event.preventDefault();
-			}}
-			onclick={retry}>Retry</button
+		<div
+			class="flex flex-wrap justify-end gap-x-3 pointer-coarse:flex-col pointer-coarse:items-end"
 		>
-	{:else if edit?.status === 'saving'}
-		<span id={errorId} class="mt-1 block text-xs text-muted-foreground">Saving…</span>
+			<button
+				type="button"
+				aria-label="Retry {label}"
+				class="min-h-7 rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
+				onpointerdown={(event) => {
+					event.preventDefault();
+				}}
+				onclick={retry}>Retry</button
+			>
+			<button
+				type="button"
+				aria-label="Restore {label}"
+				class="min-h-7 rounded-sm text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
+				onpointerdown={(event) => {
+					event.preventDefault();
+				}}
+				onclick={restore}>Restore</button
+			>
+		</div>
 	{/if}
 </div>

@@ -42,38 +42,41 @@
 			{/if}
 		</h2>
 		{#if !compact || expanded}
-			<ul id={listId} class="flex flex-col divide-y text-sm">
-				{#each upcoming as row (row.id)}
-					{@const short = !row.funded && monthOf(row.dueDate) === monthOf(today)}
-					<li>
-						<button
-							type="button"
-							data-upcoming-category-id={row.id}
-							class="flex min-h-11 w-full flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm py-2 text-left"
-							onclick={() => {
-								onselect(row);
-							}}
-						>
-							<time
-								datetime={row.dueDate}
-								class="w-14 shrink-0 whitespace-nowrap text-muted-foreground tabular-nums"
-								>{formatDate(row.dueDate, 'day')}</time
+			<div id={listId}>
+				<div class="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+					<span>Due</span>
+					<span>Target</span>
+				</div>
+				<ul class="flex flex-col divide-y text-sm">
+					{#each upcoming as row (row.id)}
+						{@const short = !row.funded && monthOf(row.dueDate) === monthOf(today)}
+						<li>
+							<button
+								type="button"
+								data-upcoming-category-id={row.id}
+								class="flex min-h-11 w-full flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm py-2 text-left"
+								onclick={() => {
+									onselect(row);
+								}}
 							>
-							<span class="min-w-0 flex-1">
-								<span class="block break-words underline underline-offset-4">{row.name}</span>
-								{#if short}<span class="block text-xs text-warning">Not funded</span>{/if}
-								{#if hidden.some((category) => category.id === row.id)}
-									<span class="block text-xs text-muted-foreground">Hidden</span>
-								{/if}
-							</span>
-							<span class="shrink-0 text-right">
-								<span class="block text-xs text-muted-foreground">Target</span>
-								<span class="tabular-nums">{formatCents(row.amount)}</span>
-							</span>
-						</button>
-					</li>
-				{/each}
-			</ul>
+								<time
+									datetime={row.dueDate}
+									class="w-14 shrink-0 whitespace-nowrap text-muted-foreground tabular-nums"
+									>{formatDate(row.dueDate, 'day')}</time
+								>
+								<span class="min-w-0 flex-1">
+									<span class="block break-words underline underline-offset-4">{row.name}</span>
+									{#if short}<span class="block text-xs text-warning">Not funded</span>{/if}
+									{#if hidden.some((category) => category.id === row.id)}
+										<span class="block text-xs text-muted-foreground">Hidden</span>
+									{/if}
+								</span>
+								<span class="shrink-0 text-right tabular-nums">{formatCents(row.amount)}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</div>
 		{/if}
 	</section>
 {/if}

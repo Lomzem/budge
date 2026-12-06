@@ -31,7 +31,7 @@ Preconditions:
 ## Gotchas
 
 - Target controls appear only on non-payment Categories; Credit Card Payment Categories show Card payment instead.
-- Target descriptions use commas before the due day or repeat interval. Upcoming uses today, even when viewing another month. Each item shows date, Category and an explicit Target amount; hidden Categories are labeled Hidden. `Not funded` appears only on unfunded items due this month; due exactly 30 days ahead is excluded, and Amount shows the full Target amount rather than the funding shortfall.
+- Target descriptions use commas before the due day or repeat interval. Upcoming uses today, even when viewing another month. A single `Due` / `Target` column header sits above the list; each item shows date, Category and Target amount, with Hidden on hidden Categories. `Not funded` appears only on unfunded items due this month; due exactly 30 days ahead is excluded, and Amount shows the full Target amount rather than the funding shortfall.
 - **Manual drive:** invalid/nonpositive Amount shows an alert; By date needs a date and Repeat needs a whole interval of 1–120 months. Require failed validation to leave the dialog open and the saved Target unchanged.
 
 - Due day changes scheduling, not amount. Month-end due dates clamp; repeat interval is 1–120 months.

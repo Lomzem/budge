@@ -131,7 +131,9 @@ export const targets = {
 					await expect(disclosure).toBeInViewport();
 					await tap(page, disclosure);
 					await expect(row.getByRole('button')).toBeInViewport();
-					await expect(row).toContainText('Target');
+					await expect(upcoming.getByText('Due', { exact: true })).toHaveCount(1);
+					await expect(upcoming.getByText('Target', { exact: true })).toHaveCount(1);
+					await expect(row).not.toContainText('Target');
 					const ready = await centsIn(page.getByTestId('ready-to-assign'));
 					await tap(page, row.getByRole('button'));
 					await expect(dialog).toHaveAccessibleName(name);

@@ -188,6 +188,9 @@ export const settings = {
 						.click();
 					const dialog = page.getByRole('dialog', { name: 'Add Account' });
 					await expect(
+						dialog.getByRole('heading', { level: 3, name: 'Cutover date', exact: true })
+					).toBeVisible();
+					await expect(
 						dialog.getByRole('region', { name: 'Cutover date' }).getByLabel('Cutover date')
 					).toHaveValue(dayOfMonth(monthOf(localToday()), 1));
 					await expect(

@@ -17,13 +17,12 @@ interface AssignmentEdit {
 
 export class BudgetMonth {
 	readonly #assignmentEdits = new SvelteMap<string, AssignmentEdit>();
-	readonly hasAssignmentEdits = $derived.by(() => {
-		if ([...this.#assignmentEdits.values()].some((edit) => edit.status === 'saving')) return true;
+	readonly hasRefusedAssignmentEdits = $derived.by(() => {
 		const view = this.shown;
 		return (
 			view !== undefined &&
 			[...view.groups.flatMap((group) => group.categories), ...view.hidden].some(
-				(category) => this.assignmentEdit(view.month, category.id) !== undefined
+				(category) => this.assignmentEdit(view.month, category.id)?.status === 'refused'
 			)
 		);
 	});
@@ -120,15 +119,24 @@ export class BudgetMonth {
 		toCategoryId: Id<'categories'>,
 		amount: number
 	) {
-		await this.#moveMoney({ month: this.month, fromCategoryId, toCategoryId, amount });
+		const month = this.month;
+		await this.#moveMoney({ month, fromCategoryId, toCategoryId, amount });
+		this.discardRefusedAssignment(month, fromCategoryId);
+		this.discardRefusedAssignment(month, toCategoryId);
 	}
 
 	async cover(categoryId: Id<'categories'>) {
-		return await this.#cover({ month: this.month, categoryId });
+		const month = this.month;
+		const covered = await this.#cover({ month, categoryId });
+		this.discardRefusedAssignment(month, categoryId);
+		return covered;
 	}
 
 	async assignNeeded(categoryId: Id<'categories'>) {
-		return await this.#assignNeeded({ month: this.month, categoryId });
+		const month = this.month;
+		const assigned = await this.#assignNeeded({ month, categoryId });
+		this.discardRefusedAssignment(month, categoryId);
+		return assigned;
 	}
 
 	async setTarget(

@@ -296,7 +296,8 @@
 		>
 			<span class="whitespace-nowrap">
 				Ready to Assign
-				{#if budget.hasAssignmentEdits}<span class="block text-xs">Last saved totals</span>{/if}
+				{#if budget.hasRefusedAssignmentEdits}<span class="block text-xs">Last saved totals</span
+					>{/if}
 			</span>
 			<span
 				class={[
