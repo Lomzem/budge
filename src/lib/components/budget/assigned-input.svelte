@@ -36,7 +36,6 @@
 	const busy = $derived(edit?.status === 'saving' || pendingMutation || queued !== undefined);
 
 	let draft: string | null = $state(null);
-	let replaceQueued = false;
 	let invalid = $state(false);
 	const touch = new MediaQuery('(pointer: coarse)', false);
 	const invalidMessage = $derived(
@@ -55,16 +54,14 @@
 		draft = typed;
 	};
 
-	function clearDraft() {
-		draft = null;
-		replaceQueued = false;
-	}
-
 	function beforeInput(event: InputEvent) {
 		if (draft !== null || queued === undefined) return;
 		const target = event.currentTarget as HTMLInputElement;
 		const allSelected = target.selectionStart === 0 && target.selectionEnd === target.value.length;
-		if (!allSelected) replaceQueued = true;
+		if (!allSelected) {
+			draft = target.value;
+			budget.cancelQueuedAssignment(month, categoryId);
+		}
 	}
 
 	function start(event: FocusEvent) {
@@ -76,10 +73,7 @@
 		if (pendingMutation) {
 			if (draft === null) return undefined;
 			const intent = parseAssignmentIntent(draft);
-			if (
-				intent === undefined ||
-				!budget.queueAssignment(month, categoryId, intent, base, replaceQueued)
-			) {
+			if (intent === undefined || !budget.queueAssignment(month, categoryId, intent, base)) {
 				invalid = true;
 				return undefined;
 			}
@@ -101,18 +95,18 @@
 	}
 
 	function commit() {
-		if (settle() !== undefined) clearDraft();
+		if (settle() !== undefined) draft = null;
 	}
 
 	function retry() {
 		if (pendingMutation) return;
 		field?.focus();
-		if (settle(true) !== undefined) clearDraft();
+		if (settle(true) !== undefined) draft = null;
 	}
 
 	function restore() {
 		invalid = false;
-		clearDraft();
+		draft = null;
 		budget.cancelQueuedAssignment(month, categoryId);
 		budget.discardRefusedAssignment(month, categoryId);
 		field?.focus();
@@ -144,11 +138,11 @@
 			}
 			const next = following(target, 1, target.closest('table'));
 			if (next === undefined) {
-				clearDraft();
+				draft = null;
 				void reselect(target);
 				return;
 			}
-			clearDraft();
+			draft = null;
 			next.focus();
 		}
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -157,14 +151,14 @@
 			event.preventDefault();
 			if (draft !== null) {
 				if (settle() === undefined) return;
-				clearDraft();
+				draft = null;
 			}
 			next.focus();
 		}
 		if (event.key === 'Escape' && (invalid || refused || draft !== null || queued !== undefined)) {
 			event.stopPropagation();
 			invalid = false;
-			clearDraft();
+			draft = null;
 			budget.cancelQueuedAssignment(month, categoryId);
 			budget.discardRefusedAssignment(month, categoryId);
 			void reselect(target);

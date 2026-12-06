@@ -134,8 +134,7 @@ export class BudgetMonth {
 		month: string,
 		categoryId: Id<'categories'>,
 		intent: AssignmentIntent,
-		fallback: number,
-		replace = false
+		fallback: number
 	) {
 		if (!this.hasPendingBudgetMutation(month, categoryId)) {
 			const current = this.#savedAssigned(month, categoryId) ?? fallback;
@@ -145,9 +144,7 @@ export class BudgetMonth {
 			return true;
 		}
 		const key = this.#key(month, categoryId);
-		const composed = replace
-			? intent
-			: composeAssignmentIntent(this.#queuedAssignments.get(key), intent);
+		const composed = composeAssignmentIntent(this.#queuedAssignments.get(key), intent);
 		if (composed === undefined) return false;
 		this.#queuedAssignments.set(key, composed);
 		return true;
