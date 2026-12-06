@@ -52,7 +52,8 @@ export function composeAssignmentIntent(
 
 export function formatAssignmentIntent(intent: AssignmentIntent): string {
 	const plain = formatCents(intent.amount).replace('$', '');
-	return intent.kind === 'delta' && intent.amount >= 0 ? `+${plain}` : plain;
+	if (intent.kind === 'delta') return intent.amount >= 0 ? `+${plain}` : plain;
+	return intent.amount < 0 ? `0${plain}` : plain;
 }
 
 export function parseAssigned(text: string, saved: number): number | undefined {

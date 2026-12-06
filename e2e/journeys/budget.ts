@@ -510,16 +510,22 @@ export const budget = {
 					await assigned.press('Enter');
 					await expect(assigned).toHaveAttribute('aria-busy', 'true');
 					await expect(assigned).toHaveValue('+10.00');
+					await assigned.click();
+					await assigned.press('End');
+					await assigned.pressSequentially('+2');
+					await assigned.press('Enter');
+					await expect(assigned).toHaveAttribute('aria-busy', 'true');
+					await expect(assigned).toHaveValue('+12.00');
 					moving.release();
 					await expect(assigned).not.toHaveAttribute('aria-busy', 'true');
-					await expect(assigned).toHaveValue(typed(beforeGroceries + 1_500));
-					await expect(inspectorAssigned).toHaveText(formatCents(beforeGroceries + 1_500));
+					await expect(assigned).toHaveValue(typed(beforeGroceries + 1_700));
+					await expect(inspectorAssigned).toHaveText(formatCents(beforeGroceries + 1_700));
 					await expect(coffeeAssigned).toHaveValue(typed(beforeCoffee - 500));
-					await expect.poll(ready).toBe(beforeReady - 1_000);
+					await expect.poll(ready).toBe(beforeReady - 1_200);
 					await reloadOnceSaved(page);
-					await expect(assigned).toHaveValue(typed(beforeGroceries + 1_500));
+					await expect(assigned).toHaveValue(typed(beforeGroceries + 1_700));
 					await expect(coffeeAssigned).toHaveValue(typed(beforeCoffee - 500));
-					await expect.poll(ready).toBe(beforeReady - 1_000);
+					await expect.poll(ready).toBe(beforeReady - 1_200);
 				}
 			);
 			await step(
@@ -658,6 +664,7 @@ export const budget = {
 					previous = (await inspector.getAttribute('aria-label')) ?? '';
 					visited.add(previous);
 				}
+				expect(visited.size).toBe(overspentCount);
 				expect(visited.has('Dining Out')).toBe(true);
 				expect(visited.has('Coffee')).toBe(true);
 				await expect(hidden.getByRole('button', { name: 'Show Dining Out' })).toBeVisible();

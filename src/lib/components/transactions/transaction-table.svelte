@@ -1261,7 +1261,7 @@
 		>
 			<p
 				aria-live="polite"
-				class="flex min-h-6 max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground"
+				class="flex min-h-6 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
 			>
 				{#if selecting}
 					<span class="truncate font-medium text-foreground">{selected.length} selected</span>
@@ -1272,14 +1272,14 @@
 						onclick={clearSelection}>Clear</button
 					>
 				{:else if undo}
-					<span class={undo.kind === 'undone' ? 'break-words' : 'truncate'}>{undo.text}</span>
+					<span class="break-words">{undo.text}</span>
 					{#if undo.kind !== 'undone'}
 						<button bind:this={undoButton} type="button" class={linkButton} onclick={undoLast}
 							>Undo</button
 						>
 					{/if}
 				{:else}
-					<span class="truncate">{result}</span>
+					<span class="break-words">{result}</span>
 				{/if}
 			</p>
 			<div class="flex max-w-full flex-wrap items-center gap-2">

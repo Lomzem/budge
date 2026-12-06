@@ -95,9 +95,16 @@ describe('assignment intent', () => {
 		).toBeUndefined();
 	});
 
-	test('formats queued intents back into editable values', () => {
-		expect(formatAssignmentIntent({ kind: 'delta', amount: 700 })).toBe('+7.00');
-		expect(formatAssignmentIntent({ kind: 'delta', amount: -300 })).toBe('−3.00');
-		expect(formatAssignmentIntent({ kind: 'set', amount: 41000 })).toBe('410.00');
+	test('formats queued intents back into round-trippable editable values', () => {
+		const cases = [
+			[{ kind: 'delta', amount: 700 } as const, '+7.00'],
+			[{ kind: 'delta', amount: -300 } as const, '−3.00'],
+			[{ kind: 'set', amount: 41000 } as const, '410.00'],
+			[{ kind: 'set', amount: -9000 } as const, '0−90.00']
+		] as const;
+		for (const [intent, text] of cases) {
+			expect(formatAssignmentIntent(intent)).toBe(text);
+			expect(parseAssignmentIntent(text)).toEqual(intent);
+		}
 	});
 });
