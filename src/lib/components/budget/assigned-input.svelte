@@ -27,6 +27,8 @@
 	const base = $derived(edit?.amount ?? amount);
 	const refused = $derived(edit?.status === 'refused');
 	const pendingMutation = $derived(budget.hasPendingBudgetMutation(month, categoryId));
+	const queued = $derived(budget.queuedAssignment(month, categoryId));
+	const busy = $derived(edit?.status === 'saving' || pendingMutation || queued !== undefined);
 
 	let draft: string | null = $state(null);
 	let invalid = $state(false);
@@ -42,7 +44,7 @@
 	const errorId = $props.id();
 	let field: HTMLInputElement | null = $state(null);
 
-	const read = () => draft ?? shown(base);
+	const read = () => draft ?? queued ?? shown(base);
 	const write = (typed: string) => {
 		draft = typed;
 	};
@@ -59,14 +61,16 @@
 			return undefined;
 		}
 		invalid = false;
+		if (pendingMutation) {
+			if (draft === null) return undefined;
+			budget.queueAssignment(month, categoryId, draft, base);
+			return cents;
+		}
 		if (refused && cents === amount) {
 			budget.discardRefusedAssignment(month, categoryId);
 			return cents;
 		}
-		if (cents !== base || refused) {
-			if (pendingMutation) return undefined;
-			void budget.setAssigned(month, categoryId, cents);
-		}
+		if (cents !== base || refused) void budget.setAssigned(month, categoryId, cents);
 		return cents;
 	}
 
@@ -83,6 +87,7 @@
 	function restore() {
 		invalid = false;
 		draft = null;
+		budget.cancelQueuedAssignment(month, categoryId);
 		budget.discardRefusedAssignment(month, categoryId);
 		field?.focus();
 		if (field) void reselect(field);
@@ -130,10 +135,11 @@
 			}
 			next.focus();
 		}
-		if (event.key === 'Escape' && (invalid || refused || draft !== null)) {
+		if (event.key === 'Escape' && (invalid || refused || draft !== null || queued !== undefined)) {
 			event.stopPropagation();
 			invalid = false;
 			draft = null;
+			budget.cancelQueuedAssignment(month, categoryId);
 			budget.discardRefusedAssignment(month, categoryId);
 			void reselect(target);
 		}
@@ -151,7 +157,7 @@
 				onblur={commit}
 				onkeydown={keydown}
 				aria-label={label}
-				aria-busy={edit?.status === 'saving' || undefined}
+				aria-busy={busy || undefined}
 				aria-invalid={invalid || refused ? true : undefined}
 				aria-describedby={invalid || refused ? errorId : undefined}
 				inputmode="decimal"
@@ -160,7 +166,7 @@
 				data-assigned
 			/>
 		</div>
-		{#if edit?.status === 'saving'}
+		{#if busy}
 			<span
 				aria-hidden="true"
 				class="pointer-events-none absolute right-0.5 bottom-0.5 left-0.5 h-0.5 overflow-hidden rounded-full bg-muted-foreground/20"

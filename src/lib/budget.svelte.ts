@@ -7,6 +7,7 @@ import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { attempt } from '$lib/attempt';
 import { addMonths, localToday, monthOf } from '$lib/domain/dates';
+import { parseAssigned } from '$lib/domain/money';
 
 export type BudgetView = FunctionReturnType<typeof api.budget.month>;
 
@@ -15,9 +16,15 @@ interface AssignmentEdit {
 	status: 'saving' | 'refused';
 }
 
+interface QueuedAssignment {
+	draft: string;
+	fallback: number;
+}
+
 export class BudgetMonth {
 	readonly #assignmentEdits = new SvelteMap<string, AssignmentEdit>();
 	readonly #pendingBudgetMutations = new SvelteMap<string, number>();
+	readonly #queuedAssignments = new SvelteMap<string, QueuedAssignment>();
 	readonly hasRefusedAssignmentEdits = $derived.by(() => {
 		const view = this.shown;
 		return (
@@ -108,6 +115,31 @@ export class BudgetMonth {
 		return (this.#pendingBudgetMutations.get(this.#key(month, categoryId)) ?? 0) > 0;
 	}
 
+	queuedAssignment(month: string, categoryId: Id<'categories'>) {
+		return this.#queuedAssignments.get(this.#key(month, categoryId))?.draft;
+	}
+
+	queueAssignment(month: string, categoryId: Id<'categories'>, draft: string, fallback: number) {
+		if (!this.hasPendingBudgetMutation(month, categoryId)) {
+			const next = parseAssigned(draft, fallback);
+			if (next !== undefined) void this.setAssigned(month, categoryId, next);
+			return;
+		}
+		this.#queuedAssignments.set(this.#key(month, categoryId), { draft, fallback });
+	}
+
+	cancelQueuedAssignment(month: string, categoryId: Id<'categories'>) {
+		this.#queuedAssignments.delete(this.#key(month, categoryId));
+	}
+
+	#savedAssigned(month: string, categoryId: Id<'categories'>) {
+		const view = this.shown;
+		if (view?.month !== month) return undefined;
+		return [...view.groups.flatMap((group) => group.categories), ...view.hidden].find(
+			(category) => category.id === categoryId
+		)?.assigned;
+	}
+
 	discardRefusedAssignment(month: string, categoryId: Id<'categories'>) {
 		const key = this.#key(month, categoryId);
 		if (this.#assignmentEdits.get(key)?.status === 'refused') this.#assignmentEdits.delete(key);
@@ -132,6 +164,27 @@ export class BudgetMonth {
 		}
 	}
 
+	#flushQueued(month: string, categoryId: Id<'categories'>, key: string) {
+		if (this.hasPendingBudgetMutation(month, categoryId)) return;
+		const queued = this.#queuedAssignments.get(key);
+		if (queued === undefined) return;
+		this.#queuedAssignments.delete(key);
+		const current = this.#savedAssigned(month, categoryId) ?? queued.fallback;
+		const next = parseAssigned(queued.draft, current);
+		if (next === undefined) return;
+		const stillRefused = this.#assignmentEdits.get(key)?.status === 'refused';
+		if (stillRefused && next === current) this.#assignmentEdits.delete(key);
+		else if (next !== current || stillRefused) void this.setAssigned(month, categoryId, next);
+	}
+
+	#clearPriorRefusals(entries: readonly { key: string; prior: AssignmentEdit | undefined }[]) {
+		for (const { key, prior } of entries) {
+			if (prior !== undefined && this.#assignmentEdits.get(key) === prior) {
+				this.#assignmentEdits.delete(key);
+			}
+		}
+	}
+
 	async #runBudgetMutation<T>(
 		month: string,
 		categoryIds: readonly Id<'categories'>[],
@@ -143,22 +196,24 @@ export class BudgetMonth {
 			.map((categoryId) => {
 				const key = this.#key(month, categoryId);
 				const current = this.#assignmentEdits.get(key);
-				return { key, prior: current?.status === 'refused' ? current : undefined };
+				return { categoryId, key, prior: current?.status === 'refused' ? current : undefined };
 			});
 		const keys = entries.map((entry) => entry.key);
 		this.#adjustPending(keys, 1);
-		const result = await Promise.resolve()
+		let succeeded = false;
+		let value!: T;
+		return await Promise.resolve()
 			.then(run)
+			.then((result) => {
+				succeeded = true;
+				value = result;
+				return result;
+			})
 			.finally(() => {
 				this.#adjustPending(keys, -1);
+				if (succeeded && changed(value)) this.#clearPriorRefusals(entries);
+				for (const { categoryId, key } of entries) this.#flushQueued(month, categoryId, key);
 			});
-		if (!changed(result)) return result;
-		for (const { key, prior } of entries) {
-			if (prior !== undefined && this.#assignmentEdits.get(key) === prior) {
-				this.#assignmentEdits.delete(key);
-			}
-		}
-		return result;
 	}
 
 	async moveMoney(

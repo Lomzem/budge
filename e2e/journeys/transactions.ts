@@ -3,6 +3,7 @@ import { expect, type Locator } from '@playwright/test';
 import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
 import {
 	failFirstCallTo,
+	holdRequestsTo,
 	holdRequestTo,
 	holdResponseTo,
 	withholdQueryResult
@@ -926,6 +927,31 @@ export const transactions = {
 					await undo.click();
 					await expect(petSupplyApprove).toBeVisible();
 					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Dining Out, /);
+
+					const both = await holdRequestsTo(
+						page,
+						'transactions:categorizeMany',
+						'transactions:approve'
+					);
+					await reloadOnceSaved(page);
+					await bookshop.check();
+					await choose(bulk, 'Groceries');
+					await both.held('transactions:categorizeMany');
+					await petSupplyApprove.click();
+					await both.held('transactions:approve');
+					both.release('transactions:categorizeMany');
+					await expect(picked).toHaveCount(0);
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Groceries, /);
+					await expect(page.getByText('1 Transaction now Groceries.')).toBeVisible();
+					both.release('transactions:approve');
+					await expect(petSupplyApprove).toHaveCount(0);
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					await undo.click();
+					await expect(petSupplyApprove).toBeVisible();
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Groceries, /);
+					await reloadOnceSaved(page);
+					await expect(petSupplyApprove).toBeVisible();
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Groceries, /);
 				}
 			);
 

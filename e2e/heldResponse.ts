@@ -65,24 +65,23 @@ export async function holdResponseTo(page: Page, udfPath: string) {
 	};
 }
 
-export async function holdRequestTo(page: Page, udfPath: string) {
-	const queued: Frame[] = [];
+export async function holdRequestsTo(page: Page, ...udfPaths: string[]) {
+	const queued = new Map(udfPaths.map((path) => [path, [] as Frame[]]));
+	const released = new Set<string>();
+	const waiters = new Map(udfPaths.map((path) => [path, Promise.withResolvers<undefined>()]));
 	let upstream: { send(frame: Frame): void } | undefined;
-	let released = false;
-	const { promise: held, resolve: markHeld } = Promise.withResolvers<undefined>();
 
 	await page.routeWebSocket(/\/api\/[^/]+\/sync$/, (socket) => {
 		const server = socket.connectToServer();
 		upstream = server;
 		socket.onMessage((frame) => {
 			const message = parse(frame);
-			if (
-				!released &&
-				(message.type === 'Mutation' || message.type === 'Action') &&
-				message.udfPath === udfPath
-			) {
-				queued.push(frame);
-				markHeld(undefined);
+			const path = typeof message.udfPath === 'string' ? message.udfPath : '';
+			const bucket =
+				message.type === 'Mutation' || message.type === 'Action' ? queued.get(path) : undefined;
+			if (bucket !== undefined && !released.has(path)) {
+				bucket.push(frame);
+				waiters.get(path)?.resolve(undefined);
 				return;
 			}
 			server.send(frame);
@@ -93,10 +92,24 @@ export async function holdRequestTo(page: Page, udfPath: string) {
 	});
 
 	return {
-		held,
+		held(udfPath: string) {
+			const waiter = waiters.get(udfPath);
+			if (waiter === undefined) throw new Error(`Not holding ${udfPath}`);
+			return waiter.promise;
+		},
+		release(udfPath: string) {
+			released.add(udfPath);
+			for (const frame of queued.get(udfPath)?.splice(0) ?? []) upstream?.send(frame);
+		}
+	};
+}
+
+export async function holdRequestTo(page: Page, udfPath: string) {
+	const held = await holdRequestsTo(page, udfPath);
+	return {
+		held: held.held(udfPath),
 		release() {
-			released = true;
-			for (const frame of queued.splice(0)) upstream?.send(frame);
+			held.release(udfPath);
 		}
 	};
 }

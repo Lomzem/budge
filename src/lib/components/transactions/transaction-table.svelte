@@ -275,7 +275,7 @@
 			? undoable
 			: null
 	);
-	function beginOperation() {
+	function beginOperation(trackSelection = false) {
 		rowError = '';
 		undoable = null;
 		const revision = ++undoRevision;
@@ -285,6 +285,7 @@
 		const inView = () =>
 			!destroyed && from.scope === scopeKey && filterValues.search === typedSearch;
 		const ownsSelection = () => inView() && selection.owns(from);
+		const ownsContext = () => (trackSelection ? ownsSelection() : inView());
 		return {
 			get scope() {
 				return from.scope;
@@ -294,12 +295,12 @@
 			inView,
 			ownsSelection,
 			claimUndo(next: Undoable) {
-				if (!ownsSelection() || revision <= claimedUndoRevision) return false;
+				if (!ownsContext() || revision <= claimedUndoRevision) return false;
 				claimedUndoRevision = revision;
 				undoable = next;
 				return true;
 			},
-			ownsUndo: () => ownsSelection() && claimedUndoRevision === revision && undoable !== null,
+			ownsUndo: () => ownsContext() && claimedUndoRevision === revision && undoable !== null,
 			clearSelection() {
 				selection.clear();
 				from = selection.mark();
@@ -807,7 +808,7 @@
 
 	async function approveEvery() {
 		if (approveAllBlocked) return;
-		const op = beginOperation();
+		const op = beginOperation(true);
 		const transactionIds = approving;
 		pendingBulkApprove = {
 			scopeAccountId,
@@ -862,7 +863,7 @@
 		const choice = rowChoiceFor(option);
 		const changing = categorizable;
 		if (choice === undefined || choice.kind === 'transfer' || bulkCategoryBlocked) return;
-		const op = beginOperation();
+		const op = beginOperation(true);
 		const ids = changing.map((row) => row._id);
 		pendingBulkCategorize = new Map(
 			changing.map((row) => [row._id, { accountId: row.accountId, approved: row.approved }])

@@ -1,7 +1,7 @@
 import { expect, type Locator } from '@playwright/test';
 
 import { formatCents } from '../../src/lib/domain/money';
-import { failFirstCallTo, holdResponseTo, pausableSync } from '../heldResponse';
+import { failFirstCallTo, holdRequestTo, holdResponseTo, pausableSync } from '../heldResponse';
 import {
 	cents,
 	centsIn,
@@ -483,6 +483,31 @@ export const budget = {
 					await expect(page.getByText('Last saved totals')).toHaveCount(0);
 					await reloadOnceSaved(page);
 					await expect(assigned).toHaveValue(typed(savedAmount + 500));
+				}
+			);
+			await step(
+				'an Assigned edit typed during a held inspector Move shows busy and saves on top of the Move',
+				async () => {
+					const moving = await holdRequestTo(page, 'budget:moveMoney');
+					await reloadOnceSaved(page);
+					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					const inspectorAssigned = inspector.locator('dt:has-text("Assigned this month") + dd');
+					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+					await inspector.getByLabel('Amount').fill('5.00');
+					await inspector.getByLabel('Amount').press('Enter');
+					await moving.held;
+					await expect(assigned).toHaveAttribute('aria-busy', 'true');
+					await assigned.fill('+7');
+					await assigned.press('Enter');
+					await expect(assigned).toHaveAttribute('aria-busy', 'true');
+					await expect(assigned).toHaveValue('+7');
+					moving.release();
+					await expect(assigned).not.toHaveAttribute('aria-busy', 'true');
+					await expect(assigned).toHaveValue(typed(savedAmount + 1_700));
+					await expect(inspectorAssigned).toHaveText(formatCents(savedAmount + 1_700));
+					await reloadOnceSaved(page);
+					await expect(assigned).toHaveValue(typed(savedAmount + 1_700));
 				}
 			);
 		}
