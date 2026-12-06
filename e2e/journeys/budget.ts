@@ -410,7 +410,9 @@ export const budget = {
 							exact: true
 						});
 						await expect(inspectorRestore).toBeVisible();
-						expect((await inspectorRestore.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+						await expect
+							.poll(async () => (await inspectorRestore.boundingBox())?.height ?? 0)
+							.toBeGreaterThanOrEqual(44);
 						await expectNothingPastTheRightEdge(page);
 						await tap(
 							page,
