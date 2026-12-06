@@ -19,6 +19,7 @@ import {
 	reloadOnceSaved,
 	touchscreen,
 	useATouchScreen,
+	waitUntilSaved,
 	type Journey
 } from './journey';
 
@@ -780,12 +781,14 @@ export const transactions = {
 			);
 
 			await step(
-				'a failed Undo superseded by another approval keeps that newer Undo and reports the failure without inviting a wrong retry',
+				'a failed Undo never invites a wrong retry when another approval supersedes or retires it',
 				async () => {
 					const refusal = await failFirstCallTo(
 						page,
 						'transactions:approve',
-						'transactions:unapprove'
+						'transactions:unapprove',
+						'transactions:approveMany',
+						'transactions:undoCategorizeMany'
 					);
 					await reloadOnceSaved(page);
 					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
@@ -811,6 +814,32 @@ export const transactions = {
 					await reloadOnceSaved(page);
 					await expect(petSupply).toBeVisible();
 					await expect(hardware).toHaveCount(0);
+
+					const petBox = page.getByRole('checkbox', { name: /^Select SAMPLE PET SUPPLY 0311,/ });
+					const petCategory = page
+						.getByRole('button', { name: /Category of SAMPLE PET SUPPLY 0311 on / })
+						.first();
+					await petBox.check();
+					await choose(
+						page.getByRole('button', { name: 'Category for 1 selected Transaction', exact: true }),
+						'Groceries'
+					);
+					await expect(page.getByText('1 Transaction now Groceries.')).toBeVisible();
+					await petBox.check();
+					await page.getByRole('button', { name: 'Approve 1 selected', exact: true }).click();
+					await refusal.called('transactions:approveMany');
+					await page.getByRole('button', { name: 'Clear selection', exact: true }).click();
+					await undo.click();
+					await refusal.called('transactions:undoCategorizeMany');
+					refusal.forward('transactions:approveMany');
+					await expect(petSupply).toHaveCount(0);
+					refusal.failWithServerError('transactions:undoCategorizeMany');
+					await waitUntilSaved(page);
+					await expect(undo).toHaveCount(0);
+					await expect(page.getByRole('alert')).toHaveText('');
+					await reloadOnceSaved(page);
+					await expect(petSupply).toHaveCount(0);
+					await expect(petCategory).toHaveAccessibleName(/^Groceries, /);
 				}
 			);
 		}

@@ -301,22 +301,14 @@
 				undoable = next;
 				return true;
 			},
-			restoreUndo(entry: Undoable): 'restored' | 'superseded' | 'retired' {
-				if (destroyed || isRetired(entry, revision)) return 'retired';
+			restoreUndo(entry: Undoable, origin: number): 'restored' | 'superseded' | 'retired' {
+				if (destroyed || isRetired(entry, origin)) return 'retired';
 				if (undoable !== null || revision <= claimedUndoRevision) return 'superseded';
 				undoable = entry;
 				return 'restored';
 			},
 			retireOverlapping(ids: readonly Id<'transactions'>[]) {
-				if (ids.length === 0) return;
-				for (const id of ids) retiredAt.set(id, Math.max(retiredAt.get(id) ?? 0, revision));
-				if (
-					undoable !== null &&
-					claimedUndoRevision < revision &&
-					touchedBy(undoable).some((id) => ids.includes(id))
-				) {
-					undoable = null;
-				}
+				retireAt(ids, revision);
 			},
 			ownsUndo: () => ownsContext() && claimedUndoRevision === revision && undoable !== null,
 			clearSelection() {
@@ -333,11 +325,22 @@
 	function isRetired(entry: Undoable, since: number) {
 		return touchedBy(entry).some((id) => (retiredAt.get(id) ?? 0) > since);
 	}
-	function retireUndoOf(transactionId: Id<'transactions'> | undefined) {
-		if (transactionId === undefined) return;
-		retiredAt.set(transactionId, ++undoRevision);
-		if (undoable !== null && touchedBy(undoable).includes(transactionId)) undoable = null;
+	function retireAt(ids: readonly Id<'transactions'>[], at: number) {
+		if (ids.length === 0) return;
+		for (const id of ids) retiredAt.set(id, Math.max(retiredAt.get(id) ?? 0, at));
+		if (
+			undoable !== null &&
+			claimedUndoRevision < at &&
+			touchedBy(undoable).some((id) => ids.includes(id))
+		) {
+			undoable = null;
+		}
 	}
+	const undoBlocked = $derived(
+		undo !== null &&
+			undo.kind !== 'undone' &&
+			touchedBy(undo).some((id) => pendingTransferLookups.has(id) || picked.has(id))
+	);
 	const selection = new SelectionPerScope(
 		() => scopeKey,
 		() => (loading || first.error || second.error ? undefined : rows.map((row) => row._id))
@@ -655,6 +658,7 @@
 		if (change === undefined) return;
 		const { choice, remembers, approves } = change;
 		rowError = '';
+		const started = ++undoRevision;
 		const pick = (latestPick.get(row._id) ?? 0) + 1;
 		latestPick.set(row._id, pick);
 		pendingTransferLookups.delete(row._id);
@@ -671,7 +675,7 @@
 			return;
 		}
 		const saved = await attempt(() => categorize({ transactionId: row._id, choice }));
-		if (saved.ok) retireUndoOf(row._id);
+		if (saved.ok) retireAt([row._id], started);
 		if (latestPick.get(row._id) !== pick) return;
 		picked.delete(row._id);
 		if (!saved.ok) {
@@ -781,6 +785,7 @@
 	) {
 		if (resolving) return undefined;
 		rowError = '';
+		const started = ++undoRevision;
 		resolving = true;
 		const at = listed.findIndex((other) => other._id === row._id);
 		const resolved = await attempt(() => resolveBankChange({ importId, keep }));
@@ -789,7 +794,7 @@
 			rowError = resolved.error?.message ?? "Budge couldn't resolve the bank's change. Try again.";
 			return undefined;
 		}
-		retireUndoOf(row._id);
+		retireAt([row._id], started);
 		announce(keep === 'bank' ? `Took the bank's version of ${payee}` : `Kept your ${payee}`);
 		await tick();
 		return focusAfterResolve(row, at);
@@ -939,8 +944,9 @@
 	}
 
 	async function undoLast() {
-		if (undo === null || undo.kind === 'undone') return;
+		if (undo === null || undo.kind === 'undone' || undoBlocked) return;
 		const entry = undo;
+		const origin = claimedUndoRevision;
 		const op = beginOperation();
 		undoable = null;
 		const restored = await attempt(async () => {
@@ -953,7 +959,7 @@
 			return [...putBack, ...(kept > 0 ? [keptText(entry.label, kept, back)] : [])].join(' ');
 		});
 		if (!restored.ok) {
-			const outcome = op.restoreUndo(entry);
+			const outcome = op.restoreUndo(entry, origin);
 			if (outcome !== 'retired' && op.inView()) {
 				const action = entry.kind === 'approved' ? 'undo the approvals' : 'put the Categories back';
 				rowError =
@@ -1301,8 +1307,12 @@
 				{:else if undo}
 					<span class="break-words">{undo.text}</span>
 					{#if undo.kind !== 'undone'}
-						<button bind:this={undoButton} type="button" class={linkButton} onclick={undoLast}
-							>Undo</button
+						<button
+							bind:this={undoButton}
+							type="button"
+							disabled={undoBlocked}
+							class={[linkButton, 'disabled:pointer-events-none disabled:opacity-50']}
+							onclick={undoLast}>Undo</button
 						>
 					{/if}
 				{:else}
@@ -1455,7 +1465,7 @@
 	ondone={(message: string) => {
 		savedHandOffWaiting = handedOffWaiting;
 		handedOffWaiting = undefined;
-		retireUndoOf(editingSnapshot?._id);
+		if (editingSnapshot !== undefined) retireAt([editingSnapshot._id], ++undoRevision);
 		announce(message);
 	}}
 	ondeleted={(transactionId: Id<'transactions'>) => {
