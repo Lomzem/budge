@@ -31,11 +31,9 @@
 	}
 
 	let {
-		onsettled,
 		onconfirmed,
 		returnFocus
 	}: {
-		onsettled: (connectionAccountId: Id<'connectionAccounts'>, outcome: string) => void;
 		onconfirmed: (account: MappedAccount) => void;
 		returnFocus: FocusReturn;
 	} = $props();
@@ -66,10 +64,16 @@
 		mapped: MappedAccount | null;
 	}>();
 
+	function destinations(kind: AccountKind | null) {
+		return accounts.all.filter((account) => kind === null || account.kind === kind);
+	}
+
 	function sameName(account: HeldAccount) {
 		const name = account.name?.trim().toLowerCase();
 		if (name === undefined || name === '') return undefined;
-		return accounts.all.find((existing) => existing.name.trim().toLowerCase() === name);
+		return destinations(account.kind).find(
+			(existing) => existing.name.trim().toLowerCase() === name
+		);
 	}
 
 	export function open(account: HeldAccount) {
@@ -116,11 +120,6 @@
 		details?.scrollIntoView({ block: 'nearest' });
 	}
 
-	function mismatchOf(choice: string, bankKind: AccountKind | null) {
-		const target = accounts.find(choice);
-		return target !== undefined && bankKind !== null && target.kind !== bankKind;
-	}
-
 	async function decide(event: SubmitEvent) {
 		event.preventDefault();
 		const session = dialog.current;
@@ -129,7 +128,6 @@
 			session.error = 'Choose where these transactions go.';
 			return;
 		}
-		if (mismatchOf(session.choice, session.bankAccount.kind)) return;
 		if (session.choice === 'new' && session.kind === '') {
 			session.error = "Choose this Account's type: cash or credit card.";
 			document.getElementById('held-new-cash')?.focus();
@@ -148,7 +146,6 @@
 			return;
 		}
 		if (saved.value === 'ignored') {
-			onsettled(request.connectionAccountId, 'Ignored');
 			dialog.close(session);
 			return;
 		}
@@ -156,7 +153,6 @@
 			session.error = 'That Account is gone. Choose another Account.';
 			return;
 		}
-		onsettled(request.connectionAccountId, `Into ${saved.value.name}`);
 		session.mapped = saved.value;
 	}
 </script>
@@ -183,7 +179,6 @@
 					/>
 				{:else}
 					{@const target = accounts.find(session.choice)}
-					{@const mismatch = mismatchOf(session.choice, session.bankAccount.kind)}
 					{@const untyped = session.error !== '' && session.choice === 'new' && session.kind === ''}
 					<Dialog.Header>
 						<Dialog.Title>{session.bankAccount.label}</Dialog.Title>
@@ -199,7 +194,7 @@
 									<RadioGroup.Item value="new" id="held-to-new" />
 									<Label for="held-to-new">Into a new Account</Label>
 								</div>
-								{#each accounts.all as account (account._id)}
+								{#each destinations(session.bankAccount.kind) as account (account._id)}
 									{@const feeder = fedBy.get(account._id)}
 									<div class="flex min-h-9 items-center gap-2.5">
 										<RadioGroup.Item
@@ -225,14 +220,10 @@
 								</div>
 							</RadioGroup.Root>
 						</fieldset>
-						<div bind:this={details} class="grid scroll-mb-36">
+						{#if session.choice === 'new'}
 							<fieldset
-								disabled={session.choice !== 'new'}
-								inert={session.choice !== 'new'}
-								class={[
-									'col-start-1 row-start-1 flex flex-col gap-4 rounded-md bg-muted p-4',
-									session.choice !== 'new' && 'invisible'
-								]}
+								bind:this={details}
+								class="flex scroll-mb-36 flex-col gap-4 rounded-md bg-muted p-4"
 							>
 								<div class="flex flex-col gap-2">
 									<Label for="held-new-name">Name</Label>
@@ -256,37 +247,18 @@
 									</RadioGroup.Root>
 								</fieldset>
 							</fieldset>
-							{#if target !== undefined && session.bankAccount.kind !== null && mismatch}
-								<p
-									id="held-mismatch"
-									class="col-start-1 row-start-1 self-start rounded-md bg-warning-tint p-4 text-warning"
-								>
-									The bank says it's {kindName(session.bankAccount.kind)}, but {target.name} is {kindName(
-										target.kind
-									)}. Pick another Account.
-								</p>
-							{:else if target !== undefined}
-								<p class="col-start-1 row-start-1 self-start rounded-md bg-muted p-4">
-									{#if session.bankAccount.kind === null}
-										The bank didn't say its kind. Make sure it's {kindName(target.kind)}.
-									{/if}
-									Its transactions join {target.name}. Next, you check {target.name}'s Starting
-									Balance.
-								</p>
-							{:else if session.choice === 'ignore'}
-								<p class="col-start-1 row-start-1 self-start rounded-md bg-muted p-4">
-									Its waiting transactions are deleted. Bring it back from its Bank card.
-								</p>
-							{/if}
-						</div>
+						{:else if target !== undefined && session.bankAccount.kind === null}
+							<p bind:this={details} class="scroll-mb-36 rounded-md bg-muted p-4">
+								The bank didn't say its kind. Make sure it's {kindName(target.kind)}.
+							</p>
+						{:else if session.choice === 'ignore'}
+							<p bind:this={details} class="scroll-mb-36 rounded-md bg-muted p-4">
+								Its waiting transactions are deleted. Bring it back from its Bank card.
+							</p>
+						{/if}
 						<Dialog.Footer error={session.error} errorId="held-error">
 							<div class="grid min-w-40">
-								<Button
-									type="submit"
-									disabled={dialog.pending('save')}
-									aria-disabled={mismatch}
-									aria-describedby={mismatch ? 'held-mismatch' : undefined}
-								>
+								<Button type="submit" disabled={dialog.pending('save')}>
 									{session.choice === 'ignore' ? 'Ignore' : 'Import its transactions'}
 								</Button>
 							</div>

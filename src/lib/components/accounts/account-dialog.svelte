@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { api } from '$convex/_generated/api';
+	import CutoverDate from '$lib/components/settings/cutover-date.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
@@ -24,6 +25,7 @@
 	let kind: 'cash' | 'creditCard' = $state('cash');
 	let balance = $state('');
 	let error = $state('');
+	let nameInput = $state<HTMLInputElement | null>(null);
 	const dialog = new DialogSession();
 
 	const cutoverDate = $derived(settings.data?.cutoverDate);
@@ -36,6 +38,10 @@
 			balance = '';
 			error = '';
 		}
+	});
+
+	$effect(() => {
+		if (open) nameInput?.focus();
 	});
 
 	async function submit(event: SubmitEvent) {
@@ -60,22 +66,20 @@
 	<Dialog.Content returnFocus={{ fallback: mainRegion }}>
 		<Dialog.Header>
 			<Dialog.Title>Add Account</Dialog.Title>
-			{#if cutoverDate}
-				<Dialog.Description>
-					The starting balance is recorded on the cutover date, {formatDate(cutoverDate)}.
-				</Dialog.Description>
-			{/if}
 		</Dialog.Header>
 		{#if cutoverDate === null}
-			<p class="text-sm">
-				Set the cutover date first, on the
-				<a href={resolve('/')} class="underline" onclick={() => (open = false)}>Budget</a> screen.
-			</p>
-		{:else}
+			<CutoverDate headingLevel={3} />
+		{:else if cutoverDate !== undefined}
 			<form class="flex flex-col gap-4" onsubmit={submit}>
 				<div class="flex flex-col gap-2">
 					<Label for="account-name">Name</Label>
-					<Input id="account-name" bind:value={name} required autocomplete="off" />
+					<Input
+						id="account-name"
+						bind:ref={nameInput}
+						bind:value={name}
+						required
+						autocomplete="off"
+					/>
 				</div>
 				<fieldset class="flex flex-col gap-2">
 					<legend class="mb-2 text-sm font-medium">Type</legend>
@@ -92,7 +96,9 @@
 				</fieldset>
 				<div class="flex flex-col gap-2">
 					<Label for="account-balance">
-						{kind === 'creditCard' ? 'Amount owed' : 'Current balance'}
+						{kind === 'creditCard' ? 'Amount owed' : 'Starting balance'} on {formatDate(
+							cutoverDate
+						)}
 					</Label>
 					<Input
 						id="account-balance"
@@ -106,6 +112,8 @@
 					<Button type="submit" disabled={dialog.pending('save')}>Add Account</Button>
 				</Dialog.Footer>
 			</form>
+		{:else}
+			<p role="status" class="text-muted-foreground">Loading…</p>
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>

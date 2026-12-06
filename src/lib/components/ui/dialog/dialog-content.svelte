@@ -62,7 +62,7 @@
 		bind:ref
 		data-slot="dialog-content"
 		class={cn(
-			'fixed top-4 left-1/2 z-50 flex max-h-dialog-height w-full max-w-dialog-width -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-border duration-150 outline-none sm:top-16 sm:max-h-dialog-height-sm sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+			'group/dialog-content fixed top-4 left-1/2 z-50 flex max-h-dialog-height w-full max-w-dialog-width -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-border duration-150 outline-none sm:top-16 sm:max-h-dialog-height-sm sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:pointer-events-none! data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
 			size === 'wide' && 'sm:max-w-3xl',
 			className
 		)}
@@ -111,7 +111,9 @@
 				</p>
 				<DialogPrimitive.Close data-slot="dialog-close">
 					{#snippet child({ props })}
-						<div class="pointer-events-auto rounded-md bg-popover">
+						<div
+							class="pointer-events-auto rounded-md bg-popover group-data-closed/dialog-content:pointer-events-none!"
+						>
 							<Button variant="ghost" size="icon" {...props}>
 								<XIcon />
 								<span class="sr-only">Close</span>

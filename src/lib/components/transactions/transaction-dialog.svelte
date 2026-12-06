@@ -101,7 +101,13 @@
 	let unlocked = $state(false);
 	let confirmUnlock = $state(false);
 	let confirmDiscard = $state(false);
-	let pristine = '';
+	let pristine = $state('');
+	const approveWithoutEdits = $derived(transaction?.approved === false && !changed());
+	const submitLabel = $derived.by(() => {
+		if (approveWithoutEdits) return 'Approve';
+		if (transaction?.approved === false) return 'Save & approve';
+		return 'Save';
+	});
 	let errorChecksDraft = false;
 
 	const locked = $derived(transaction?.reconciled === true && !unlocked);
@@ -281,7 +287,8 @@
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
-		void save('close');
+		if (approveWithoutEdits) void approveTransaction();
+		else void save('close');
 	}
 
 	async function save(then: 'close' | 'addAnother') {
@@ -299,10 +306,12 @@
 		const { fields } = payload;
 		const transactionId = transaction?._id;
 		const kept = { accountId: draft.accountId, date: draft.date };
+		const saved =
+			transaction?.approved === false ? 'Transaction saved and approved' : 'Transaction saved';
 		await write(
 			() => (transactionId === undefined ? create(fields) : update({ transactionId, ...fields })),
 			"Budge couldn't save the Transaction. Try again.",
-			transactionId === undefined ? 'Transaction added' : 'Transaction saved',
+			transactionId === undefined ? 'Transaction added' : saved,
 			then === 'close'
 				? undefined
 				: async () => {
@@ -314,7 +323,7 @@
 	}
 
 	async function approveTransaction() {
-		if (!transaction) return;
+		if (!transaction || saving) return;
 		const transactionId = transaction._id;
 		await write(
 			() => approve({ transactionId }),
@@ -796,11 +805,6 @@
 						Delete
 					</Button>
 				{/if}
-				{#if transaction && !transaction.approved}
-					<Button type="button" variant="outline" disabled={saving} onclick={approveTransaction}>
-						Approve
-					</Button>
-				{/if}
 				{#if !transaction}
 					<Button
 						type="button"
@@ -811,7 +815,12 @@
 						Save and add another
 					</Button>
 				{/if}
-				<Button type="submit" disabled={saving || shown.payload.kind === 'waiting'}>Save</Button>
+				<Button
+					type="submit"
+					disabled={saving || (!approveWithoutEdits && shown.payload.kind === 'waiting')}
+				>
+					{submitLabel}
+				</Button>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>

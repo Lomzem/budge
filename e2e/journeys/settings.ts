@@ -86,9 +86,20 @@ export const settings = {
 				const addAccount = page.getByRole('dialog', { name: 'Add Account' });
 				await addAccount.getByLabel('Name').fill('Start Checking');
 				await addAccount.getByLabel('Cash, such as checking or savings').check();
-				await addAccount.getByLabel('Current balance').fill('100');
+				await addAccount
+					.getByLabel(`Starting balance on ${formatDate(start)}`, { exact: true })
+					.fill('100');
 				await addAccount.getByRole('button', { name: 'Add Account' }).click();
 				await expect(page.getByRole('heading', { level: 1, name: 'Start Checking' })).toBeVisible();
+				await expect(page.getByTestId('account-balance')).toHaveText('$100.00');
+				await expect(
+					page.getByRole('button', {
+						name: `Starting Balance, edit Transaction on ${formatDate(start)}`
+					})
+				).toBeVisible();
+				await expect(
+					page.getByRole('checkbox', { name: `Cleared: Starting Balance, ${formatDate(start)}` })
+				).toBeChecked();
 
 				await page.getByRole('button', { name: 'Import file' }).click();
 				const importing = page.getByRole('dialog', { name: 'Import a bank file' });
@@ -110,40 +121,138 @@ export const settings = {
 						.getByRole('link', { name: 'Transactions 1 Unapproved' })
 				).toBeVisible();
 			});
+
+			await step(
+				'the saved starting balance funds the Budget, and the imported row survives reload',
+				async () => {
+					await reloadOnceSaved(page);
+					await expect(page.getByRole('button', { name: /^SAMPLE E2E ON START/ })).toBeVisible();
+					await expect(page.getByTestId('account-balance')).toHaveText('$88.00');
+					await openBudget(page);
+					await expect(page.getByTestId('ready-to-assign')).toHaveText('$88.00');
+				}
+			);
+
+			await step('at 320 px create a card owing $50 on the same saved date', async () => {
+				await page.setViewportSize({ width: 320, height: 640 });
+				await page
+					.getByRole('navigation', { name: 'Sections', exact: true })
+					.getByRole('link', { name: /^Transactions/ })
+					.click();
+				await page.getByRole('main').getByRole('button', { name: 'Add Account' }).click();
+				const dialog = page.getByRole('dialog', { name: 'Add Account' });
+				await dialog.getByLabel('Name').fill('Start Card');
+				await dialog.getByRole('radio', { name: 'Credit card' }).check();
+				await dialog.getByLabel(`Amount owed on ${formatDate(start)}`, { exact: true }).fill('50');
+				await expectNothingPastTheRightEdge(page);
+				await dialog.getByRole('button', { name: 'Add Account' }).click();
+				await expect(page.getByRole('heading', { level: 1, name: 'Start Card' })).toBeVisible();
+				await expect.poll(() => centsIn(page.getByTestId('account-balance'))).toBe(-5_000);
+				await expect(
+					page.getByRole('button', {
+						name: `Starting Balance, edit Transaction on ${formatDate(start)}`
+					})
+				).toBeVisible();
+				await reloadOnceSaved(page);
+				await expect.poll(() => centsIn(page.getByTestId('account-balance'))).toBe(-5_000);
+				await page.setViewportSize({ width: 1280, height: 800 });
+				await openBudget(page);
+				await expect(page.getByTestId('ready-to-assign')).toHaveText('$88.00');
+				await expect(
+					page
+						.getByRole('rowgroup')
+						.filter({ hasText: 'Credit Card Payments' })
+						.getByText('Start Card', { exact: true })
+				).toBeVisible();
+			});
 		}
 	},
 	cutover: {
 		title:
-			'the first cutover date gates Add Account, survives reload and cancel, bounds the months, and moves later through a preview when nothing is dated before',
+			'Add Account saves its first cutover date in place, which survives reload and cancel, bounds the months, and moves later through a preview when nothing is dated before',
 		fixture: 'empty-budget',
 		run: async (page, { step }) => {
 			const cutover = addDays(localToday(), -40);
 			const dayEarlier = addDays(cutover, -1);
 			const region = cutoverRegion(page);
 
-			await step('before a date, there is no Cancel and Add Account points to Budget', async () => {
-				await openBudget(page);
-				await expect(region.getByLabel('Cutover date')).toBeVisible();
-				await expect(region.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+			await step(
+				'before a date, there is no Cancel and Add Account has the same date control',
+				async () => {
+					await openBudget(page);
+					await expect(region.getByLabel('Cutover date')).toBeVisible();
+					await expect(region.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+					await page
+						.getByRole('navigation', { name: 'Sections and Accounts' })
+						.getByRole('button', { name: 'Add Account' })
+						.click();
+					const dialog = page.getByRole('dialog', { name: 'Add Account' });
+					await expect(
+						dialog.getByRole('heading', { level: 3, name: 'Cutover date', exact: true })
+					).toBeVisible();
+					await expect(
+						dialog.getByRole('region', { name: 'Cutover date' }).getByLabel('Cutover date')
+					).toHaveValue(dayOfMonth(monthOf(localToday()), 1));
+					await expect(
+						dialog.getByRole('region', { name: 'Cutover date' }).getByLabel('Cutover date')
+					).toBeFocused();
+					await expect(dialog.getByLabel('Name')).toHaveCount(0);
+					await page.keyboard.press('Escape');
+					await expect(dialog).toBeHidden();
+					await expect(
+						page
+							.getByRole('navigation', { name: 'Sections and Accounts' })
+							.getByRole('button', { name: 'Add Account' })
+					).toBeFocused();
+				}
+			);
+
+			const dialog = page.getByRole('dialog', { name: 'Add Account' });
+			const add = page.getByRole('main').getByRole('button', { name: 'Add Account' });
+			await step('on a 320 px phone, enter the date from Transactions Add Account', async () => {
+				await page.setViewportSize({ width: 320, height: 640 });
 				await page
-					.getByRole('navigation', { name: 'Sections and Accounts' })
-					.getByRole('button', { name: 'Add Account' })
+					.getByRole('navigation', { name: 'Sections', exact: true })
+					.getByRole('link', { name: /^Transactions/ })
 					.click();
-				const dialog = page.getByRole('dialog', { name: 'Add Account' });
-				await expect(dialog).toContainText('Set the cutover date first');
-				await expect(dialog.getByLabel('Name')).toHaveCount(0);
-				await page.keyboard.press('Escape');
-				await expect(dialog).toBeHidden();
+				await add.click();
+				const field = dialog
+					.getByRole('region', { name: 'Cutover date' })
+					.getByLabel('Cutover date');
+				await expect(field).toBeFocused();
+				await field.fill(cutover);
+				await expectNothingPastTheRightEdge(page);
 			});
 
-			await step('saving the first date keeps it on the Budget, then in Settings', async () => {
-				await saveCutover(page, cutover);
-				await expectCutover(page, cutover);
-				await reloadOnceSaved(page);
-				await expect(region).toHaveCount(0);
-				await page.goto('/settings');
-				await expectCutover(page, cutover);
-			});
+			await step(
+				'Save continues to the account form, with Name focused and the saved date on both balance labels',
+				async () => {
+					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+					await expect(dialog.getByLabel('Name')).toBeFocused();
+					await expect(
+						dialog.getByLabel(`Starting balance on ${formatDate(cutover)}`, { exact: true })
+					).toBeVisible();
+					await dialog.getByRole('radio', { name: 'Credit card' }).check();
+					await expect(
+						dialog.getByLabel(`Amount owed on ${formatDate(cutover)}`, { exact: true })
+					).toBeVisible();
+					await expectNothingPastTheRightEdge(page);
+				}
+			);
+
+			await step(
+				'Escape closes the form and the first date survives reload in Settings',
+				async () => {
+					await page.keyboard.press('Escape');
+					await expect(dialog).toBeHidden();
+					await expect(add).toBeFocused();
+					await page.setViewportSize({ width: 1280, height: 800 });
+					await openBudget(page);
+					await expect(region).toHaveCount(0);
+					await page.goto('/settings');
+					await expectCutover(page, cutover);
+				}
+			);
 
 			await step(
 				'a change cancelled by button or Escape keeps the date; a saved one moves it',

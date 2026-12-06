@@ -8,7 +8,10 @@ export type TargetDefinition = TargetProgress['definition'];
 
 export function availableStatus(
 	category: Pick<CategoryBudget, 'status' | 'available' | 'target' | 'payment'>
-): { text: string; class: string } | undefined {
+):
+	| { class: 'text-funded'; text?: never }
+	| { class: 'text-destructive' | 'text-warning'; text: string }
+	| undefined {
 	if (category.status === 'overspent')
 		return {
 			text: `Overspent by ${formatCents(-category.available)}`,
@@ -23,7 +26,7 @@ export function availableStatus(
 				class: 'text-warning'
 			};
 		case 'funded':
-			return { text: '', class: 'text-funded' };
+			return { class: 'text-funded' };
 		case 'empty':
 			return undefined;
 	}

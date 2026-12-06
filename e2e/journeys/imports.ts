@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 
 import { localToday } from '../../src/lib/domain/dates';
 import { holdResponseTo } from '../heldResponse';
-import { chooseBankFile, openAccount, type Journey } from './journey';
+import { centsIn, choose, chooseBankFile, openAccount, type Journey } from './journey';
 
 function inventedCapitalOneCheckingAndSavingsCsv(description: string, amount: string) {
 	const [year, month, day] = localToday().split('-');
@@ -81,7 +81,7 @@ export const imports = {
 				'Import file opens on the File field for this Account, then previews and saves a one-row file',
 				async () => {
 					await page.getByRole('button', { name: 'Import file' }).click();
-					await expect(dialog.getByLabel('Account')).not.toHaveText('Pick an Account');
+					await expect(dialog.getByLabel('Account')).toHaveText('Savings');
 					await expect(dialog.getByLabel('File')).toBeFocused();
 					await expect(dialog.getByText('Set the cutover date before importing')).toBeHidden();
 					await chooseFile(
@@ -99,6 +99,54 @@ export const imports = {
 				await expect(approve).toBeHidden();
 				await expect(page.getByRole('button', { name: /^SAMPLE E2E BOOKSHOP/ })).toBeVisible();
 			});
+
+			await step(
+				'All Accounts filtered to Savings imports there, and changing Account imports into Checking instead',
+				async () => {
+					const savingsBefore = await centsIn(page.getByTestId('account-balance'));
+					await openAccount(page, 'Checking');
+					const checkingBefore = await centsIn(page.getByTestId('account-balance'));
+					await page.goto('/transactions');
+					await choose(page.getByLabel('Account', { exact: true }), 'Savings');
+					await page.getByRole('button', { name: 'Import file' }).click();
+					await expect(dialog.getByLabel('Account')).toHaveText('Savings');
+					await expect(dialog.getByLabel('File')).toBeFocused();
+					await chooseFile(
+						page,
+						inventedCapitalOneCheckingAndSavingsCsv('SAMPLE FILTERED IMPORT', '17.25')
+					);
+					await dialog.getByRole('button', { name: /^Import \d+ rows?$/ }).click();
+					await expect(dialog).toBeHidden();
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE FILTERED IMPORT, Unapproved/ })
+					).toBeVisible();
+					await page.getByRole('button', { name: 'Import file' }).click();
+					await expect(dialog.getByLabel('Account')).toHaveText('Savings');
+					await expect(dialog.getByLabel('File')).toBeFocused();
+					await choose(dialog.getByLabel('Account'), 'Checking');
+					await expect(dialog.getByLabel('Account')).toHaveText('Checking');
+					await chooseFile(
+						page,
+						inventedCapitalOneCheckingAndSavingsCsv('SAMPLE CHANGED ACCOUNT IMPORT', '14.50')
+					);
+					await dialog.getByRole('button', { name: /^Import \d+ rows?$/ }).click();
+					await expect(dialog).toBeHidden();
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE CHANGED ACCOUNT IMPORT/ })
+					).toHaveCount(0);
+					await openAccount(page, 'Savings');
+					await expect
+						.poll(() => centsIn(page.getByTestId('account-balance')))
+						.toBe(savingsBefore - 1725);
+					await openAccount(page, 'Checking');
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE CHANGED ACCOUNT IMPORT, Unapproved/ })
+					).toBeVisible();
+					await expect
+						.poll(() => centsIn(page.getByTestId('account-balance')))
+						.toBe(checkingBefore - 1450);
+				}
+			);
 		}
 	},
 	'late-save': {

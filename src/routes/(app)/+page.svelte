@@ -14,7 +14,7 @@
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getAccounts } from '$lib/accounts.svelte';
 	import { getBankConnections } from '$lib/bankConnections.svelte';
-	import { getBudgetMonth } from '$lib/budget.svelte';
+	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
 	import AccountDialog from '$lib/components/accounts/account-dialog.svelte';
 	import AddCategoryDialog from '$lib/components/budget/add-category-dialog.svelte';
 	import BudgetTable from '$lib/components/budget/budget-table.svelte';
@@ -121,10 +121,25 @@
 	);
 
 	const wide = new MediaQuery('(min-width: 1024px)');
-	let selectedId: Id<'categories'> | null = $state(null);
+	type SelectionSource = 'category' | 'overspent' | 'upcoming';
+	let selection = $state<{
+		id: Id<'categories'>;
+		source: SelectionSource;
+		hidden: boolean;
+	} | null>(null);
+	const selectedId = $derived(selection?.id ?? null);
 
 	const shownCategories = $derived(view?.groups.flatMap((group) => group.categories) ?? []);
-	const selected = $derived(shownCategories.find((c) => c.id === selectedId));
+	$effect.pre(() => {
+		if (selection?.hidden && !budget.stale && shownCategories.some((c) => c.id === selection?.id)) {
+			selection = { ...selection, hidden: false };
+		}
+	});
+	const selected = $derived(
+		shownCategories.find((c) => c.id === selectedId) ??
+			(selection?.hidden ? view?.hidden.find((c) => c.id === selectedId) : undefined)
+	);
+	const selectedHidden = $derived(view?.hidden.some((c) => c.id === selectedId) ?? false);
 	let lastSelected = $state<typeof selected>();
 	$effect.pre(() => {
 		if (selected) lastSelected = selected;
@@ -183,15 +198,10 @@
 		}
 		if (view.overspent.length > 0) {
 			const count = view.overspent.length;
-			const shownOverspent = view.overspent.filter((over) =>
-				shownCategories.some((c) => c.id === over.id)
-			);
 			list.push({
 				text: `${String(count)} ${count === 1 ? 'Category' : 'Categories'} overspent`,
 				short: `${String(count)} overspent`,
-				...(shownOverspent.length === 0
-					? {}
-					: { action: () => void stepOverspent(shownOverspent.map((over) => over.id)) }),
+				action: () => void stepOverspent(view.overspent.map((over) => over.id)),
 				tone: 'bad'
 			});
 		}
@@ -228,39 +238,18 @@
 		return list;
 	});
 
-	let needsList = $state<HTMLElement | null>(null);
-	let needsBefore = $state(false);
-	let needsAfter = $state(false);
+	let upcomingSelection = $state<{ month: string; id: Id<'categories'> } | null>(null);
 
-	function measureNeeds() {
-		if (needsList === null) return;
-		const { scrollLeft, scrollWidth, clientWidth } = needsList;
-		needsBefore = scrollLeft > 1;
-		needsAfter = scrollLeft + clientWidth < scrollWidth - 1;
-	}
-
-	$effect(() => {
-		const list = needsList;
-		if (!list || needs.length === 0) return;
-		const observer = new ResizeObserver(measureNeeds);
-		observer.observe(list);
-		for (const child of Array.from(list.children)) observer.observe(child);
-		return () => {
-			observer.disconnect();
-		};
-	});
-
-	function scrollNeeds(direction: -1 | 1) {
-		if (needsList === null) return;
-		const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-		needsList.scrollBy({
-			left: direction * needsList.clientWidth * 0.75,
-			behavior: still ? 'instant' : 'smooth'
-		});
-	}
-
-	async function select(id: Id<'categories'>, keepOpen = false) {
-		selectedId = selectedId === id && !keepOpen ? null : id;
+	async function select(id: Id<'categories'>, source: SelectionSource = 'category') {
+		upcomingSelection = null;
+		selection =
+			selectedId === id && source === 'category'
+				? null
+				: {
+						id,
+						source,
+						hidden: source !== 'category' && (view?.hidden.some((c) => c.id === id) ?? false)
+					};
 		if (selectedId !== null) expandGroupOf(selectedId);
 		if (selectedId !== null && wide.current) {
 			await tick();
@@ -268,11 +257,26 @@
 		}
 	}
 
+	function openUpcoming(row: BudgetView['upcoming'][number]) {
+		budget.goTo(monthOf(row.dueDate));
+		upcomingSelection = { month: budget.month, id: row.id };
+	}
+
+	$effect(() => {
+		const request = upcomingSelection;
+		if (!request) return;
+		if (budget.month !== request.month) upcomingSelection = null;
+		else if (budget.view?.month === request.month) {
+			upcomingSelection = null;
+			untrack(() => void select(request.id, 'upcoming'));
+		}
+	});
+
 	async function stepOverspent(ids: Id<'categories'>[]) {
 		const at = selectedId === null ? -1 : ids.indexOf(selectedId);
 		const target = ids[(at + 1) % ids.length];
 		if (target === undefined) return;
-		await select(target, true);
+		await select(target, 'overspent');
 		[...document.querySelectorAll<HTMLElement>(`[data-category-id="${target}"]`)]
 			.find((button) => button.checkVisibility())
 			?.scrollIntoView({ block: 'center' });
@@ -288,7 +292,7 @@
 	}
 
 	async function stepTo(id: Id<'categories'>) {
-		selectedId = id;
+		selection = { id, source: 'category', hidden: false };
 		expandGroupOf(id);
 		await tick();
 		document
@@ -307,19 +311,24 @@
 
 	async function closeInspector() {
 		const id = selectedId;
-		selectedId = null;
+		const openedFrom = selection?.source;
+		selection = null;
 		await tick();
 		if (id === null) return;
 		const row = [...document.querySelectorAll<HTMLElement>(`[data-category-id="${id}"]`)].find(
 			(button) => button.checkVisibility()
 		);
-		(row ?? mainRegion())?.focus();
+		const source = firstVisible([
+			...(openedFrom === 'upcoming' ? [`[data-upcoming-category-id="${id}"]`] : []),
+			...(openedFrom === 'overspent' ? ['[data-overspent-action]'] : [])
+		]);
+		(source ?? row ?? mainRegion())?.focus();
 	}
 
 	$effect(() => {
 		if (selectedId === null || view === undefined || budget.stale || selected !== undefined) return;
 		void (async () => {
-			selectedId = null;
+			selection = null;
 			await tick();
 			if (document.activeElement === null || document.activeElement === document.body) {
 				besideTheLastSelected()?.focus();
@@ -374,7 +383,7 @@
 					>
 						<ChevronRightIcon />
 					</Button>
-					<div class={['max-xs:hidden', budget.onThisMonth && 'invisible']}>
+					<div class={['max-sm:hidden', budget.onThisMonth && 'invisible']}>
 						<Button
 							variant="ghost"
 							size="sm"
@@ -393,7 +402,10 @@
 				<div
 					class="flex w-full items-baseline justify-between gap-4 sm:w-auto sm:flex-col sm:items-end sm:gap-0"
 				>
-					<p class="text-sm font-medium text-muted-foreground">Ready to Assign</p>
+					<div class="text-sm font-medium text-muted-foreground">
+						<p>Ready to Assign</p>
+						{#if budget.hasRefusedAssignmentEdits}<p class="text-xs">Last saved totals</p>{/if}
+					</div>
 					<p
 						data-testid="ready-to-assign"
 						class={[
@@ -420,74 +432,34 @@
 				<span class="sm:hidden">{need.short}</span><span class="hidden sm:inline">{need.text}</span>
 			{/if}
 		{/snippet}
-		{#snippet needsScroller(direction: -1 | 1, shown: boolean)}
-			<button
-				type="button"
-				tabindex="-1"
-				aria-hidden="true"
-				class={[
-					'absolute top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:text-foreground pointer-coarse:hidden',
-					direction === 1 ? 'right-0' : 'left-0',
-					!shown && 'invisible'
-				]}
-				onclick={() => {
-					scrollNeeds(direction);
-				}}
-			>
-				{#if direction === 1}
-					<ChevronRightIcon class="size-4" />
-				{:else}
-					<ChevronLeftIcon class="size-4" />
-				{/if}
-			</button>
-		{/snippet}
 		{#if needs.length > 0}
-			<section
-				aria-label="Needs you"
-				class="relative -my-1 flex h-10 items-center pointer-coarse:h-13"
-			>
-				<div
-					class={[
-						'-mx-1 flex min-w-0 flex-1 fade-edges',
-						needsBefore && 'fade-start',
-						needsAfter && 'fade-end'
-					]}
-				>
-					<ScrollArea orientation="horizontal" bind:viewportRef={needsList} onscroll={measureNeeds}>
-						<ul class="flex gap-2 p-1">
-							{#each needs as need (need.text)}
-								{@const chip = [
-									'flex min-h-8 items-center rounded-full px-3 text-sm font-bold whitespace-nowrap pointer-coarse:min-h-11',
-									need.tone === 'bad'
-										? 'bg-destructive-tint text-destructive'
-										: 'bg-warning-tint text-warning'
-								]}
-								<li class="shrink-0 snap-start">
-									{#if need.link}
-										<a
-											href="{resolve(need.link.path)}{need.link.query}"
-											class={[chip, 'underline-offset-4 hover:underline']}
-										>
-											{@render needText(need)}
-										</a>
-									{:else if need.action}
-										<button
-											type="button"
-											class={[chip, 'underline-offset-4 hover:underline']}
-											onclick={need.action}
-										>
-											{@render needText(need)}
-										</button>
-									{:else}
-										<span class={chip}>{@render needText(need)}</span>
-									{/if}
-								</li>
-							{/each}
-						</ul>
-					</ScrollArea>
-				</div>
-				{@render needsScroller(-1, needsBefore)}
-				{@render needsScroller(1, needsAfter)}
+			<section aria-label="Needs you" inert={budget.stale}>
+				<ul class="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm font-medium">
+					{#each needs as need (need.text)}
+						{@const tone = need.tone === 'bad' ? 'text-destructive' : 'text-warning'}
+						<li class={tone}>
+							{#if need.link}
+								<a
+									href="{resolve(need.link.path)}{need.link.query}"
+									class="flex min-h-8 items-center rounded-sm underline underline-offset-4 pointer-coarse:min-h-11"
+								>
+									{@render needText(need)}
+								</a>
+							{:else if need.action}
+								<button
+									type="button"
+									data-overspent-action
+									class="min-h-8 rounded-sm text-left underline underline-offset-4 pointer-coarse:min-h-11"
+									onclick={need.action}
+								>
+									{@render needText(need)}
+								</button>
+							{:else}
+								<span>{@render needText(need)}</span>
+							{/if}
+						</li>
+					{/each}
+				</ul>
 			</section>
 		{/if}
 
@@ -504,6 +476,18 @@
 					<Button variant="outline" href={resolve('/bank')}>Connect a bank</Button>
 				</div>
 			</section>
+		{/if}
+
+		{#if !wide.current && view.upcoming.length > 0}
+			<div inert={budget.stale}>
+				<UpcomingList
+					upcoming={view.upcoming}
+					today={budget.today}
+					hidden={view.hidden}
+					compact
+					onselect={openUpcoming}
+				/>
+			</div>
 		{/if}
 
 		<section aria-label="Categories" class="flex flex-col gap-3">
@@ -531,19 +515,22 @@
 					Add Category
 				</Button>
 			</div>
-			{#if view.groups.length > 0}
+			{#if view.groups.length > 0 || (wide.current && selected)}
 				<div class="lg:flex lg:items-start lg:gap-8" aria-busy={budget.stale}>
 					<div class={['min-w-0 flex-1', budget.stale && 'opacity-60']} inert={budget.stale}>
-						<BudgetTable
-							groups={view.groups}
-							selectedId={selected?.id ?? null}
-							{collapsed}
-							onselect={select}
-							ontoggle={toggleGroup}
-							onadd={(group: { id: Id<'categoryGroups'>; name: string }) => {
-								add('category', group.id);
-							}}
-						/>
+						{#if view.groups.length > 0}
+							<BudgetTable
+								groups={view.groups}
+								month={view.month}
+								selectedId={selected?.id ?? null}
+								{collapsed}
+								onselect={select}
+								ontoggle={toggleGroup}
+								onadd={(group: { id: Id<'categoryGroups'>; name: string }) => {
+									add('category', group.id);
+								}}
+							/>
+						{/if}
 					</div>
 					{#if wide.current}
 						<div
@@ -558,18 +545,27 @@
 									{#if selected}
 										<div class="rounded-lg border bg-card p-5">{@render inspector()}</div>
 									{:else}
-										<UpcomingList upcoming={view.upcoming} today={budget.today} />
+										<UpcomingList
+											upcoming={view.upcoming}
+											today={budget.today}
+											hidden={view.hidden}
+											onselect={openUpcoming}
+										/>
 									{/if}
 								</div>
 							</ScrollArea>
 						</div>
 					{/if}
 				</div>
-				{#if !wide.current}
-					<UpcomingList upcoming={view.upcoming} today={budget.today} />
-				{/if}
-			{:else}
-				<UpcomingList upcoming={view.upcoming} today={budget.today} />
+			{:else if wide.current}
+				<div inert={budget.stale}>
+					<UpcomingList
+						upcoming={view.upcoming}
+						today={budget.today}
+						hidden={view.hidden}
+						onselect={openUpcoming}
+					/>
+				</div>
 			{/if}
 		</section>
 
@@ -612,10 +608,11 @@
 		{#key inspected.id}
 			<CategoryInspector
 				category={inspected}
+				hidden={view.hidden.some((c) => c.id === inspected.id)}
 				{view}
 				editAssigned={!wide.current}
 				readyToAssign={wide.current ? undefined : readyToAssign?.amount}
-				steps={wide.current ? undefined : stepsAround(inspected.id)}
+				steps={wide.current || selectedHidden ? undefined : stepsAround(inspected.id)}
 				onstep={stepTo}
 				onclose={closeInspector}
 				focusAfterRemoval={besideTheLastSelected}

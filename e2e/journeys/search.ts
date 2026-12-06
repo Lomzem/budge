@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
 import { choose, expectNothingPastTheRightEdge, reloadOnceSaved, type Journey } from './journey';
@@ -8,6 +8,55 @@ async function openAllAccounts(page: Page) {
 	await expect(
 		page.getByRole('heading', { level: 1, name: 'Transactions', exact: true })
 	).toBeVisible();
+}
+
+async function expectVisibleValue(field: Locator, value: string) {
+	const text = field.getByText(value, { exact: true });
+	await expect(text).toBeVisible();
+	await expect
+		.poll(async () => {
+			const trigger = await field.evaluate((element) => {
+				const box = element.getBoundingClientRect();
+				return {
+					left: box.left,
+					right: box.right,
+					top: box.top,
+					bottom: box.bottom,
+					overflow: Math.max(
+						element.scrollWidth - element.clientWidth,
+						element.scrollHeight - element.clientHeight
+					)
+				};
+			});
+			return text.evaluate((element, host) => {
+				const clipped = (mode: string) => ['hidden', 'clip', 'auto', 'scroll'].includes(mode);
+				const range = document.createRange();
+				range.selectNodeContents(element);
+				const rendered = range.getBoundingClientRect();
+				const inner = element.getBoundingClientRect();
+				const left = Math.min(rendered.left, inner.left);
+				const right = Math.max(rendered.right, inner.right);
+				const top = Math.min(rendered.top, inner.top);
+				const bottom = Math.max(rendered.bottom, inner.bottom);
+				let clip = Math.max(
+					host.overflow,
+					element.scrollWidth - element.clientWidth,
+					element.scrollHeight - element.clientHeight,
+					host.left - left,
+					right - host.right,
+					host.top - top,
+					bottom - host.bottom
+				);
+				for (let box = element.parentElement; box !== null; box = box.parentElement) {
+					const style = getComputedStyle(box);
+					const rect = box.getBoundingClientRect();
+					if (clipped(style.overflowX)) clip = Math.max(clip, rect.left - left, right - rect.right);
+					if (clipped(style.overflowY)) clip = Math.max(clip, rect.top - top, bottom - rect.bottom);
+				}
+				return clip;
+			}, trigger);
+		})
+		.toBeLessThanOrEqual(1);
 }
 
 async function listedDates(page: Page) {
@@ -116,7 +165,7 @@ export const search = {
 			);
 
 			await step(
-				'Last 30 days fills From and To with local dates and lists only rows inside them; a typed From reads as custom dates',
+				'Last 30 days applies local bounds without date inputs; Custom dates reveals editable bounds and keeps arbitrary URL dates',
 				async () => {
 					const today = localToday();
 					const inRange = new Set(
@@ -131,19 +180,54 @@ export const search = {
 							rows.some((row) => !inRange.has(row.date))
 					);
 					await choose(page.getByLabel('Dates', { exact: true }), 'Last 30 days');
-					await expect(page.getByLabel('From', { exact: true })).toHaveValue(addDays(today, -29));
-					await expect(page.getByLabel('To', { exact: true })).toHaveValue(today);
-					await datesOnceListed(
+					await expect(page.getByLabel('From', { exact: true })).toBeHidden();
+					await expect(page.getByLabel('To', { exact: true })).toBeHidden();
+					await expect
+						.poll(() => new URL(page.url()).searchParams.get('from'))
+						.toBe(addDays(today, -29));
+					await expect.poll(() => new URL(page.url()).searchParams.get('to')).toBe(today);
+					const recentDates = await datesOnceListed(
 						page,
 						(rows) => rows.length > 0 && rows.every((row) => inRange.has(row.date))
 					);
-					await page.getByLabel('From', { exact: true }).fill(addDays(today, -3));
+					const lastFourDays = new Set(
+						Array.from({ length: 4 }, (_, back) => formatDate(addDays(today, -back)))
+					);
+					const expectedCustomDates = recentDates.filter((date) => lastFourDays.has(date));
+					expect(expectedCustomDates.length).toBeGreaterThan(0);
+					expect(expectedCustomDates.length).toBeLessThan(recentDates.length);
+					await choose(page.getByLabel('Dates', { exact: true }), 'Custom dates');
+					const from = page.getByLabel('From', { exact: true });
+					await expect(from).toHaveValue(addDays(today, -29));
+					await expect(page.getByLabel('To', { exact: true })).toHaveValue(today);
+					await from.fill(addDays(today, -3));
+					await expect.poll(() => listedDates(page)).toEqual(expectedCustomDates);
+					await from.fill(addDays(today, -29));
+					await expect(from).toBeFocused();
+					await from.fill(addDays(today, -3));
+					await expect
+						.poll(() => new URL(page.url()).searchParams.get('from'))
+						.toBe(addDays(today, -3));
+					await expect.poll(() => listedDates(page)).toEqual(expectedCustomDates);
+					await reloadOnceSaved(page);
+					await expect(from).toHaveValue(addDays(today, -3));
 					await expect(page.getByLabel('Dates', { exact: true })).toHaveText('Custom dates');
+					await expect.poll(() => listedDates(page)).toEqual(expectedCustomDates);
 					await choose(page.getByLabel('Dates', { exact: true }), 'Any dates');
-					await expect(page.getByLabel('From', { exact: true })).toHaveValue('');
+					await expect(from).toBeHidden();
 					await expect.poll(() => listedDates(page)).toEqual(everyDate);
 				}
 			);
+
+			await step('long filter values remain readable on desktop', async () => {
+				const category = page.getByLabel('Category', { exact: true });
+				const payee = page.getByLabel('Payee', { exact: true });
+				await choose(category, 'Emergency Fund');
+				await expectVisibleValue(category, 'Emergency Fund');
+				await choose(payee, 'Sample Warehouse Club');
+				await expectVisibleValue(payee, 'Sample Warehouse Club');
+				await page.getByRole('button', { name: 'Clear search and filters' }).click();
+			});
 
 			await step('Clear search and filters resets them', async () => {
 				await choose(page.getByLabel('Category', { exact: true }), 'Gifts');
@@ -193,7 +277,7 @@ export const search = {
 	},
 	phone: {
 		title:
-			'the search and filters are labeled and fit a 320 px screen, and folded filters stay in view as removable chips',
+			'the search and filters are labeled and fit a 320 px screen, and folded filters stay in view as plain removal controls',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 320, height: 640 });
@@ -204,9 +288,36 @@ export const search = {
 				await expect(page.getByLabel('Payee', { exact: true })).toBeHidden();
 				await toggle.click();
 				await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-				for (const label of ['Search', 'Account', 'Category', 'Payee', 'Dates', 'From', 'To']) {
+				for (const label of ['Search', 'Account', 'Category', 'Payee', 'Dates']) {
 					await expect(page.getByLabel(label, { exact: true })).toBeVisible();
 				}
+				const category = page.getByLabel('Category', { exact: true });
+				const payee = page.getByLabel('Payee', { exact: true });
+				const dates = page.getByLabel('Dates', { exact: true });
+				await expectVisibleValue(category, 'Any Category');
+				await choose(category, 'Emergency Fund');
+				await expectVisibleValue(category, 'Emergency Fund');
+				await choose(payee, 'Sample Warehouse Club');
+				await expectVisibleValue(payee, 'Sample Warehouse Club');
+				await choose(category, 'Any Category');
+				await choose(payee, 'Any Payee');
+				await expect(page.getByLabel('From', { exact: true })).toBeHidden();
+				await choose(dates, 'Last 30 days');
+				await choose(dates, 'Custom dates');
+				await expectVisibleValue(dates, 'Custom dates');
+				const today = localToday();
+				const from = page.getByLabel('From', { exact: true });
+				const to = page.getByLabel('To', { exact: true });
+				await expect(from).toHaveValue(addDays(today, -29));
+				await expect(to).toHaveValue(today);
+				await from.fill(addDays(today, -7));
+				await expect(from).toBeFocused();
+				await expect
+					.poll(() => new URL(page.url()).searchParams.get('from'))
+					.toBe(addDays(today, -7));
+				await expectNothingPastTheRightEdge(page);
+				await choose(page.getByLabel('Dates', { exact: true }), 'Any dates');
+				await expect(page.getByLabel('From', { exact: true })).toBeHidden();
 			});
 
 			await step('search works with nothing scrolling sideways', async () => {
@@ -217,7 +328,7 @@ export const search = {
 			});
 
 			await step(
-				'with Filters folded, each active filter stays in view as a chip that the Filters count matches',
+				'with Filters folded, each active filter stays in view as a removal control that the Filters count matches',
 				async () => {
 					await choose(page.getByLabel('Payee', { exact: true }), 'Sample Landlord');
 					await choose(page.getByLabel('Dates', { exact: true }), 'This year');
@@ -225,10 +336,10 @@ export const search = {
 					await toggle.click();
 					await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 					await expect(page.getByLabel('Payee', { exact: true })).toBeHidden();
-					const chips = page.getByRole('list', { name: 'Active filters' }).getByRole('button');
-					await expect(chips).toHaveCount(2);
-					await expect(chips.nth(0)).toHaveAccessibleName('Remove Payee: Sample Landlord');
-					await expect(chips.nth(1)).toHaveAccessibleName('Remove Dates: This year');
+					const controls = page.getByRole('list', { name: 'Active filters' }).getByRole('button');
+					await expect(controls).toHaveCount(2);
+					await expect(controls.nth(0)).toHaveAccessibleName('Remove Payee: Sample Landlord');
+					await expect(controls.nth(1)).toHaveAccessibleName('Remove Dates: This year');
 					await expect(toggle).toHaveText(/2$/);
 					await expect
 						.poll(async () => new Set(await listedPayees(page)))
@@ -238,14 +349,14 @@ export const search = {
 			);
 
 			await step(
-				'removing a chip drops just that filter and moves focus to the next chip, then to Filters',
+				'removing a filter drops just that filter and moves focus to the next control, then to Filters',
 				async () => {
-					const chips = page.getByRole('list', { name: 'Active filters' }).getByRole('button');
+					const controls = page.getByRole('list', { name: 'Active filters' }).getByRole('button');
 					const toggle = page.getByRole('button', { name: /^Filters\b/ });
-					await chips.first().click();
-					await expect(chips).toHaveCount(1);
-					await expect(chips.first()).toHaveAccessibleName('Remove Dates: This year');
-					await expect(chips.first()).toBeFocused();
+					await controls.first().click();
+					await expect(controls).toHaveCount(1);
+					await expect(controls.first()).toHaveAccessibleName('Remove Dates: This year');
+					await expect(controls.first()).toBeFocused();
 					await expect.poll(() => new URL(page.url()).searchParams.get('payee')).toBeNull();
 					await expect.poll(async () => new Set(await listedPayees(page)).size).toBeGreaterThan(1);
 					await page.keyboard.press('Enter');

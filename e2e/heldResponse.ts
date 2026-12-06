@@ -65,6 +65,55 @@ export async function holdResponseTo(page: Page, udfPath: string) {
 	};
 }
 
+export async function holdRequestsTo(page: Page, ...udfPaths: string[]) {
+	const queued = new Map(udfPaths.map((path) => [path, [] as Frame[]]));
+	const released = new Set<string>();
+	const waiters = new Map(udfPaths.map((path) => [path, Promise.withResolvers<undefined>()]));
+	let upstream: { send(frame: Frame): void } | undefined;
+
+	await page.routeWebSocket(/\/api\/[^/]+\/sync$/, (socket) => {
+		const server = socket.connectToServer();
+		upstream = server;
+		socket.onMessage((frame) => {
+			const message = parse(frame);
+			const path = typeof message.udfPath === 'string' ? message.udfPath : '';
+			const bucket =
+				message.type === 'Mutation' || message.type === 'Action' ? queued.get(path) : undefined;
+			if (bucket !== undefined && !released.has(path)) {
+				bucket.push(frame);
+				waiters.get(path)?.resolve(undefined);
+				return;
+			}
+			server.send(frame);
+		});
+		server.onMessage((frame) => {
+			socket.send(frame);
+		});
+	});
+
+	return {
+		held(udfPath: string) {
+			const waiter = waiters.get(udfPath);
+			if (waiter === undefined) throw new Error(`Not holding ${udfPath}`);
+			return waiter.promise;
+		},
+		release(udfPath: string) {
+			released.add(udfPath);
+			for (const frame of queued.get(udfPath)?.splice(0) ?? []) upstream?.send(frame);
+		}
+	};
+}
+
+export async function holdRequestTo(page: Page, udfPath: string) {
+	const held = await holdRequestsTo(page, udfPath);
+	return {
+		held: held.held(udfPath),
+		release() {
+			held.release(udfPath);
+		}
+	};
+}
+
 export async function answerInsteadOfServer(page: Page, ...udfPaths: string[]) {
 	const asked = new Map(udfPaths.map((udfPath) => [udfPath, [] as unknown[]]));
 	const arrived = new Map<string, () => void>();
@@ -124,27 +173,40 @@ export async function answerInsteadOfServer(page: Page, ...udfPaths: string[]) {
 }
 
 export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
-	const calls = new Map<string, { requestId: unknown } & PromiseWithResolvers<undefined>>(
+	const calls = new Map<
+		string,
+		{
+			requestId: unknown;
+			frame: Frame | undefined;
+			count: number;
+		} & PromiseWithResolvers<undefined>
+	>(
 		udfPaths.map((udfPath) => [
 			udfPath,
-			{ requestId: undefined, ...Promise.withResolvers<undefined>() }
+			{ requestId: undefined, frame: undefined, count: 0, ...Promise.withResolvers<undefined>() }
 		])
 	);
 	let browser: WebSocketRoute | undefined;
+	let upstream: { send(frame: Frame): void } | undefined;
 
 	await page.routeWebSocket(/\/api\/[^/]+\/sync$/, (socket) => {
 		browser = socket;
 		const server = socket.connectToServer();
+		upstream = server;
 		socket.onMessage((frame) => {
 			const message = parse(frame);
 			const call =
 				message.type === 'Mutation' && typeof message.udfPath === 'string'
 					? calls.get(message.udfPath)
 					: undefined;
-			if (call !== undefined && call.requestId === undefined) {
-				call.requestId = message.requestId;
-				call.resolve(undefined);
-				return;
+			if (call !== undefined) {
+				call.count += 1;
+				if (call.requestId === undefined) {
+					call.requestId = message.requestId;
+					call.frame = frame;
+					call.resolve(undefined);
+					return;
+				}
 			}
 			server.send(frame);
 		});
@@ -162,13 +224,33 @@ export async function failFirstCallTo(page: Page, ...udfPaths: string[]) {
 		async called(udfPath: string) {
 			await callTo(udfPath).promise;
 		},
+		callsTo(udfPath: string) {
+			return callTo(udfPath).count;
+		},
+		failNext(udfPath: string) {
+			const call = callTo(udfPath);
+			const next = Promise.withResolvers<undefined>();
+			call.requestId = undefined;
+			call.frame = undefined;
+			call.promise = next.promise;
+			call.resolve = next.resolve;
+			call.reject = next.reject;
+		},
+		forward(udfPath: string) {
+			const call = callTo(udfPath);
+			if (call.frame === undefined) throw new Error(`${udfPath} has not been called`);
+			const frame = call.frame;
+			call.frame = undefined;
+			upstream?.send(frame);
+		},
 		failWithServerError(udfPath: string) {
-			const { requestId } = callTo(udfPath);
-			if (requestId === undefined) throw new Error(`${udfPath} has not been called`);
+			const call = callTo(udfPath);
+			if (call.requestId === undefined) throw new Error(`${udfPath} has not been called`);
+			call.frame = undefined;
 			browser?.send(
 				JSON.stringify({
 					type: 'MutationResponse',
-					requestId,
+					requestId: call.requestId,
 					success: false,
 					result: 'Server Error',
 					logLines: []
@@ -241,9 +323,13 @@ function querySetChanges(frame: Frame) {
 
 export async function withholdQueryResult(page: Page, udfPath: string) {
 	const queryIds = new Set<unknown>();
+	const heldOrder: unknown[] = [];
+	const releasedIds = new Set<unknown>();
+	const receivedIds = new Set<unknown>();
 	const pathOf = new Map<unknown, unknown>();
 	const passedPaths = new Set<unknown>();
 	const waiters: { paths: string[]; resolve: () => void }[] = [];
+	const receivedWaiters: { index: number; resolve: () => void }[] = [];
 	const withheld = new Map<unknown, Modification>();
 	const chunks: string[] = [];
 	let browser: WebSocketRoute | undefined;
@@ -251,13 +337,28 @@ export async function withholdQueryResult(page: Page, udfPath: string) {
 	let withholding = true;
 	const { promise: dropped, resolve: markDropped } = Promise.withResolvers<undefined>();
 
+	const notifyWaiters = () => {
+		for (const waiter of waiters.splice(0)) {
+			if (waiter.paths.every((path) => passedPaths.has(path))) waiter.resolve();
+			else waiters.push(waiter);
+		}
+		for (const waiter of receivedWaiters.splice(0)) {
+			const id = heldOrder[waiter.index];
+			if (id !== undefined && receivedIds.has(id)) waiter.resolve();
+			else receivedWaiters.push(waiter);
+		}
+	};
+
 	await page.routeWebSocket(/\/api\/[^/]+\/sync$/, (socket) => {
 		browser = socket;
 		const server = socket.connectToServer();
 		socket.onMessage((frame) => {
 			for (const change of querySetChanges(frame)) {
 				if (change.type === 'Add') pathOf.set(change.queryId, change.udfPath);
-				if (change.type === 'Add' && change.udfPath === udfPath) queryIds.add(change.queryId);
+				if (change.type === 'Add' && change.udfPath === udfPath) {
+					queryIds.add(change.queryId);
+					heldOrder.push(change.queryId);
+				}
 				if (change.type === 'Remove' && queryIds.has(change.queryId)) markDropped(undefined);
 			}
 			server.send(frame);
@@ -272,23 +373,54 @@ export async function withholdQueryResult(page: Page, udfPath: string) {
 			lastVersion = transition.endVersion;
 			const passed: Modification[] = [];
 			for (const change of transition.modifications ?? []) {
-				if (!queryIds.has(change.queryId)) passed.push(change);
+				if (!queryIds.has(change.queryId) || releasedIds.has(change.queryId)) passed.push(change);
 				else if (change.type === 'QueryRemoved') withheld.delete(change.queryId);
-				else withheld.set(change.queryId, change);
+				else {
+					withheld.set(change.queryId, change);
+					receivedIds.add(change.queryId);
+				}
 			}
 			socket.send(JSON.stringify({ ...transition, modifications: passed }));
 			for (const change of passed) {
 				if (change.type === 'QueryUpdated') passedPaths.add(pathOf.get(change.queryId));
 			}
-			for (const waiter of waiters.splice(0)) {
-				if (waiter.paths.every((path) => passedPaths.has(path))) waiter.resolve();
-				else waiters.push(waiter);
-			}
+			notifyWaiters();
 		});
 	});
 
 	return {
 		dropped,
+		count() {
+			return heldOrder.length;
+		},
+		received(index: number): Promise<void> {
+			const id = heldOrder[index];
+			if (id !== undefined && receivedIds.has(id)) return Promise.resolve();
+			const { promise, resolve } = Promise.withResolvers<undefined>();
+			receivedWaiters.push({
+				index,
+				resolve: () => {
+					resolve(undefined);
+				}
+			});
+			return promise;
+		},
+		releaseOne(index: number) {
+			const id = heldOrder[index];
+			if (id === undefined) throw new Error(`No ${udfPath} query #${String(index)} recorded`);
+			releasedIds.add(id);
+			const change = withheld.get(id);
+			if (change === undefined) return;
+			withheld.delete(id);
+			browser?.send(
+				JSON.stringify({
+					type: 'Transition',
+					startVersion: lastVersion,
+					endVersion: lastVersion,
+					modifications: [change]
+				})
+			);
+		},
 		resultsReachBrowser(...paths: string[]): Promise<void> {
 			if (paths.every((path) => passedPaths.has(path))) return Promise.resolve();
 			const { promise, resolve } = Promise.withResolvers<undefined>();

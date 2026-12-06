@@ -361,24 +361,46 @@ export const plaid = {
 	},
 	consent: {
 		title:
-			'a Bank Connection whose consent is ending offers to renew it, and its Account links to it',
+			'each Account links to the connection that feeds it, and a connection whose consent is ending offers to renew it',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			const creditUnion = card(page, 'Sample Credit Union');
 
-			await step('Checking says why its bank needs you, and that link opens the card', async () => {
-				await page.goto('/');
-				await openAccount(page, 'Checking');
-				await page
-					.getByTestId('account-sync')
-					.getByRole('link', { name: /^Consent ends .+: Sample Credit Union$/ })
-					.click();
-				await expect(
-					page.getByRole('heading', { level: 1, name: 'Bank', exact: true })
-				).toBeVisible();
-				await expect(creditUnion).toBeFocused();
-				await expect(creditUnion).toBeInViewport();
-			});
+			await step(
+				'Savings links directly to its healthy connection, with keyboard focus on the card',
+				async () => {
+					await page.goto('/');
+					await openAccount(page, 'Savings');
+					const sync = page.getByTestId('account-sync');
+					await expect(sync.getByRole('link')).toHaveCount(1);
+					const link = sync.getByRole('link', { name: 'Sample Community Bank' });
+					await link.focus();
+					await link.press('Enter');
+					await expect(card(page, 'Sample Community Bank')).toBeFocused();
+					await expect(card(page, 'Sample Community Bank')).toBeInViewport();
+				}
+			);
+
+			await step(
+				'Checking says why its bank needs you, and its single link opens the card',
+				async () => {
+					await page.goto('/');
+					await openAccount(page, 'Checking');
+					const sync = page.getByTestId('account-sync');
+					await expect(sync).toContainText(/Consent ends /);
+					await expect(sync.getByRole('link')).toHaveCount(1);
+					await page.setViewportSize({ width: 320, height: 640 });
+					const link = sync.getByRole('link', { name: 'Sample Credit Union' });
+					await expect(link).toHaveAccessibleDescription(/^Consent ends /);
+					await link.click();
+					await expect(
+						page.getByRole('heading', { level: 1, name: 'Bank', exact: true })
+					).toBeVisible();
+					await expect(creditUnion).toBeFocused();
+					await expect(creditUnion).toBeInViewport();
+					await expectNothingPastTheRightEdge(page);
+				}
+			);
 
 			await step('the card says when consent ends', async () => {
 				await expect(creditUnion).toContainText(/Consent at the bank ends .+?\./);
@@ -463,12 +485,20 @@ export const plaid = {
 			);
 
 			await step('a connection with no bank login is removed and reported', async () => {
+				const staleAnchor = await sandbox.getByRole('heading').getAttribute('id');
+				if (staleAnchor === null) throw new Error('The connection has no anchor.');
 				await removeConnection('Sample Bank (Sandbox)');
 				await expect(sandbox).toHaveCount(0);
 				await expect(page.getByRole('status').filter({ hasText: /^Sample Bank/ })).toHaveText(
 					'Sample Bank (Sandbox): Removed. Its Transactions stay in your Accounts.'
 				);
 				await expect(page.locator('article:focus')).toHaveCount(1);
+				await page.goto(`/bank#${staleAnchor}`);
+				await expect(page.getByRole('button', { name: 'Connect a bank' })).toBeFocused();
+				const skip = page.getByRole('link', { name: 'Skip to content' });
+				await skip.focus();
+				await skip.press('Enter');
+				await expect(page.getByRole('main')).toBeFocused();
 			});
 		}
 	},
@@ -489,7 +519,7 @@ export const plaid = {
 				await expect(page.getByRole('status').filter({ hasText: /^Stopped/ })).toHaveText(
 					'Stopped syncing Sample Statement Savings ending 6604. Its Transactions stay in Savings. Bring it back from the Bank page.'
 				);
-				await expect(page.getByTestId('account-sync')).not.toContainText('Sample Community Bank');
+				await expect(page.getByTestId('account-sync')).toHaveCount(0);
 			});
 
 			await step('the Bank card lists it under Ignored bank Accounts', async () => {

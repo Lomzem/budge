@@ -221,8 +221,12 @@ function leavesWithoutUnsavedWarning(page: Page) {
 	return page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
 }
 
-export async function reloadOnceSaved(page: Page) {
+export async function waitUntilSaved(page: Page) {
 	await expect.poll(() => leavesWithoutUnsavedWarning(page)).toBe(true);
+}
+
+export async function reloadOnceSaved(page: Page) {
+	await waitUntilSaved(page);
 	await page.reload();
 	await signedIn(page);
 }

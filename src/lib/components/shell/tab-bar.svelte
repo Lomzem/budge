@@ -6,8 +6,6 @@
 	import { formatUnapprovedCount } from '$lib/domain/unapproved';
 	import { SECTIONS, sectionOf } from '$lib/views';
 
-	import SectionBadge from './section-badge.svelte';
-
 	const bank = getBankConnections();
 	let { ready }: { ready: boolean } = $props();
 
@@ -20,6 +18,17 @@
 		return href === page.url.pathname ? 'page' : 'true';
 	}
 </script>
+
+{#snippet navCount(count: number, formatted: string, label: string, tone = '')}
+	<span
+		aria-hidden="true"
+		class={['absolute right-0 left-1/2 ml-3 text-center text-xs font-semibold tabular-nums', tone]}
+	>
+		<span class="sm:hidden">{count > 99 ? '99+' : formatted}</span>
+		<span class="hidden sm:inline">{formatted}</span>
+	</span>
+	<span class="sr-only">{formatted} {label}</span>
+{/snippet}
 
 <nav
 	aria-label="Sections"
@@ -38,26 +47,26 @@
 						<span aria-hidden="true" class="invisible col-start-1 row-start-1 font-bold"
 							>{section.label}</span
 						>
-						<span class="col-start-1 row-start-1 group-aria-[current]:font-bold"
+						<span
+							class="col-start-1 row-start-1 group-aria-[current]:font-bold group-aria-[current]:underline group-aria-[current]:underline-offset-4"
 							>{section.label}</span
 						>
 					</span>
-					<span
-						class="relative order-first flex h-7 w-14 items-center justify-center rounded-full group-aria-[current]:bg-sidebar-accent"
-					>
+					<span class="relative order-first flex h-7 w-full items-center justify-center">
 						<Icon aria-hidden="true" class="size-5" />
 						{#if section.href === '/transactions' && unapprovedCount > 0}
-							<span class="absolute -top-1.5 left-8">
-								<SectionBadge count={formatUnapprovedCount(unapprovedCount)} label="Unapproved" />
-							</span>
+							{@render navCount(
+								unapprovedCount,
+								formatUnapprovedCount(unapprovedCount),
+								'Unapproved'
+							)}
 						{:else if section.href === '/bank' && bank.needingYou > 0}
-							<span class="absolute -top-1.5 left-8">
-								<SectionBadge
-									count={String(bank.needingYou)}
-									label="need you"
-									tone={bank.broken ? 'bad' : 'warn'}
-								/>
-							</span>
+							{@render navCount(
+								bank.needingYou,
+								String(bank.needingYou),
+								'need you',
+								bank.broken ? 'text-destructive' : 'text-warning'
+							)}
 						{/if}
 					</span>
 				</a>

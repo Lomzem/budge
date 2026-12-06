@@ -16,6 +16,7 @@
 		disabled = false,
 		required = false,
 		inline = false,
+		wrap = false,
 		searchLabel = 'Search Categories',
 		optIn,
 		onValueChange,
@@ -33,6 +34,7 @@
 		disabled?: boolean;
 		required?: boolean;
 		inline?: boolean;
+		wrap?: boolean;
 		searchLabel?: string;
 		optIn?:
 			| {
@@ -67,6 +69,10 @@
 		optedIn = optIn?.defaultChecked ?? false;
 		highlighted = seed === '' && chosen ? key(chosen.value) : '';
 		open = true;
+	}
+
+	export function openPicker() {
+		if (!disabled) show('');
 	}
 
 	function openFromKey(event: KeyboardEvent) {
@@ -141,8 +147,14 @@
 		data-placeholder={chosen === undefined && shown === undefined ? '' : undefined}
 		onkeydown={openFromKey}
 		variant={inline ? 'inline' : 'field'}
+		wrap={wrap && !inline}
 	>
-		<span class={inline ? 'min-w-0 break-words' : 'min-w-0 truncate'}>
+		<span
+			class={[
+				inline || wrap ? 'min-w-0 break-words' : 'min-w-0 truncate',
+				wrap && 'whitespace-normal'
+			]}
+		>
 			{shown ?? chosen?.label ?? placeholder}
 		</span>
 		<ChevronDownIcon

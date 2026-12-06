@@ -15,20 +15,20 @@ Move money between Accounts as one linked pair, and link an already imported opp
 
 ## Driving it with Playwright
 
-Journeys (`bun run app verify <name>` reseeds the journey's fixture, drives it, and keeps its evidence; the source is `e2e/journeys/transfers.ts`, also run by `bun run test:e2e:local`):
+### Journeys
 
 - `transfers/pair`: a Transfer appears in both Accounts and deleting one side deletes both (`transfer-pair`).
-- `transfers/import-link`: a Transfer from an import links the other import (`transfer-import`).
+- `transfers/import-link`: a Transfer from an import links the other import, and overlapping Transfer lookups hand off the latest pick in either completion order (`transfer-import`).
 
-The recipes below cover what the journeys leave out.
+### Manual recipes
 
 Preconditions:
 
 - Authenticated baseline from the index; reseed before independent mutations.
 
 - **Pair:** record Checking/Savings balances and Ready to Assign. Add Transaction, `choose` `Category or Transfer` option `Transfer: Savings`, Outflow, Amount 10.00; Save. Require opposite signed rows in both Accounts, total Cash and Ready to Assign unchanged. Reload both sides; edit amount/date from Savings and require both updated. Delete one side through confirmation and require both gone and balances restored.
-- **Import-create:** import an invented Cash outflow, edit it to Transfer: Savings, select `Create a new uncleared side` if candidates exist; otherwise Save creates that side without showing the choice. Require one linked uncleared inflow in Savings. Import its matching opposite bank row; require one pair with both Cleared, no third row.
-- **Import-link:** import both sides before categorizing. Edit source, choose destination; inspect Other side candidates and select the opposite import within ten days. Save and require only one pair, both Cleared. Manually verify the linked side adopts the edited side’s Date and Memo and both are approved. Repeat with multiple offers and explicit new-side choice; use `e2e/journeys/transfers.ts` for radio names derived from rendered amounts/dates.
+- **Import-create:** import an invented Cash outflow, edit it to Transfer: Savings, select `Create a new uncleared side` if candidates exist; otherwise Save & approve creates that side without showing the choice. Require one linked uncleared inflow in Savings. Import its matching opposite bank row; require one pair with both Cleared, no third row.
+- **Import-link:** import both sides before categorizing. Edit source, choose destination; inspect Other side candidates and select the opposite import within ten days. Save & approve and require only one pair, both Cleared. Manually verify the linked side adopts the edited side’s Date and Memo and both are approved. Repeat with multiple offers and explicit new-side choice; use `e2e/journeys/transfers.ts` for radio names derived from rendered amounts/dates.
 - **Card payment:** transfer Cash to Card; require Cash decrease, card debt decrease, Payment Available decrease, and no expense assigned to an ordinary Category. Capture both lists and Budget after reload.
 
 ## Gotchas

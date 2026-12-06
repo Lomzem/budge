@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 
 import { localToday } from '../../src/lib/domain/dates';
+import { withholdQueryResult } from '../heldResponse';
 import { centsIn, choose, chooseBankFile, openAccount, type Journey } from './journey';
 
 const balance = (page: Page) => () => centsIn(page.getByTestId('account-balance'));
@@ -83,6 +84,8 @@ export const transfers = {
 			const linked = page.getByRole('row').filter({ hasText: memo });
 			const leftovers = page.getByRole('row').filter({ hasText: /SAMPLE E2E XFER (IN|OUT)/ });
 
+			const lookup = await withholdQueryResult(page, 'transactions:transferCandidates');
+
 			await step('import the two sides into Savings and Checking', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Savings');
@@ -92,19 +95,44 @@ export const transfers = {
 			});
 
 			await step(
-				"making Checking's import a Transfer from its row opens it with that Transfer and offers to link the Savings import",
+				'overlapping Transfer lookups hand off the latest pick in either completion order and offer to link the Savings import',
 				async () => {
-					await choose(
-						page.getByRole('button', { name: /Category of SAMPLE E2E XFER OUT on / }),
-						'Transfer: Savings'
-					);
+					const picker = page.getByRole('button', {
+						name: /Category of SAMPLE E2E XFER OUT on /
+					});
+					const approveRow = page.getByRole('button', { name: /^Approve SAMPLE E2E XFER OUT,/ });
+
+					const first = lookup.count();
+					await choose(picker, 'Transfer: Card');
+					await choose(picker, 'Transfer: Savings');
+					await Promise.all([lookup.received(first), lookup.received(first + 1)]);
+					lookup.releaseOne(first + 1);
+					await expect(dialog.getByLabel('Category or Transfer')).toHaveText('Transfer: Savings');
+					await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+					await page
+						.getByRole('alertdialog')
+						.getByRole('button', { name: 'Discard', exact: true })
+						.click();
+					await expect(dialog).toBeHidden();
+					lookup.releaseOne(first);
+					await expect(dialog).toBeHidden();
+					await expect(picker).toHaveAccessibleName(/^Uncategorized, /);
+
+					const next = lookup.count();
+					await choose(picker, 'Transfer: Card');
+					await choose(picker, 'Transfer: Savings');
+					await Promise.all([lookup.received(next), lookup.received(next + 1)]);
+					lookup.releaseOne(next);
+					await expect(dialog).toBeHidden();
+					await expect(approveRow).toBeDisabled();
+					lookup.release();
 					await expect(dialog.getByLabel('Category or Transfer')).toHaveText('Transfer: Savings');
 					await expect(
 						dialog.getByRole('radio', { name: /^Link the import SAMPLE E2E XFER IN/ })
 					).toBeChecked();
 					await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
 					await dialog.getByLabel('Memo').fill(memo);
-					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+					await dialog.getByRole('button', { name: 'Save & approve', exact: true }).click();
 					await expect(dialog).toBeHidden();
 					await expect(linked.getByText('To Savings').filter({ visible: true })).toBeVisible();
 				}

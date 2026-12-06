@@ -1,7 +1,13 @@
 import { expect, type Locator } from '@playwright/test';
 
 import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
-import { holdResponseTo, withholdQueryResult } from '../heldResponse';
+import {
+	failFirstCallTo,
+	holdRequestsTo,
+	holdRequestTo,
+	holdResponseTo,
+	withholdQueryResult
+} from '../heldResponse';
 import {
 	centsIn,
 	choicesOf,
@@ -11,6 +17,9 @@ import {
 	expectNothingPastTheRightEdge,
 	openAccount,
 	reloadOnceSaved,
+	touchscreen,
+	useATouchScreen,
+	waitUntilSaved,
 	type Journey
 } from './journey';
 
@@ -259,6 +268,28 @@ export const transactions = {
 					await expect(dialog.getByRole('combobox', { name: 'Account' })).toBeVisible();
 					await expect(changeAccount).toHaveCount(0);
 					await expect(saveAndAdd).toBeVisible();
+					await expect(dialog.getByRole('combobox', { name: 'Account' })).toHaveText('Checking');
+					await page.keyboard.press('Escape');
+					await expect(dialog).toBeHidden();
+				}
+			);
+
+			await step(
+				'All Accounts filtered to Savings starts there, and Change can save to Checking instead',
+				async () => {
+					await choose(page.getByLabel('Account', { exact: true }), 'Savings');
+					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await expect(dialog.getByText('Account Savings', { exact: true })).toBeVisible();
+					await expect(dialog.getByLabel('Payee')).toBeFocused();
+					await changeAccount.click();
+					await choose(dialog.getByLabel('Account'), 'Checking');
+					await dialog.getByLabel('Payee').fill('Sample Filtered Override');
+					await dialog.getByLabel('Amount').fill('5.00');
+					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+					await expect(dialog).toBeHidden();
+					await expect(rowsOf('Sample Filtered Override')).toHaveCount(0);
+					await openAccount(page, 'Checking');
+					await expect(rowsOf('Sample Filtered Override')).toBeVisible();
 				}
 			);
 		}
@@ -455,6 +486,8 @@ export const transactions = {
 			'Unapproved Transactions come first under their own heading, and Approve all or Approve shown can be undone',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
+			await page.setViewportSize({ width: 1280, height: 800 });
+			const held = await holdResponseTo(page, 'transactions:approve');
 			const approveAll = page.getByRole('button', { name: /^Approve (all )?\d/ });
 			const waitingHeading = page.getByRole('rowheader', { name: 'Unapproved', exact: true });
 			const unapprovedRows = () =>
@@ -484,10 +517,98 @@ export const transactions = {
 				async () => {
 					const rowApprove = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
 					await rowApprove.click();
+					await held.held;
+					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
+					await expect(pending).toBeDisabled();
+					await expect(pending).toHaveText('Approving…');
+					const fit = await pending.evaluate((button) => {
+						const box = button.getBoundingClientRect();
+						const container = button
+							.closest('[data-slot="table-container"]')
+							?.getBoundingClientRect();
+						const cell = button.closest('td')?.getBoundingClientRect();
+						return {
+							contained:
+								container !== undefined &&
+								box.left >= container.left &&
+								box.right <= container.right + 0.5,
+							insideCell:
+								cell !== undefined && box.left >= cell.left && box.right <= cell.right + 0.5
+						};
+					});
+					expect(fit).toEqual({ contained: true, insideCell: true });
+					await expect(approveAll).toHaveText(label ?? '');
+					await expect(approveAll).toBeDisabled();
+					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
+					const searchbox = page.getByRole('searchbox', { name: 'Search' });
+					await searchbox.focus();
+					held.release();
 					await expect(page.getByText('Approved SAMPLE BOOKSHOP 0193.')).toBeVisible();
+					await expect(searchbox).toBeFocused();
 					await expect(rowApprove).toHaveCount(0);
 					await page.getByRole('button', { name: 'Undo', exact: true }).click();
 					await expect(rowApprove).toBeFocused();
+					await expect(approveAll).toHaveText(label ?? '');
+				}
+			);
+
+			await step(
+				'a refused row approval permits unrelated work, guards a repeated key press, and leaves the newer Undo available',
+				async () => {
+					const refusal = await failFirstCallTo(
+						page,
+						'transactions:approve',
+						'transactions:unapprove'
+					);
+					await reloadOnceSaved(page);
+					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
+					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
+					await bookshop.click();
+					await refusal.called('transactions:approve');
+					await expect(pending).toBeDisabled();
+					await pending.press('Enter');
+					await hardware.click();
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					await expect(pending).toBeVisible();
+					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+					const shellLink = page.getByRole('link', {
+						name: `Transactions ${String(total - 1)} Unapproved`
+					});
+					await expect(shellLink).toBeVisible();
+					const searchbox = page.getByRole('searchbox', { name: 'Search' });
+					await searchbox.focus();
+					refusal.failWithServerError('transactions:approve');
+					await expect(bookshop).toBeEnabled();
+					await expect(searchbox).toBeFocused();
+					await expect(page.getByRole('alert')).toHaveText(
+						"Budge couldn't approve SAMPLE BOOKSHOP 0193. Try again."
+					);
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					refusal.failNext('transactions:approve');
+					await bookshop.click();
+					await refusal.called('transactions:approve');
+					refusal.failWithServerError('transactions:approve');
+					await expect(bookshop).toBeEnabled();
+					await expect(page.getByRole('alert')).toHaveText(
+						"Budge couldn't approve SAMPLE BOOKSHOP 0193. Try again."
+					);
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					const undo = page.getByRole('button', { name: 'Undo', exact: true });
+					await undo.click();
+					await refusal.called('transactions:unapprove');
+					const unrelatedCategory = page
+						.getByRole('button', { name: /Category of Sample Utility Co on / })
+						.first();
+					await choose(unrelatedCategory, 'Coffee');
+					await expect(unrelatedCategory).toHaveAccessibleName(/^Coffee, /);
+					refusal.failWithServerError('transactions:unapprove');
+					await expect(page.getByRole('alert')).toHaveText(
+						"Budge couldn't undo the approvals. Try again."
+					);
+					await expect(undo).toBeVisible();
+					await undo.click();
+					await expect(hardware).toBeVisible();
 					await expect(approveAll).toHaveText(label ?? '');
 				}
 			);
@@ -522,23 +643,59 @@ export const transactions = {
 				}
 			);
 
-			const waiting = await step('Approve all approves them and offers Undo', async () => {
-				const before = await allUnapproved();
-				await approveAll.click();
-				await expect(
-					page.getByText(`Approved ${String(total)} Transaction${total === 1 ? '' : 's'}.`)
-				).toBeVisible();
-				await expect(waitingHeading).toHaveCount(0);
-				return before;
-			});
+			const waiting = await step(
+				'Approve all shows Approving…, blocks overlapping row Approve by pointer and keyboard, and offers Undo',
+				async () => {
+					const heldBulk = await holdResponseTo(page, 'transactions:approveAll');
+					await reloadOnceSaved(page);
+					const before = await allUnapproved();
+					const bookshopApprove = page.getByRole('button', {
+						name: /^Approve SAMPLE BOOKSHOP 0193,/
+					});
+					await approveAll.click();
+					await heldBulk.held;
+					const bulkPending = page.getByRole('button', { name: 'Approving…', exact: true });
+					await expect(bulkPending).toBeVisible();
+					await expect(bulkPending).toBeDisabled();
+					await expect(bookshopApprove).toBeDisabled();
+					await bookshopApprove.focus();
+					await bookshopApprove.press('Enter');
+					await bookshopApprove.click({ force: true });
+					await expect(
+						page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ })
+					).toHaveCount(0);
+					heldBulk.release();
+					await expect(
+						page.getByText(`Approved ${String(total)} Transaction${total === 1 ? '' : 's'}.`)
+					).toBeVisible();
+					await expect(waitingHeading).toHaveCount(0);
+					return before;
+				}
+			);
 
-			await step('Undo puts exactly those back to Unapproved', async () => {
-				await page.getByRole('button', { name: 'Undo', exact: true }).click();
-				await expect(approveAll).toHaveText(label ?? '');
-				await expect.poll(unapprovedRows).toEqual(waiting);
-				await expect(waitingHeading).toBeVisible();
-				await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
-			});
+			await step(
+				'Undo puts exactly those back to Unapproved, after reload too, and keyboard Approve all focuses Undo',
+				async () => {
+					const undo = page.getByRole('button', { name: 'Undo', exact: true });
+					await undo.click();
+					await expect(approveAll).toHaveText(label ?? '');
+					await expect.poll(unapprovedRows).toEqual(waiting);
+					await expect(waitingHeading).toBeVisible();
+					await expect(undo).toHaveCount(0);
+					await reloadOnceSaved(page);
+					await expect(approveAll).toHaveText(label ?? '');
+					await expect.poll(unapprovedRows).toEqual(waiting);
+					await approveAll.focus();
+					await page.keyboard.press('Enter');
+					await expect(
+						page.getByText(`Approved ${String(total)} Transaction${total === 1 ? '' : 's'}.`)
+					).toBeVisible();
+					await expect(undo).toBeFocused();
+					await page.keyboard.press('Enter');
+					await expect(approveAll).toHaveText(label ?? '');
+					await expect.poll(unapprovedRows).toEqual(waiting);
+				}
+			);
 
 			await step(
 				'with rows selected, the button approves only the selected Unapproved ones, and Undo puts them back',
@@ -571,6 +728,120 @@ export const transactions = {
 					await expect(approveAll).toHaveText(label ?? '');
 				}
 			);
+
+			await step(
+				'a late approval saves after the filters change without moving focus or offering a late Undo',
+				async () => {
+					const late = await holdResponseTo(page, 'transactions:approve');
+					await reloadOnceSaved(page);
+					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+					await bookshop.click();
+					await late.held;
+					const searchbox = page.getByRole('searchbox', { name: 'Search' });
+					await searchbox.fill('HARDWARE');
+					await expect(page.getByRole('button', { name: /^Approve .*shown$/ })).toBeVisible();
+					late.release();
+					await expect(page.getByRole('button', { name: /edit Transaction on/ })).toHaveCount(1);
+					await expect(searchbox).toBeFocused();
+					await page.getByRole('button', { name: 'Clear search and filters' }).click();
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
+					).toBeVisible();
+					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
+					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+					await reloadOnceSaved(page);
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
+					).toBeVisible();
+					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+				}
+			);
+
+			await step(
+				'a late Undo after the filters change puts the row back without stealing focus or showing a stale Undo status',
+				async () => {
+					const lateUndo = await holdResponseTo(page, 'transactions:unapprove');
+					await reloadOnceSaved(page);
+					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
+					await hardware.click();
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					await page.getByRole('button', { name: 'Undo', exact: true }).click();
+					await lateUndo.held;
+					const searchbox = page.getByRole('searchbox', { name: 'Search' });
+					await searchbox.fill('BOOKSHOP');
+					lateUndo.release();
+					await expect(page.getByRole('button', { name: /edit Transaction on/ })).toHaveCount(1);
+					await expect(searchbox).toBeFocused();
+					await expect(page.getByText(/back to Unapproved/)).toHaveCount(0);
+					await page.getByRole('button', { name: 'Clear search and filters' }).click();
+					await expect(hardware).toBeVisible();
+					await expect(page.getByText(/back to Unapproved/)).toHaveCount(0);
+					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+				}
+			);
+
+			await step(
+				'a failed Undo never invites a wrong retry when another approval supersedes or retires it',
+				async () => {
+					const refusal = await failFirstCallTo(
+						page,
+						'transactions:approve',
+						'transactions:unapprove',
+						'transactions:approveMany',
+						'transactions:undoCategorizeMany'
+					);
+					await reloadOnceSaved(page);
+					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
+					const petSupply = page.getByRole('button', { name: /^Approve SAMPLE PET SUPPLY 0311,/ });
+					const undo = page.getByRole('button', { name: 'Undo', exact: true });
+					await hardware.click();
+					await refusal.called('transactions:approve');
+					refusal.forward('transactions:approve');
+					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
+					refusal.failNext('transactions:approve');
+					await petSupply.click();
+					await refusal.called('transactions:approve');
+					await undo.click();
+					await refusal.called('transactions:unapprove');
+					refusal.forward('transactions:approve');
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					refusal.failWithServerError('transactions:unapprove');
+					await expect(page.getByRole('alert')).toHaveText("Budge couldn't undo the approvals.");
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					await undo.click();
+					await expect(petSupply).toBeVisible();
+					await expect(hardware).toHaveCount(0);
+					await reloadOnceSaved(page);
+					await expect(petSupply).toBeVisible();
+					await expect(hardware).toHaveCount(0);
+
+					const petBox = page.getByRole('checkbox', { name: /^Select SAMPLE PET SUPPLY 0311,/ });
+					const petCategory = page
+						.getByRole('button', { name: /Category of SAMPLE PET SUPPLY 0311 on / })
+						.first();
+					await petBox.check();
+					await choose(
+						page.getByRole('button', { name: 'Category for 1 selected Transaction', exact: true }),
+						'Groceries'
+					);
+					await expect(page.getByText('1 Transaction now Groceries.')).toBeVisible();
+					await petBox.check();
+					await page.getByRole('button', { name: 'Approve 1 selected', exact: true }).click();
+					await refusal.called('transactions:approveMany');
+					await page.getByRole('button', { name: 'Clear selection', exact: true }).click();
+					await undo.click();
+					await refusal.called('transactions:undoCategorizeMany');
+					refusal.forward('transactions:approveMany');
+					await expect(petSupply).toHaveCount(0);
+					refusal.failWithServerError('transactions:undoCategorizeMany');
+					await waitUntilSaved(page);
+					await expect(undo).toHaveCount(0);
+					await expect(page.getByRole('alert')).toHaveText('');
+					await reloadOnceSaved(page);
+					await expect(petSupply).toHaveCount(0);
+					await expect(petCategory).toHaveAccessibleName(/^Groceries, /);
+				}
+			);
 		}
 	},
 	'select-categorize': {
@@ -578,8 +849,10 @@ export const transactions = {
 			'Transactions picked one by one, across Payees and within one, take a Category, and approval only when asked; Undo puts back what changed and a search keeps only the checked rows it shows',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const selectBoxes = page.getByRole('checkbox', { name: /^Select / });
-			const picked = page.getByRole('checkbox', { name: /^Select /, checked: true });
+			const selectBoxes = page.getByRole('cell').getByRole('checkbox', { name: /^Select / });
+			const picked = page
+				.getByRole('cell')
+				.getByRole('checkbox', { name: /^Select /, checked: true });
 			const rowOf = (box: Locator) => box.locator('xpath=ancestor::tr[1]');
 			const categoryIn = (box: Locator) =>
 				rowOf(box).getByRole('button', { name: /, Category of / });
@@ -710,6 +983,72 @@ export const transactions = {
 			);
 
 			await step(
+				'while bulk Categorize is held, the checked row disables Approve and Edit while an unrelated row approves, then release clears selection without overwriting the newer Undo',
+				async () => {
+					const saving = await holdRequestTo(page, 'transactions:categorizeMany');
+					await reloadOnceSaved(page);
+					const bookshopApprove = page.getByRole('button', {
+						name: /^Approve SAMPLE BOOKSHOP 0193,/
+					});
+					const bookshopEdit = page.getByRole('button', {
+						name: /^SAMPLE BOOKSHOP 0193, Unapproved, edit/
+					});
+					const petSupplyApprove = page.getByRole('button', {
+						name: /^Approve SAMPLE PET SUPPLY 0311,/
+					});
+					await bookshop.check();
+					await choose(bulk, 'Dining Out');
+					await saving.held;
+					await expect(bookshopApprove).toBeDisabled();
+					await expect(bookshopEdit).toBeDisabled();
+					await expect(petSupplyApprove).toBeEnabled();
+					await petSupplyApprove.click();
+					await expect(petSupplyApprove).toHaveCount(0);
+					await expect(
+						page.getByRole('status').filter({ hasText: 'Approved SAMPLE PET SUPPLY 0311' })
+					).toHaveCount(1);
+					saving.release();
+					await expect(
+						page.getByRole('status').filter({ hasText: '1 Transaction now Dining Out.' })
+					).toHaveCount(1);
+					await expect(picked).toHaveCount(0);
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Dining Out, /);
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					await undo.click();
+					await expect(petSupplyApprove).toBeVisible();
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Dining Out, /);
+
+					const both = await holdRequestsTo(
+						page,
+						'transactions:categorizeMany',
+						'transactions:approve'
+					);
+					await reloadOnceSaved(page);
+					await bookshop.check();
+					await choose(bulk, 'Groceries');
+					await both.held('transactions:categorizeMany');
+					await petSupplyApprove.click();
+					await both.held('transactions:approve');
+					both.release('transactions:categorizeMany');
+					await expect(picked).toHaveCount(0);
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Groceries, /);
+					await expect(page.getByText('1 Transaction now Groceries.')).toBeVisible();
+					await choose(categoryIn(bookshop), 'Coffee');
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Coffee, /);
+					await expect(undo).toHaveCount(0);
+					both.release('transactions:approve');
+					await expect(petSupplyApprove).toHaveCount(0);
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					await undo.click();
+					await expect(petSupplyApprove).toBeVisible();
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Coffee, /);
+					await reloadOnceSaved(page);
+					await expect(petSupplyApprove).toBeVisible();
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Coffee, /);
+				}
+			);
+
+			await step(
 				'a Transfer picked with an ordinary row keeps its Category while the ordinary row takes the new one',
 				async () => {
 					const transfer = page.getByRole('checkbox', { name: /^Select Transfer,/ }).first();
@@ -794,6 +1133,23 @@ export const transactions = {
 					await page.setViewportSize({ width: 320, height: 640 });
 					await page.getByRole('button', { name: 'Clear search and filters' }).click();
 					await expect(selectBoxes.first()).toBeVisible();
+					const selectAll = page.getByRole('checkbox', { name: /^Select all \d+ shown$/ });
+					await selectAll.scrollIntoViewIfNeeded();
+					await expectClearOf(
+						selectAll,
+						page.getByRole('navigation', { name: 'Sections', exact: true })
+					);
+					const shown = await selectBoxes.count();
+					await selectAll.check();
+					await expect(picked).toHaveCount(shown);
+					await coffee.nth(1).uncheck();
+					await expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
+					await selectAll.focus();
+					await page.keyboard.press('Space');
+					await expect(picked).toHaveCount(shown);
+					await page.keyboard.press('Space');
+					await expect(picked).toHaveCount(0);
+					await expect(selectAll).not.toBeChecked();
 					await coffee.nth(1).check();
 					await coffee.nth(3).check();
 					const tabBar = page.getByRole('navigation', { name: 'Sections', exact: true });
@@ -1021,10 +1377,21 @@ export const transactions = {
 					await reloadOnceSaved(page);
 					await expect(rowBoxes(newer)).not.toHaveCount(0);
 					await expect(rowBoxes(older)).toHaveCount(0);
+					const selectAll = page.getByRole('checkbox', { name: /^Select all \d+ shown$/ });
+					await expect(selectAll).toHaveAccessibleName('Select all 50 shown');
+					await selectAll.check();
+					await expect(selectedCount).toHaveText('50 selected');
 					await page.getByRole('button', { name: 'Show more', exact: true }).click();
 					await expect(
 						groupOf(older).getByRole('button', { name: /edit Transaction on/ })
 					).toBeFocused();
+					await expect(rowBoxes(older)).not.toBeChecked();
+					await expect(selectedCount).toHaveText('50 selected');
+					await expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
+					await selectAll.check();
+					await expect(rowBoxes(older)).toBeChecked();
+					await selectAll.uncheck();
+					await expect(selectedCount).toHaveCount(0);
 				}
 			);
 
@@ -1056,50 +1423,202 @@ export const transactions = {
 		}
 	},
 	'approve-phone': {
-		title: 'on a 320 px phone, an Unapproved Transaction opens from its Payee and can be approved',
+		title:
+			'on a 320 px phone, Approve keeps a clean Transaction and Save & approve persists dirty edits',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			await page.setViewportSize({ width: 320, height: 640 });
-			const table = page.locator('[data-slot="table-container"]');
-
-			await step('Accounts lists the Unapproved bookshop row without sideways scroll', async () => {
-				await page.goto('/transactions');
-				await expect(
-					page.getByRole('heading', { level: 1, name: 'Transactions', exact: true })
-				).toBeVisible();
-				await expect(
-					table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ })
-				).toBeVisible();
-				expect(
-					await table.evaluate((container) => container.scrollWidth <= container.clientWidth)
-				).toBe(true);
-				await expectNothingPastTheRightEdge(page);
-			});
-
-			await step('the first Transaction shows above the tab bar without scrolling', async () => {
-				await expectClearOf(
-					table.getByRole('button', { name: /edit Transaction on/ }).first(),
-					page.getByRole('navigation', { name: 'Sections', exact: true })
-				);
-			});
-
-			await step('approve it from its dialog', async () => {
-				await table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ }).click();
-				const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
-				const pinned = editing.locator('[data-slot="dialog-bar"]');
-				for (const field of [
-					editing.getByLabel('Category'),
-					editing.getByRole('button', { name: 'Save', exact: true })
-				]) {
-					await field.scrollIntoViewIfNeeded();
-					await expectClearOf(field, pinned);
+			await page.setViewportSize({ width: 1280, height: 800 });
+			const balance = () => centsIn(page.getByTestId('account-balance'));
+			const checkingBefore = await step(
+				'note the linked Checking balance and switch to phone',
+				async () => {
+					await page.goto('/');
+					await expect(page.getByRole('heading', { name: 'Budget', level: 1 })).toBeVisible();
+					await expect(page.getByRole('textbox', { name: 'Assigned for Groceries' })).toBeVisible();
+					await openAccount(page, 'Checking');
+					await page.setViewportSize({ width: 320, height: 640 });
+					return balance();
 				}
-				await editing.getByRole('button', { name: 'Approve', exact: true }).click();
-				await expect(editing).toBeHidden();
-				await expect(
-					table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit/ })
-				).toBeVisible();
+			);
+			const stopTouching = await useATouchScreen(page);
+			const checkingApprove = page.getByRole('button', {
+				name: /^Approve SAMPLE PET SUPPLY 0311,/
 			});
+			const checkingPayee = page.getByRole('button', { name: /^SAMPLE PET SUPPLY 0311, edit/ });
+			try {
+				await step('the first Checking approval is fully tappable without scrolling', async () => {
+					await reloadOnceSaved(page);
+					const sync = page.getByTestId('account-sync');
+					await expect(sync).toContainText(/^Synced /);
+					await expect(
+						sync.getByRole('link', { name: 'Sample Credit Union' })
+					).toHaveAccessibleDescription(/^Consent ends /);
+					await expect(checkingApprove).toBeVisible();
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					const nav = page.getByRole('navigation', { name: 'Sections', exact: true });
+					await expect(nav).toBeVisible();
+					const hit = await checkingApprove.evaluate((button) => {
+						const { x, y, width, height } = button.getBoundingClientRect();
+						return {
+							x,
+							y,
+							width,
+							height,
+							misses: [y + 1, y + height / 2, y + height - 1].filter(
+								(at) => !button.contains(document.elementFromPoint(x + width / 2, at))
+							)
+						};
+					});
+					expect(await page.evaluate(() => window.scrollY)).toBe(0);
+					expect(hit.width).toBeGreaterThanOrEqual(44);
+					expect(hit.height).toBeGreaterThanOrEqual(44);
+					expect(
+						hit.misses,
+						`Approve at y=${String(hit.y)}–${String(hit.y + hit.height)} has covered touch points`
+					).toEqual([]);
+					await expectClearOf(checkingApprove, nav);
+					await expectNothingPastTheRightEdge(page);
+				});
+				await step('touching Approve saves the row, keeps balance and moves focus', async () => {
+					const box = await checkingApprove.boundingBox();
+					if (!box) throw new Error('Missing Approve target');
+					const screen = await touchscreen(page);
+					try {
+						await screen.touch('touchStart', [
+							{ id: 1, x: box.x + box.width / 2, y: box.y + box.height - 2 }
+						]);
+						await screen.touch('touchEnd', []);
+					} finally {
+						await screen.detach();
+					}
+					await expect(checkingApprove).toHaveCount(0);
+					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
+					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeFocused();
+					await expect.poll(balance).toBe(checkingBefore);
+				});
+				await step('the Checking approval and balance survive reload', async () => {
+					await reloadOnceSaved(page);
+					await expect(checkingPayee).toBeVisible();
+					await expect(checkingApprove).toHaveCount(0);
+					await expect.poll(balance).toBe(checkingBefore);
+				});
+				await page.setViewportSize({ width: 1280, height: 800 });
+				const before = await step('note the Card balance', async () => {
+					await page.goto('/');
+					await openAccount(page, 'Card');
+					return balance();
+				});
+				await page.setViewportSize({ width: 320, height: 640 });
+				const table = page.locator('[data-slot="table-container"]');
+
+				await step(
+					'the named Card register reaches its first approval without scrolling',
+					async () => {
+						const approve = table.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+						await expectClearOf(
+							approve,
+							page.getByRole('navigation', { name: 'Sections', exact: true })
+						);
+						await approve.click({ trial: true });
+						await expect(page.getByTestId('account-sync')).toHaveCount(0);
+						await expect(
+							page.getByRole('heading', { level: 1, name: 'Card' })
+						).toHaveAccessibleDescription('Credit card Account');
+					}
+				);
+
+				await step(
+					'Accounts lists the Unapproved bookshop row without sideways scroll',
+					async () => {
+						await page.goto('/transactions');
+						await expect(
+							page.getByRole('heading', { level: 1, name: 'Transactions', exact: true })
+						).toBeVisible();
+						await expect(
+							table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ })
+						).toBeVisible();
+						expect(
+							await table.evaluate((container) => container.scrollWidth <= container.clientWidth)
+						).toBe(true);
+						await expectNothingPastTheRightEdge(page);
+					}
+				);
+
+				await step('the first Transaction shows above the tab bar without scrolling', async () => {
+					await expectClearOf(
+						table.getByRole('button', { name: /edit Transaction on/ }).first(),
+						page.getByRole('navigation', { name: 'Sections', exact: true })
+					);
+				});
+
+				await step('approve it from its dialog', async () => {
+					await table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ }).click();
+					const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+					const pinned = editing.locator('[data-slot="dialog-bar"]');
+					for (const field of [
+						editing.getByLabel('Category'),
+						editing.getByRole('button', { name: 'Approve', exact: true })
+					]) {
+						await field.scrollIntoViewIfNeeded();
+						await expectClearOf(field, pinned);
+					}
+					await editing.getByRole('button', { name: 'Approve', exact: true }).click();
+					await expect(editing).toBeHidden();
+					await expect(
+						table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit/ })
+					).toBeVisible();
+				});
+
+				await step(
+					'a dirty draft offers Save & approve instead; invalid edits stay in the dialog',
+					async () => {
+						await table.getByRole('button', { name: /^SAMPLE HARDWARE 2208, Unapproved/ }).click();
+						const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+						await editing.getByLabel('Payee').fill('Sample Edited Hardware');
+						await editing.getByLabel('Amount').fill('');
+						const saveAndApprove = editing.getByRole('button', {
+							name: 'Save & approve',
+							exact: true
+						});
+						await expect(editing.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(
+							0
+						);
+						await saveAndApprove.click();
+						await expect(editing.getByLabel('Amount')).toHaveAttribute('aria-invalid', 'true');
+						await expect(editing.getByLabel('Payee')).toHaveValue('Sample Edited Hardware');
+						await editing.getByLabel('Amount').fill('40.00');
+						await choose(editing.getByLabel('Category or Transfer'), 'Groceries');
+						await editing.getByRole('button', { name: 'Add memo', exact: true }).click();
+						await editing.getByLabel('Memo', { exact: true }).fill('Sample review note');
+						await expectClearOf(saveAndApprove, editing.locator('[data-slot="dialog-bar"]'));
+						await expectNothingPastTheRightEdge(page);
+						await saveAndApprove.click();
+						await expect(editing).toBeHidden();
+						await expect(
+							table.getByRole('button', { name: /^Sample Edited Hardware, edit/ })
+						).toBeVisible();
+					}
+				);
+
+				await step(
+					'reload shows the saved fields and the Card balance changes only by the edited amount',
+					async () => {
+						await page.setViewportSize({ width: 1280, height: 800 });
+						await reloadOnceSaved(page);
+						await openAccount(page, 'Card');
+						await expect.poll(balance).toBe(before - 825);
+						await table.getByRole('button', { name: /^Sample Edited Hardware, edit/ }).click();
+						const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+						await expect(editing.getByLabel('Amount')).toHaveValue('40.00');
+						await expect(editing.getByLabel('Category or Transfer')).toHaveText('Groceries');
+						await expect(editing.getByLabel('Memo', { exact: true })).toHaveValue(
+							'Sample review note'
+						);
+					}
+				);
+			} finally {
+				await stopTouching();
+			}
 		}
 	}
 } satisfies Record<string, Journey>;

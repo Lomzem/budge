@@ -1,7 +1,6 @@
 <script lang="ts">
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { tick, untrack } from 'svelte';
-	import { SvelteMap } from 'svelte/reactivity';
 
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -24,7 +23,6 @@
 	const accounts = getAccounts();
 	const bank = getBankConnections();
 	const { settings } = getShellQueries();
-	const outcomes = new SvelteMap<Id<'connectionAccounts'>, string>();
 	let heldDialog: { open: (account: HeldAccount) => void } | undefined = $state();
 	let startingBalance: { open: (account: Account) => void } | undefined = $state();
 	let result = $state('');
@@ -79,13 +77,14 @@
 	let shownHash = '';
 	$effect(() => {
 		const { hash } = page.url;
-		if (!ready || connections.length === 0 || hash === shownHash) return;
+		if ((!ready && !bank.failed) || hash === shownHash) return;
 		shownHash = hash;
-		if (hash === '') return;
+		if (!hash.startsWith('#connection-')) return;
 		void tick().then(() => {
-			const card = document.getElementById(hash.slice(1))?.closest('article');
-			card?.scrollIntoView({ block: 'start' });
-			card?.focus({ preventScroll: true });
+			if (page.url.hash !== hash) return;
+			const target = document.getElementById(hash.slice(1))?.closest('article') ?? connectButton;
+			target?.scrollIntoView({ block: 'start' });
+			target?.focus({ preventScroll: true });
 		});
 	});
 
@@ -210,7 +209,6 @@
 						<li>
 							<ConnectionCard
 								{connection}
-								{outcomes}
 								onsetup={setUp}
 								oncheck={check}
 								onremoved={(connectionId: Id<'bankConnections'>, report: string) => {
@@ -262,14 +260,7 @@
 	{/if}
 </div>
 
-<HeldAccountDialog
-	bind:this={heldDialog}
-	onsettled={(connectionAccountId: Id<'connectionAccounts'>, outcome: string) => {
-		outcomes.set(connectionAccountId, outcome);
-	}}
-	onconfirmed={confirmed}
-	returnFocus={afterSetup}
-/>
+<HeldAccountDialog bind:this={heldDialog} onconfirmed={confirmed} returnFocus={afterSetup} />
 
 <StartingBalanceDialog
 	bind:this={startingBalance}
