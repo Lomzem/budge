@@ -71,7 +71,9 @@
 										<span class="block text-xs text-muted-foreground">Hidden</span>
 									{/if}
 								</span>
-								<span class="shrink-0 text-right tabular-nums">{formatCents(row.amount)}</span>
+								<span class="shrink-0 text-right tabular-nums"
+									><span class="sr-only">Target </span>{formatCents(row.amount)}</span
+								>
 							</button>
 						</li>
 					{/each}

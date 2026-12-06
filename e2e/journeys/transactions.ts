@@ -1,7 +1,12 @@
 import { expect, type Locator } from '@playwright/test';
 
 import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
-import { failFirstCallTo, holdResponseTo, withholdQueryResult } from '../heldResponse';
+import {
+	failFirstCallTo,
+	holdRequestTo,
+	holdResponseTo,
+	withholdQueryResult
+} from '../heldResponse';
 import {
 	centsIn,
 	choicesOf,
@@ -611,7 +616,7 @@ export const transactions = {
 			);
 
 			const waiting = await step(
-				'Approve all shows Approving…, blocks overlapping row Approve, and offers Undo',
+				'Approve all shows Approving…, blocks overlapping row Approve by pointer and keyboard, and offers Undo',
 				async () => {
 					const heldBulk = await holdResponseTo(page, 'transactions:approveAll');
 					await reloadOnceSaved(page);
@@ -625,6 +630,8 @@ export const transactions = {
 					await expect(bulkPending).toBeVisible();
 					await expect(bulkPending).toBeDisabled();
 					await expect(bookshopApprove).toBeDisabled();
+					await bookshopApprove.focus();
+					await bookshopApprove.press('Enter');
 					await bookshopApprove.click({ force: true });
 					await expect(
 						page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ })
@@ -638,16 +645,29 @@ export const transactions = {
 				}
 			);
 
-			await step('Undo puts exactly those back to Unapproved, after reload too', async () => {
-				await page.getByRole('button', { name: 'Undo', exact: true }).click();
-				await expect(approveAll).toHaveText(label ?? '');
-				await expect.poll(unapprovedRows).toEqual(waiting);
-				await expect(waitingHeading).toBeVisible();
-				await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
-				await reloadOnceSaved(page);
-				await expect(approveAll).toHaveText(label ?? '');
-				await expect.poll(unapprovedRows).toEqual(waiting);
-			});
+			await step(
+				'Undo puts exactly those back to Unapproved, after reload too, and keyboard Approve all focuses Undo',
+				async () => {
+					const undo = page.getByRole('button', { name: 'Undo', exact: true });
+					await undo.click();
+					await expect(approveAll).toHaveText(label ?? '');
+					await expect.poll(unapprovedRows).toEqual(waiting);
+					await expect(waitingHeading).toBeVisible();
+					await expect(undo).toHaveCount(0);
+					await reloadOnceSaved(page);
+					await expect(approveAll).toHaveText(label ?? '');
+					await expect.poll(unapprovedRows).toEqual(waiting);
+					await approveAll.focus();
+					await page.keyboard.press('Enter');
+					await expect(
+						page.getByText(`Approved ${String(total)} Transaction${total === 1 ? '' : 's'}.`)
+					).toBeVisible();
+					await expect(undo).toBeFocused();
+					await page.keyboard.press('Enter');
+					await expect(approveAll).toHaveText(label ?? '');
+					await expect.poll(unapprovedRows).toEqual(waiting);
+				}
+			);
 
 			await step(
 				'with rows selected, the button approves only the selected Unapproved ones, and Undo puts them back',
@@ -868,6 +888,40 @@ export const transactions = {
 					await undo.click();
 					for (const id of ids) await expect(category(id)).toHaveAccessibleName(/^Uncategorized, /);
 					await expect(approveAll).toHaveText(waiting ?? '');
+				}
+			);
+
+			await step(
+				'while bulk Categorize is held, the checked row disables Approve and Edit while an unrelated row approves, then release confirms and Undo restores',
+				async () => {
+					const saving = await holdRequestTo(page, 'transactions:categorizeMany');
+					await reloadOnceSaved(page);
+					const bookshopApprove = page.getByRole('button', {
+						name: /^Approve SAMPLE BOOKSHOP 0193,/
+					});
+					const bookshopEdit = page.getByRole('button', {
+						name: /^SAMPLE BOOKSHOP 0193, Unapproved, edit/
+					});
+					const petSupplyApprove = page.getByRole('button', {
+						name: /^Approve SAMPLE PET SUPPLY 0311,/
+					});
+					await bookshop.check();
+					await choose(bulk, 'Dining Out');
+					await saving.held;
+					await expect(bookshopApprove).toBeDisabled();
+					await expect(bookshopEdit).toBeDisabled();
+					await expect(petSupplyApprove).toBeEnabled();
+					await petSupplyApprove.click();
+					await expect(petSupplyApprove).toHaveCount(0);
+					await expect(
+						page.getByRole('status').filter({ hasText: 'Approved SAMPLE PET SUPPLY 0311' })
+					).toHaveCount(1);
+					saving.release();
+					await expect(page.getByText('1 Transaction now Dining Out.')).toBeVisible();
+					await expect(picked).toHaveCount(0);
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Dining Out, /);
+					await undo.click();
+					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Uncategorized, /);
 				}
 			);
 

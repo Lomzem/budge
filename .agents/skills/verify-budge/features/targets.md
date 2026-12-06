@@ -16,7 +16,7 @@ Set Monthly or By date Targets, fund the missing amount, and see the upcoming ob
 
 ### Journeys
 
-- `targets/monthly`: `target-monthly`, `target-assign`, `target-upcoming`: funding from the table restores focus, both Target bars reach 100% without a `Funded` label, Assigned and Ready to Assign survive reload, and the Upcoming item stays without `Not funded`. At 320 px the collapsed list opens the due month and reaches hidden Categories without restoring them.
+- `targets/monthly`: `target-monthly`, `target-assign`, `target-upcoming`: funding from the table restores focus, both Target bars reach 100% without a `Funded` label, Assigned and Ready to Assign survive reload, and the Upcoming item stays without `Not funded`. At 320 px the collapsed list shows one visible `Due` / `Target` heading while each row button's accessible name includes `Target` and its amount, opens the due month, and reaches hidden Categories without restoring them.
 
 ### Manual recipes
 

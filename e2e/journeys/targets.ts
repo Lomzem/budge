@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 
 import { ordinal } from '../../src/lib/domain/dates';
+import { formatCents } from '../../src/lib/domain/money';
 import {
 	cents,
 	centsIn,
@@ -132,8 +133,22 @@ export const targets = {
 					await tap(page, disclosure);
 					await expect(row.getByRole('button')).toBeInViewport();
 					await expect(upcoming.getByText('Due', { exact: true })).toHaveCount(1);
-					await expect(upcoming.getByText('Target', { exact: true })).toHaveCount(1);
-					await expect(row).not.toContainText('Target');
+					const visibleTargets = await upcoming.getByText('Target', { exact: true }).evaluateAll(
+						(nodes) =>
+							nodes.filter((node) => {
+								const style = getComputedStyle(node);
+								const rect = node.getBoundingClientRect();
+								return style.clipPath !== 'inset(50%)' && rect.width > 1 && rect.height > 1;
+							}).length
+					);
+					expect(visibleTargets).toBe(1);
+					const amountPattern = formatCents(twentyFiveDollarsMoreThanAssigned).replace(
+						/[.*+?^${}()|[\]\\]/g,
+						'\\$&'
+					);
+					await expect(row.getByRole('button')).toHaveAccessibleName(
+						new RegExp(`Target ${amountPattern}$`)
+					);
 					const ready = await centsIn(page.getByTestId('ready-to-assign'));
 					await tap(page, row.getByRole('button'));
 					await expect(dialog).toHaveAccessibleName(name);

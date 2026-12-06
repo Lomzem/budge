@@ -65,6 +65,42 @@ export async function holdResponseTo(page: Page, udfPath: string) {
 	};
 }
 
+export async function holdRequestTo(page: Page, udfPath: string) {
+	const queued: Frame[] = [];
+	let upstream: { send(frame: Frame): void } | undefined;
+	let released = false;
+	const { promise: held, resolve: markHeld } = Promise.withResolvers<undefined>();
+
+	await page.routeWebSocket(/\/api\/[^/]+\/sync$/, (socket) => {
+		const server = socket.connectToServer();
+		upstream = server;
+		socket.onMessage((frame) => {
+			const message = parse(frame);
+			if (
+				!released &&
+				(message.type === 'Mutation' || message.type === 'Action') &&
+				message.udfPath === udfPath
+			) {
+				queued.push(frame);
+				markHeld(undefined);
+				return;
+			}
+			server.send(frame);
+		});
+		server.onMessage((frame) => {
+			socket.send(frame);
+		});
+	});
+
+	return {
+		held,
+		release() {
+			released = true;
+			for (const frame of queued.splice(0)) upstream?.send(frame);
+		}
+	};
+}
+
 export async function answerInsteadOfServer(page: Page, ...udfPaths: string[]) {
 	const asked = new Map(udfPaths.map((udfPath) => [udfPath, [] as unknown[]]));
 	const arrived = new Map<string, () => void>();

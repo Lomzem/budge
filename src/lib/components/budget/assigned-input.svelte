@@ -135,23 +135,37 @@
 	}
 </script>
 
-<div class="ml-auto w-26 *:text-right *:tabular-nums max-sm:*:px-2 sm:w-28">
-	<Input
-		variant={quiet ? 'cell' : 'default'}
-		bind:ref={field}
-		bind:value={read, write}
-		onfocus={start}
-		onblur={commit}
-		onkeydown={keydown}
-		aria-label={label}
-		aria-busy={edit?.status === 'saving' || undefined}
-		aria-invalid={invalid || refused ? true : undefined}
-		aria-describedby={invalid || refused ? errorId : undefined}
-		inputmode="decimal"
-		autocomplete="off"
-		aria-keyshortcuts="ArrowUp ArrowDown"
-		data-assigned
-	/>
+<div class="ml-auto w-26 text-right tabular-nums sm:w-28">
+	<div class="relative">
+		<div class="*:text-right *:tabular-nums max-sm:*:px-2">
+			<Input
+				variant={quiet ? 'cell' : 'default'}
+				bind:ref={field}
+				bind:value={read, write}
+				onfocus={start}
+				onblur={commit}
+				onkeydown={keydown}
+				aria-label={label}
+				aria-busy={edit?.status === 'saving' || undefined}
+				aria-invalid={invalid || refused ? true : undefined}
+				aria-describedby={invalid || refused ? errorId : undefined}
+				inputmode="decimal"
+				autocomplete="off"
+				aria-keyshortcuts="ArrowUp ArrowDown"
+				data-assigned
+			/>
+		</div>
+		{#if edit?.status === 'saving'}
+			<span
+				aria-hidden="true"
+				class="pointer-events-none absolute right-0.5 bottom-0.5 left-0.5 h-0.5 overflow-hidden rounded-full bg-muted-foreground/20"
+			>
+				<span
+					class="block h-full w-1/2 animate-pulse bg-primary motion-reduce:w-full motion-reduce:animate-none"
+				></span>
+			</span>
+		{/if}
+	</div>
 	{#if invalid}
 		<span id={errorId} role="alert" class="sr-only">{invalidMessage}</span>
 		<span
@@ -159,10 +173,12 @@
 				node.scrollIntoView({ block: 'nearest' });
 			}}
 			aria-hidden="true"
-			class="mt-1 block text-xs whitespace-normal text-destructive">{invalidHint}</span
+			class="mt-1 block text-xs whitespace-normal text-destructive max-sm:px-2">{invalidHint}</span
 		>
 	{:else if refused}
-		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive">Not saved</span>
+		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive max-sm:px-2"
+			>Not saved</span
+		>
 		<div
 			class="flex flex-wrap justify-end gap-x-3 pointer-coarse:flex-col pointer-coarse:items-end"
 		>

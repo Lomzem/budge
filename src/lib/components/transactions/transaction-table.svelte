@@ -241,6 +241,8 @@
 		ids: ReadonlySet<Id<'transactions'>> | null;
 	} | null>(null);
 	let pendingBulkCategorize = $state<ReadonlySet<Id<'transactions'>> | null>(null);
+	const approvingAll = $derived(pendingBulkApprove !== null);
+	const categorizingMany = $derived(pendingBulkCategorize !== null);
 	function rowBusy(row: Row) {
 		if (rowApprovals.has(row._id)) return true;
 		if (pendingBulkCategorize?.has(row._id)) return true;
@@ -356,7 +358,6 @@
 	]);
 	const NOTHING_PICKED = 'nothing-picked';
 	let bulkPick = $state(NOTHING_PICKED);
-	let categorizingMany = $state(false);
 	const bulkCategoryBlocked = $derived(
 		categorizable.length === 0 ||
 			tooManyToCategorize ||
@@ -416,6 +417,7 @@
 	let announcement = $state('');
 	function announce(message: string) {
 		announcement = announcement === message ? `${message}\u00a0` : message;
+		return announcement;
 	}
 	const unselectedNote = $derived.by(() => {
 		const count = selection.leftTheList?.count;
@@ -460,7 +462,6 @@
 			: (rows.find((row) => row._id === editingSnapshot?._id) ?? editingSnapshot)
 	);
 	let rowError = $state('');
-	let approvingAll = $state(false);
 	let handedOffWaiting: Row[] | undefined;
 	let savedHandOffWaiting: Row[] | undefined;
 	function bulkApproveOverlapsBusy() {
@@ -667,16 +668,17 @@
 		const waiting = [...listed.slice(at + 1), ...listed.slice(0, at).reverse()].filter(
 			(other) => !other.approved
 		);
-		announce(`Approving ${payee}`);
+		const pendingAnnouncement = announce(`Approving ${payee}`);
 		const approved = await attempt(() => approve({ transactionId: row._id }));
 		rowApprovals.delete(row._id);
 		if (!approved.ok) {
-			if (op.isCurrent()) announcement = '';
+			if (announcement === pendingAnnouncement) announcement = '';
 			if (op.inView()) rowError = `Budge couldn't approve ${payee}. Try again.`;
 			return;
 		}
 		if (!op.owns()) {
-			if (op.isCurrent()) announcement = '';
+			if (op.inView()) announce(`Approved ${payee}`);
+			else if (announcement === pendingAnnouncement) announcement = '';
 			return;
 		}
 		undoable = {
@@ -757,7 +759,6 @@
 		if (approveAllBlocked) return;
 		const op = beginOperation();
 		const transactionIds = approving;
-		approvingAll = true;
 		pendingBulkApprove = {
 			scopeAccountId,
 			ids: transactionIds === null ? null : new Set(transactionIds)
@@ -765,7 +766,6 @@
 		const approved = await attempt(() =>
 			transactionIds === null ? approveAll(scope) : approveMany({ transactionIds })
 		);
-		approvingAll = false;
 		pendingBulkApprove = null;
 		if (!approved.ok) {
 			if (op.inView()) rowError = "Budge couldn't approve the Transactions. Try again.";
@@ -780,6 +780,15 @@
 			transactionIds: approved.value,
 			text: approvedText(approved.value.length)
 		};
+		await tick();
+		if (
+			approved.value.length > 0 &&
+			op.ownsSelection() &&
+			document.activeElement === approveAllButton &&
+			undoButton?.isConnected
+		) {
+			undoButton.focus();
+		}
 	}
 
 	function approvedText(count: number) {
@@ -792,7 +801,6 @@
 		if (choice === undefined || choice.kind === 'transfer' || bulkCategoryBlocked) return;
 		const op = beginOperation();
 		const ids = changing.map((row) => row._id);
-		categorizingMany = true;
 		pendingBulkCategorize = new Set(ids);
 		const label = labelOf(bulkChoices, option) ?? 'their Category';
 		const saved = await attempt(() =>
@@ -802,7 +810,6 @@
 				approve: approveToo
 			})
 		);
-		categorizingMany = false;
 		pendingBulkCategorize = null;
 		bulkPick = NOTHING_PICKED;
 		if (!saved.ok) {
