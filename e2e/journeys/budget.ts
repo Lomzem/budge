@@ -418,6 +418,10 @@ export const budget = {
 							page,
 							inspector.getByRole('button', { name: 'Close Groceries', exact: true })
 						);
+						await expect(inspector).toBeHidden();
+						await expect(
+							page.getByRole('button', { name: 'Groceries', exact: true })
+						).toBeFocused();
 
 						await tap(page, tableRestore);
 						await expect(assigned).toBeFocused();
@@ -438,6 +442,7 @@ export const budget = {
 							page,
 							inspector.getByRole('button', { name: 'Close Groceries', exact: true })
 						);
+						await expect(inspector).toBeHidden();
 
 						await reloadOnceSaved(page);
 						await expect(assigned).toHaveValue(typed(savedAmount));

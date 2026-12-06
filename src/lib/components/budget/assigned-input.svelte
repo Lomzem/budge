@@ -180,7 +180,7 @@
 			>Not saved</span
 		>
 		<div
-			class="flex flex-wrap justify-end gap-x-3 pointer-coarse:flex-col pointer-coarse:items-end"
+			class="flex flex-wrap justify-end gap-x-3 max-sm:px-2 pointer-coarse:flex-col pointer-coarse:items-end"
 		>
 			<button
 				type="button"
