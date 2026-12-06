@@ -486,10 +486,14 @@ export const budget = {
 				}
 			);
 			await step(
-				'an Assigned edit typed during a held inspector Move shows busy and saves on top of the Move',
+				'chained relative Assigned edits typed during a held inspector Move compose and save on top of the Move',
 				async () => {
+					const coffeeAssigned = page.getByRole('textbox', { name: 'Assigned for Coffee' });
 					const moving = await holdRequestTo(page, 'budget:moveMoney');
 					await reloadOnceSaved(page);
+					const beforeGroceries = cents(await assigned.inputValue());
+					const beforeCoffee = cents(await coffeeAssigned.inputValue());
+					const beforeReady = await ready();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
 					const inspectorAssigned = inspector.locator('dt:has-text("Assigned this month") + dd');
@@ -501,13 +505,53 @@ export const budget = {
 					await assigned.fill('+7');
 					await assigned.press('Enter');
 					await expect(assigned).toHaveAttribute('aria-busy', 'true');
-					await expect(assigned).toHaveValue('+7');
+					await expect(assigned).toHaveValue('+7.00');
+					await assigned.fill('+3');
+					await assigned.press('Enter');
+					await expect(assigned).toHaveAttribute('aria-busy', 'true');
+					await expect(assigned).toHaveValue('+10.00');
 					moving.release();
 					await expect(assigned).not.toHaveAttribute('aria-busy', 'true');
-					await expect(assigned).toHaveValue(typed(savedAmount + 1_700));
-					await expect(inspectorAssigned).toHaveText(formatCents(savedAmount + 1_700));
+					await expect(assigned).toHaveValue(typed(beforeGroceries + 1_500));
+					await expect(inspectorAssigned).toHaveText(formatCents(beforeGroceries + 1_500));
+					await expect(coffeeAssigned).toHaveValue(typed(beforeCoffee - 500));
+					await expect.poll(ready).toBe(beforeReady - 1_000);
 					await reloadOnceSaved(page);
-					await expect(assigned).toHaveValue(typed(savedAmount + 1_700));
+					await expect(assigned).toHaveValue(typed(beforeGroceries + 1_500));
+					await expect(coffeeAssigned).toHaveValue(typed(beforeCoffee - 500));
+					await expect.poll(ready).toBe(beforeReady - 1_000);
+				}
+			);
+			await step(
+				'switching months before a held Move settles still applies a queued relative Assigned edit to the post-Move amount',
+				async () => {
+					const coffeeAssigned = page.getByRole('textbox', { name: 'Assigned for Coffee' });
+					const moving = await holdRequestTo(page, 'budget:moveMoney');
+					await reloadOnceSaved(page);
+					const beforeGroceries = cents(await assigned.inputValue());
+					const beforeCoffee = cents(await coffeeAssigned.inputValue());
+					const beforeReady = await ready();
+					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+					await inspector.getByLabel('Amount').fill('5.00');
+					await inspector.getByLabel('Amount').press('Enter');
+					await moving.held;
+					await assigned.fill('+7');
+					await assigned.press('Enter');
+					await expect(assigned).toHaveValue('+7.00');
+					await page.getByRole('button', { name: 'Next month', exact: true }).click();
+					await expect(assigned).toHaveValue('0.00');
+					moving.release();
+					await expect.poll(ready).toBe(beforeReady - 700);
+					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
+					await expect(assigned).toHaveValue(typed(beforeGroceries + 1_200));
+					await expect(coffeeAssigned).toHaveValue(typed(beforeCoffee - 500));
+					await expect.poll(ready).toBe(beforeReady - 700);
+					await reloadOnceSaved(page);
+					await expect(assigned).toHaveValue(typed(beforeGroceries + 1_200));
+					await expect(coffeeAssigned).toHaveValue(typed(beforeCoffee - 500));
+					await expect.poll(ready).toBe(beforeReady - 700);
 				}
 			);
 		}

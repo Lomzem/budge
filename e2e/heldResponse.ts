@@ -299,9 +299,13 @@ function querySetChanges(frame: Frame) {
 
 export async function withholdQueryResult(page: Page, udfPath: string) {
 	const queryIds = new Set<unknown>();
+	const heldOrder: unknown[] = [];
+	const releasedIds = new Set<unknown>();
+	const receivedIds = new Set<unknown>();
 	const pathOf = new Map<unknown, unknown>();
 	const passedPaths = new Set<unknown>();
 	const waiters: { paths: string[]; resolve: () => void }[] = [];
+	const receivedWaiters: { index: number; resolve: () => void }[] = [];
 	const withheld = new Map<unknown, Modification>();
 	const chunks: string[] = [];
 	let browser: WebSocketRoute | undefined;
@@ -309,13 +313,28 @@ export async function withholdQueryResult(page: Page, udfPath: string) {
 	let withholding = true;
 	const { promise: dropped, resolve: markDropped } = Promise.withResolvers<undefined>();
 
+	const notifyWaiters = () => {
+		for (const waiter of waiters.splice(0)) {
+			if (waiter.paths.every((path) => passedPaths.has(path))) waiter.resolve();
+			else waiters.push(waiter);
+		}
+		for (const waiter of receivedWaiters.splice(0)) {
+			const id = heldOrder[waiter.index];
+			if (id !== undefined && receivedIds.has(id)) waiter.resolve();
+			else receivedWaiters.push(waiter);
+		}
+	};
+
 	await page.routeWebSocket(/\/api\/[^/]+\/sync$/, (socket) => {
 		browser = socket;
 		const server = socket.connectToServer();
 		socket.onMessage((frame) => {
 			for (const change of querySetChanges(frame)) {
 				if (change.type === 'Add') pathOf.set(change.queryId, change.udfPath);
-				if (change.type === 'Add' && change.udfPath === udfPath) queryIds.add(change.queryId);
+				if (change.type === 'Add' && change.udfPath === udfPath) {
+					queryIds.add(change.queryId);
+					heldOrder.push(change.queryId);
+				}
 				if (change.type === 'Remove' && queryIds.has(change.queryId)) markDropped(undefined);
 			}
 			server.send(frame);
@@ -330,23 +349,54 @@ export async function withholdQueryResult(page: Page, udfPath: string) {
 			lastVersion = transition.endVersion;
 			const passed: Modification[] = [];
 			for (const change of transition.modifications ?? []) {
-				if (!queryIds.has(change.queryId)) passed.push(change);
+				if (!queryIds.has(change.queryId) || releasedIds.has(change.queryId)) passed.push(change);
 				else if (change.type === 'QueryRemoved') withheld.delete(change.queryId);
-				else withheld.set(change.queryId, change);
+				else {
+					withheld.set(change.queryId, change);
+					receivedIds.add(change.queryId);
+				}
 			}
 			socket.send(JSON.stringify({ ...transition, modifications: passed }));
 			for (const change of passed) {
 				if (change.type === 'QueryUpdated') passedPaths.add(pathOf.get(change.queryId));
 			}
-			for (const waiter of waiters.splice(0)) {
-				if (waiter.paths.every((path) => passedPaths.has(path))) waiter.resolve();
-				else waiters.push(waiter);
-			}
+			notifyWaiters();
 		});
 	});
 
 	return {
 		dropped,
+		count() {
+			return heldOrder.length;
+		},
+		received(index: number): Promise<void> {
+			const id = heldOrder[index];
+			if (id !== undefined && receivedIds.has(id)) return Promise.resolve();
+			const { promise, resolve } = Promise.withResolvers<undefined>();
+			receivedWaiters.push({
+				index,
+				resolve: () => {
+					resolve(undefined);
+				}
+			});
+			return promise;
+		},
+		releaseOne(index: number) {
+			const id = heldOrder[index];
+			if (id === undefined) throw new Error(`No ${udfPath} query #${String(index)} recorded`);
+			releasedIds.add(id);
+			const change = withheld.get(id);
+			if (change === undefined) return;
+			withheld.delete(id);
+			browser?.send(
+				JSON.stringify({
+					type: 'Transition',
+					startVersion: lastVersion,
+					endVersion: lastVersion,
+					modifications: [change]
+				})
+			);
+		},
 		resultsReachBrowser(...paths: string[]): Promise<void> {
 			if (paths.every((path) => passedPaths.has(path))) return Promise.resolve();
 			const { promise, resolve } = Promise.withResolvers<undefined>();

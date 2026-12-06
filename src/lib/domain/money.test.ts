@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'vitest';
 
-import { formatCents, parseAssigned, parseCents } from './money';
+import {
+	composeAssignmentIntent,
+	formatAssignmentIntent,
+	formatCents,
+	parseAssigned,
+	parseAssignmentIntent,
+	parseCents
+} from './money';
 
 describe('parseCents', () => {
 	test.each([
@@ -68,5 +75,29 @@ describe('formatCents', () => {
 		[-45000, '−$450.00']
 	])('shows %i cents as %s', (cents, text) => {
 		expect(formatCents(cents)).toBe(text);
+	});
+});
+
+describe('assignment intent', () => {
+	test('composes chained relative and absolute intents', () => {
+		expect(parseAssignmentIntent('+7')).toEqual({ kind: 'delta', amount: 700 });
+		const plus7 = { kind: 'delta', amount: 700 } as const;
+		const plus3 = { kind: 'delta', amount: 300 } as const;
+		const set410 = { kind: 'set', amount: 41000 } as const;
+		expect(composeAssignmentIntent(plus7, plus3)).toEqual({ kind: 'delta', amount: 1000 });
+		expect(composeAssignmentIntent(set410, plus3)).toEqual({ kind: 'set', amount: 41300 });
+		expect(composeAssignmentIntent(plus7, set410)).toEqual({ kind: 'set', amount: 41000 });
+		expect(
+			composeAssignmentIntent(
+				{ kind: 'delta', amount: Number.MAX_SAFE_INTEGER },
+				{ kind: 'delta', amount: 1 }
+			)
+		).toBeUndefined();
+	});
+
+	test('formats queued intents back into editable values', () => {
+		expect(formatAssignmentIntent({ kind: 'delta', amount: 700 })).toBe('+7.00');
+		expect(formatAssignmentIntent({ kind: 'delta', amount: -300 })).toBe('−3.00');
+		expect(formatAssignmentIntent({ kind: 'set', amount: 41000 })).toBe('410.00');
 	});
 });

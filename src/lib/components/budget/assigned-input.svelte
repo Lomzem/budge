@@ -5,7 +5,12 @@
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getBudgetMonth } from '$lib/budget.svelte';
 	import { Input } from '$lib/components/ui/input';
-	import { formatCents, parseAssigned } from '$lib/domain/money';
+	import {
+		formatAssignmentIntent,
+		formatCents,
+		parseAssigned,
+		parseAssignmentIntent
+	} from '$lib/domain/money';
 
 	let {
 		amount,
@@ -44,7 +49,7 @@
 	const errorId = $props.id();
 	let field: HTMLInputElement | null = $state(null);
 
-	const read = () => draft ?? queued ?? shown(base);
+	const read = () => draft ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
 	const write = (typed: string) => {
 		draft = typed;
 	};
@@ -55,17 +60,22 @@
 
 	function settle(retry = false): number | undefined {
 		if (draft === null && !(retry && refused)) return base;
+		if (pendingMutation) {
+			if (draft === null) return undefined;
+			const intent = parseAssignmentIntent(draft);
+			if (intent === undefined || !budget.queueAssignment(month, categoryId, intent, base)) {
+				invalid = true;
+				return undefined;
+			}
+			invalid = false;
+			return base;
+		}
 		const cents = draft === null ? base : parseAssigned(draft, base);
 		if (cents === undefined) {
 			invalid = true;
 			return undefined;
 		}
 		invalid = false;
-		if (pendingMutation) {
-			if (draft === null) return undefined;
-			budget.queueAssignment(month, categoryId, draft, base);
-			return cents;
-		}
 		if (refused && cents === amount) {
 			budget.discardRefusedAssignment(month, categoryId);
 			return cents;

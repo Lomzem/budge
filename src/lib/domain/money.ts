@@ -25,13 +25,39 @@ function parseCentsSum(text: string): number | undefined {
 	return total;
 }
 
-export function parseAssigned(text: string, saved: number): number | undefined {
+export type AssignmentIntent = { kind: 'set'; amount: number } | { kind: 'delta'; amount: number };
+
+export function parseAssignmentIntent(text: string): AssignmentIntent | undefined {
 	const trimmed = text.trim();
 	const relative = /^[+\-−]/.test(trimmed);
 	const cents = parseCentsSum(relative ? `0${trimmed}` : trimmed);
 	if (cents === undefined) return undefined;
-	const total = relative ? saved + cents : cents;
+	return relative ? { kind: 'delta', amount: cents } : { kind: 'set', amount: cents };
+}
+
+export function applyAssignmentIntent(intent: AssignmentIntent, saved: number): number | undefined {
+	const total = intent.kind === 'delta' ? saved + intent.amount : intent.amount;
 	return Number.isSafeInteger(total) ? total : undefined;
+}
+
+export function composeAssignmentIntent(
+	prior: AssignmentIntent | undefined,
+	next: AssignmentIntent
+): AssignmentIntent | undefined {
+	if (prior === undefined || next.kind === 'set') return next;
+	const amount = prior.amount + next.amount;
+	if (!Number.isSafeInteger(amount)) return undefined;
+	return { kind: prior.kind, amount };
+}
+
+export function formatAssignmentIntent(intent: AssignmentIntent): string {
+	const plain = formatCents(intent.amount).replace('$', '');
+	return intent.kind === 'delta' && intent.amount >= 0 ? `+${plain}` : plain;
+}
+
+export function parseAssigned(text: string, saved: number): number | undefined {
+	const intent = parseAssignmentIntent(text);
+	return intent === undefined ? undefined : applyAssignmentIntent(intent, saved);
 }
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });

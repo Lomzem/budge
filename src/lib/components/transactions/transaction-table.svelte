@@ -243,7 +243,7 @@
 	const rowApprovals = new SvelteMap<Id<'transactions'>, Id<'accounts'>>();
 	const pendingTransferLookups = new SvelteMap<
 		Id<'transactions'>,
-		{ count: number; accountId: Id<'accounts'>; approved: boolean }
+		{ pick: number; accountId: Id<'accounts'>; approved: boolean }
 	>();
 	let pendingBulkApprove = $state<{
 		scopeAccountId: Id<'accounts'> | undefined;
@@ -589,23 +589,15 @@
 	const categoryPickerOf = (row: Row | undefined) =>
 		row === undefined ? undefined : shownOf(`[data-category="${row._id}"]`);
 
-	function adjustTransferLookup(row: Row, delta: 1 | -1) {
-		const next = (pendingTransferLookups.get(row._id)?.count ?? 0) + delta;
-		if (next <= 0) pendingTransferLookups.delete(row._id);
-		else {
-			pendingTransferLookups.set(row._id, {
-				count: next,
-				accountId: row.accountId,
-				approved: row.approved
-			});
-		}
-	}
-
-	async function linksAnImport(row: Row, option: string) {
+	async function linksAnImport(row: Row, option: string, pick: number) {
 		const choice = rowChoiceFor(option);
 		if (choice?.kind !== 'transfer' || row.bankRows.length === 0) return false;
 		if (row.transfer?.accountId === choice.accountId) return false;
-		adjustTransferLookup(row, 1);
+		pendingTransferLookups.set(row._id, {
+			pick,
+			accountId: row.accountId,
+			approved: row.approved
+		});
 		const found = await attempt(() =>
 			convex.query(api.transactions.transferCandidates, {
 				transferAccountId: choice.accountId,
@@ -613,7 +605,7 @@
 				amount: row.amount
 			})
 		);
-		adjustTransferLookup(row, -1);
+		if (pendingTransferLookups.get(row._id)?.pick === pick) pendingTransferLookups.delete(row._id);
 		return !found.ok || found.value.length > 0;
 	}
 
@@ -648,12 +640,13 @@
 		retireUndoOf(row._id);
 		const pick = (latestPick.get(row._id) ?? 0) + 1;
 		latestPick.set(row._id, pick);
+		pendingTransferLookups.delete(row._id);
 		picked.set(row._id, option);
 		const at = listed.findIndex((other) => other._id === row._id);
 		const waiting = [...listed.slice(at + 1), ...listed.slice(0, at).reverse()].filter(
 			(other) => !other.approved
 		);
-		const handOff = await linksAnImport(row, option);
+		const handOff = await linksAnImport(row, option, pick);
 		if (latestPick.get(row._id) !== pick) return;
 		if (handOff) {
 			picked.delete(row._id);

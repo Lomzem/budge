@@ -1,13 +1,17 @@
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
-import { useMutation, useQuery, type UseQueryReturn } from 'convex-svelte';
-import { createContext } from 'svelte';
+import { useConvexClient, useMutation, useQuery, type UseQueryReturn } from 'convex-svelte';
+import { createContext, untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { attempt } from '$lib/attempt';
 import { addMonths, localToday, monthOf } from '$lib/domain/dates';
-import { parseAssigned } from '$lib/domain/money';
+import {
+	applyAssignmentIntent,
+	composeAssignmentIntent,
+	type AssignmentIntent
+} from '$lib/domain/money';
 
 export type BudgetView = FunctionReturnType<typeof api.budget.month>;
 
@@ -16,15 +20,10 @@ interface AssignmentEdit {
 	status: 'saving' | 'refused';
 }
 
-interface QueuedAssignment {
-	draft: string;
-	fallback: number;
-}
-
 export class BudgetMonth {
 	readonly #assignmentEdits = new SvelteMap<string, AssignmentEdit>();
 	readonly #pendingBudgetMutations = new SvelteMap<string, number>();
-	readonly #queuedAssignments = new SvelteMap<string, QueuedAssignment>();
+	readonly #queuedAssignments = new SvelteMap<string, AssignmentIntent>();
 	readonly hasRefusedAssignmentEdits = $derived.by(() => {
 		const view = this.shown;
 		return (
@@ -38,6 +37,7 @@ export class BudgetMonth {
 	month = $state('');
 
 	today = $state(localToday());
+	readonly #client = useConvexClient();
 	readonly #query: UseQueryReturn<typeof api.budget.month>;
 	readonly #setAssigned = useMutation(api.budget.setAssigned);
 	readonly #moveMoney = useMutation(api.budget.moveMoney);
@@ -78,6 +78,17 @@ export class BudgetMonth {
 				clearInterval(timer);
 			};
 		});
+		$effect(() => {
+			const view = this.view;
+			if (view === undefined) return;
+			untrack(() => {
+				const prefix = `${view.month}:`;
+				for (const key of [...this.#queuedAssignments.keys()]) {
+					if (!key.startsWith(prefix)) continue;
+					this.#flushQueued(view.month, key.slice(prefix.length) as Id<'categories'>, key);
+				}
+			});
+		});
 	}
 
 	previous() {
@@ -116,28 +127,43 @@ export class BudgetMonth {
 	}
 
 	queuedAssignment(month: string, categoryId: Id<'categories'>) {
-		return this.#queuedAssignments.get(this.#key(month, categoryId))?.draft;
+		return this.#queuedAssignments.get(this.#key(month, categoryId));
 	}
 
-	queueAssignment(month: string, categoryId: Id<'categories'>, draft: string, fallback: number) {
+	queueAssignment(
+		month: string,
+		categoryId: Id<'categories'>,
+		intent: AssignmentIntent,
+		fallback: number
+	) {
 		if (!this.hasPendingBudgetMutation(month, categoryId)) {
-			const next = parseAssigned(draft, fallback);
-			if (next !== undefined) void this.setAssigned(month, categoryId, next);
-			return;
+			const current = this.#savedAssigned(month, categoryId) ?? fallback;
+			const next = applyAssignmentIntent(intent, current);
+			if (next === undefined) return false;
+			void this.setAssigned(month, categoryId, next);
+			return true;
 		}
-		this.#queuedAssignments.set(this.#key(month, categoryId), { draft, fallback });
+		const key = this.#key(month, categoryId);
+		const composed = composeAssignmentIntent(this.#queuedAssignments.get(key), intent);
+		if (composed === undefined) return false;
+		this.#queuedAssignments.set(key, composed);
+		return true;
 	}
 
 	cancelQueuedAssignment(month: string, categoryId: Id<'categories'>) {
 		this.#queuedAssignments.delete(this.#key(month, categoryId));
 	}
 
-	#savedAssigned(month: string, categoryId: Id<'categories'>) {
-		const view = this.shown;
-		if (view?.month !== month) return undefined;
+	#assignedIn(view: BudgetView | undefined, categoryId: Id<'categories'>) {
+		if (view === undefined) return undefined;
 		return [...view.groups.flatMap((group) => group.categories), ...view.hidden].find(
 			(category) => category.id === categoryId
 		)?.assigned;
+	}
+
+	#savedAssigned(month: string, categoryId: Id<'categories'>) {
+		const view = this.view;
+		return view?.month === month ? this.#assignedIn(view, categoryId) : undefined;
 	}
 
 	discardRefusedAssignment(month: string, categoryId: Id<'categories'>) {
@@ -164,17 +190,63 @@ export class BudgetMonth {
 		}
 	}
 
+	#resolveAmount(queued: AssignmentIntent, current: number | undefined) {
+		if (queued.kind === 'set') return queued.amount;
+		return current === undefined ? undefined : applyAssignmentIntent(queued, current);
+	}
+
+	#applyQueued(
+		month: string,
+		categoryId: Id<'categories'>,
+		key: string,
+		queued: AssignmentIntent,
+		current: number | undefined
+	) {
+		const next = this.#resolveAmount(queued, current);
+		if (next === undefined) return;
+		const stillRefused = this.#assignmentEdits.get(key)?.status === 'refused';
+		if (current !== undefined && stillRefused && next === current) {
+			this.#assignmentEdits.delete(key);
+			return;
+		}
+		if (current === undefined || next !== current || stillRefused) {
+			void this.setAssigned(month, categoryId, next);
+		}
+	}
+
+	async #resolveOffMonthQueued(month: string, categoryId: Id<'categories'>, key: string) {
+		this.#adjustPending([key], 1);
+		const found = await attempt(() =>
+			this.#client.query(api.budget.month, { month, today: this.today })
+		);
+		this.#adjustPending([key], -1);
+		if (this.hasPendingBudgetMutation(month, categoryId)) return;
+		const latest = this.#queuedAssignments.get(key);
+		if (latest === undefined) return;
+		if (!found.ok) {
+			if (this.#savedAssigned(month, categoryId) !== undefined || latest.kind === 'set') {
+				this.#flushQueued(month, categoryId, key);
+			}
+			return;
+		}
+		this.#queuedAssignments.delete(key);
+		const current =
+			this.#savedAssigned(month, categoryId) ?? this.#assignedIn(found.value, categoryId);
+		if (current === undefined && latest.kind === 'delta') return;
+		this.#applyQueued(month, categoryId, key, latest, current);
+	}
+
 	#flushQueued(month: string, categoryId: Id<'categories'>, key: string) {
 		if (this.hasPendingBudgetMutation(month, categoryId)) return;
 		const queued = this.#queuedAssignments.get(key);
 		if (queued === undefined) return;
+		const current = this.#savedAssigned(month, categoryId);
+		if (queued.kind === 'delta' && current === undefined) {
+			void this.#resolveOffMonthQueued(month, categoryId, key);
+			return;
+		}
 		this.#queuedAssignments.delete(key);
-		const current = this.#savedAssigned(month, categoryId) ?? queued.fallback;
-		const next = parseAssigned(queued.draft, current);
-		if (next === undefined) return;
-		const stillRefused = this.#assignmentEdits.get(key)?.status === 'refused';
-		if (stillRefused && next === current) this.#assignmentEdits.delete(key);
-		else if (next !== current || stillRefused) void this.setAssigned(month, categoryId, next);
+		this.#applyQueued(month, categoryId, key, queued, current);
 	}
 
 	#clearPriorRefusals(entries: readonly { key: string; prior: AssignmentEdit | undefined }[]) {

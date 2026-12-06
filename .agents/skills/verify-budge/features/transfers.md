@@ -18,7 +18,7 @@ Move money between Accounts as one linked pair, and link an already imported opp
 ### Journeys
 
 - `transfers/pair`: a Transfer appears in both Accounts and deleting one side deletes both (`transfer-pair`).
-- `transfers/import-link`: a Transfer from an import links the other import (`transfer-import`).
+- `transfers/import-link`: a Transfer from an import links the other import, and overlapping Transfer lookups hand off the latest pick in either completion order (`transfer-import`).
 
 ### Manual recipes
 
