@@ -554,7 +554,11 @@ export const transactions = {
 			await step(
 				'a refused row approval permits unrelated work, guards a repeated key press, and leaves the newer Undo available',
 				async () => {
-					const refusal = await failFirstCallTo(page, 'transactions:approve');
+					const refusal = await failFirstCallTo(
+						page,
+						'transactions:approve',
+						'transactions:unapprove'
+					);
 					await reloadOnceSaved(page);
 					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
 					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
@@ -589,7 +593,20 @@ export const transactions = {
 						"Budge couldn't approve SAMPLE BOOKSHOP 0193. Try again."
 					);
 					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
-					await page.getByRole('button', { name: 'Undo', exact: true }).click();
+					const undo = page.getByRole('button', { name: 'Undo', exact: true });
+					await undo.click();
+					await refusal.called('transactions:unapprove');
+					const unrelatedCategory = page
+						.getByRole('button', { name: /Category of Sample Utility Co on / })
+						.first();
+					await choose(unrelatedCategory, 'Coffee');
+					await expect(unrelatedCategory).toHaveAccessibleName(/^Coffee, /);
+					refusal.failWithServerError('transactions:unapprove');
+					await expect(page.getByRole('alert')).toHaveText(
+						"Budge couldn't undo the approvals. Try again."
+					);
+					await expect(undo).toBeVisible();
+					await undo.click();
 					await expect(hardware).toBeVisible();
 					await expect(approveAll).toHaveText(label ?? '');
 				}

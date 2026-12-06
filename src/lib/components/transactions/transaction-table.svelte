@@ -282,7 +282,6 @@
 		const revision = ++undoRevision;
 		let from = selection.mark();
 		const typedSearch = filterValues.search;
-		const isCurrent = () => !destroyed && revision === undoRevision;
 		const inView = () =>
 			!destroyed && from.scope === scopeKey && filterValues.search === typedSearch;
 		const ownsSelection = () => inView() && selection.owns(from);
@@ -292,7 +291,6 @@
 				return from.scope;
 			},
 			typedSearch: typedSearch.trim(),
-			isCurrent,
 			inView,
 			ownsSelection,
 			claimUndo(next: Undoable) {
@@ -301,6 +299,13 @@
 				}
 				claimedUndoRevision = revision;
 				undoable = next;
+				return true;
+			},
+			restoreUndo(entry: Undoable) {
+				if (destroyed || revision <= claimedUndoRevision || isRetired(entry, revision)) {
+					return false;
+				}
+				undoable ??= entry;
 				return true;
 			},
 			ownsUndo: () => ownsContext() && claimedUndoRevision === revision && undoable !== null,
@@ -931,8 +936,7 @@
 			return [...putBack, ...(kept > 0 ? [keptText(entry.label, kept, back)] : [])].join(' ');
 		});
 		if (!restored.ok) {
-			if (op.isCurrent()) undoable ??= entry;
-			if (op.inView()) {
+			if (op.restoreUndo(entry) && op.inView()) {
 				rowError =
 					entry.kind === 'approved'
 						? "Budge couldn't undo the approvals. Try again."
