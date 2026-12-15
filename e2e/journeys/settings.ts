@@ -139,7 +139,8 @@ export const settings = {
 					.getByRole('navigation', { name: 'Sections', exact: true })
 					.getByRole('link', { name: /^Transactions/ })
 					.click();
-				await page.getByRole('main').getByRole('button', { name: 'Add Account' }).click();
+				await page.getByRole('button', { name: 'Transactions actions' }).click();
+				await page.getByRole('menuitem', { name: 'Add Account' }).click();
 				const dialog = page.getByRole('dialog', { name: 'Add Account' });
 				await dialog.getByLabel('Name').fill('Start Card');
 				await dialog.getByRole('radio', { name: 'Credit card' }).check();

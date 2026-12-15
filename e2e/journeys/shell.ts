@@ -121,7 +121,7 @@ export const shell = {
 						await expectNothingPastTheRightEdge(page);
 					}
 					await tabs.getByRole('link', { name: /^Transactions/ }).click();
-					await page.getByText('Your Accounts').click();
+					await page.getByRole('button', { name: 'Switch Account, Transactions' }).click();
 					await page
 						.getByRole('navigation', { name: 'Accounts' })
 						.getByRole('link', { name: /^Checking/ })
@@ -226,7 +226,7 @@ export const shell = {
 
 			await step('the Checking register loads in place and scrolls to its end', async () => {
 				await page.goto('/transactions');
-				await page.getByText('Your Accounts').click();
+				await page.getByRole('button', { name: 'Switch Account, Transactions' }).click();
 				await page
 					.getByRole('navigation', { name: 'Accounts' })
 					.getByRole('link', { name: /^Checking/ })
