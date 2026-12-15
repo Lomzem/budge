@@ -154,6 +154,27 @@ export const budget = {
 					await expect.poll(readyToAssign).toBe(settled);
 				}
 			);
+			await step(
+				'erase the saved negative amount and subtract $100 with the touch bar',
+				async () => {
+					const stop = await useATouchScreen(page);
+					try {
+						await assigned.focus();
+						await assigned.press('End');
+						for (let i = 0; i < '−20.00'.length; i++) await assigned.press('Backspace');
+						await expect(assigned).toHaveValue('');
+						await tap(page, page.getByRole('button', { name: 'Subtract', exact: true }));
+						await page.keyboard.insertText('100');
+						await expect(assigned).toHaveValue('−100');
+						await expect(page.getByText('= −$120.00', { exact: true })).toBeVisible();
+						await assigned.blur();
+						await reloadOnceSaved(page);
+						await expect(assigned).toHaveValue('−120.00');
+					} finally {
+						await stop();
+					}
+				}
+			);
 		}
 	},
 	'assign-back': {
@@ -202,6 +223,9 @@ export const budget = {
 				saving.release();
 			});
 
+			const move = 'budget:moveMoney';
+			const save = 'budget:setAssigned';
+			const writes = await failFirstCallTo(page, move, save);
 			await step(
 				'Groceries keeps the old amount and row position, after a reload too',
 				async () => {
@@ -214,6 +238,58 @@ export const budget = {
 					await expect.poll(readyToAssign).toBe(before.readyToAssign);
 				}
 			);
+			const stop = await useATouchScreen(page);
+			const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+			async function replaceDuringMove(text: string) {
+				await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+				await inspector.getByRole('button', { name: 'Move money' }).click();
+				await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+				await inspector.getByLabel('Amount').fill('5.00');
+				await inspector.getByLabel('Amount').press('Enter');
+				await writes.called(move);
+				await assigned.fill('+20');
+				await assigned.blur();
+				await expect(assigned).toHaveValue('+20.00');
+				await assigned.focus();
+				await assigned.pressSequentially(text);
+				await expect(assigned).toHaveValue(text);
+				writes.forward(move);
+				await expect(inspector.getByRole('status')).toHaveText(
+					'Moved $5.00 from Coffee to Groceries.'
+				);
+				await expect(assigned).toBeFocused();
+				await expect(assigned).not.toHaveAttribute('aria-busy', 'true');
+				await expect(assigned).toHaveValue(text);
+				expect(writes.callsTo(save)).toBe(0);
+			}
+			try {
+				await step(
+					'abandon a replacement of queued +20 with 50 after the Move settles',
+					async () => {
+						await replaceDuringMove('50');
+						await assigned.press('Escape');
+						await expect(assigned).toHaveValue(typed(cents(before.assigned) + 500));
+						await reloadOnceSaved(page);
+						await expect(assigned).toHaveValue(typed(cents(before.assigned) + 500));
+						await expect.poll(readyToAssign).toBe(before.readyToAssign);
+					}
+				);
+				await step('preview and save queued +20 and the new +3 once after the Move', async () => {
+					writes.failNext(move);
+					await replaceDuringMove('+3');
+					const total = cents(before.assigned) + 1000 + 2300;
+					await expect(page.getByText(`= ${formatCents(total)}`, { exact: true })).toBeVisible();
+					await assigned.blur();
+					await writes.called(save);
+					writes.forward(save);
+					await reloadOnceSaved(page);
+					expect(writes.callsTo(save)).toBe(1);
+					await expect(assigned).toHaveValue(typed(total));
+					await expect.poll(readyToAssign).toBe(before.readyToAssign - 2300);
+				});
+			} finally {
+				await stop();
+			}
 		}
 	},
 	'assign-relative': {

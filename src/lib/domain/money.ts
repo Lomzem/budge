@@ -48,13 +48,16 @@ function beginsWithSavedAmount(text: string, saved: number | undefined) {
 export function parseAssignmentIntent(
 	text: string,
 	saved?: number,
-	absolute?: boolean
+	absolute?: boolean,
+	prior?: AssignmentIntent
 ): AssignmentIntent | undefined {
 	const trimmed = text.trim();
 	const relative = /^[+−-]/.test(trimmed) && !(absolute ?? beginsWithSavedAmount(trimmed, saved));
 	const cents = parseCentsSum(relative ? `0${trimmed}` : trimmed);
 	if (cents === undefined) return undefined;
-	return relative ? { kind: 'delta', amount: cents } : { kind: 'set', amount: cents };
+	return relative
+		? composeAssignmentIntent(prior, { kind: 'delta', amount: cents })
+		: { kind: 'set', amount: cents };
 }
 
 export function applyAssignmentIntent(intent: AssignmentIntent, saved: number): number | undefined {
@@ -78,8 +81,13 @@ export function formatAssignmentIntent(intent: AssignmentIntent): string {
 	return intent.amount < 0 ? `0${plain}` : plain;
 }
 
-export function parseAssigned(text: string, saved: number, absolute?: boolean): number | undefined {
-	const intent = parseAssignmentIntent(text, saved, absolute);
+export function parseAssigned(
+	text: string,
+	saved: number,
+	absolute?: boolean,
+	prior?: AssignmentIntent
+): number | undefined {
+	const intent = parseAssignmentIntent(text, saved, absolute, prior);
 	return intent === undefined ? undefined : applyAssignmentIntent(intent, saved);
 }
 

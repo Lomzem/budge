@@ -7,6 +7,7 @@
 	import NumericAccessoryBar from '$lib/components/numeric-accessory-bar.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import {
+		type AssignmentIntent,
 		formatAssignmentIntent,
 		formatCents,
 		insertOperator,
@@ -43,6 +44,7 @@
 		text: string;
 		absolute?: boolean | undefined;
 		pendingBase?: string | undefined;
+		prior?: AssignmentIntent | undefined;
 	} | null = $state(null);
 	let focused = $state(false);
 	let invalid = $state(false);
@@ -60,8 +62,12 @@
 
 	const read = () =>
 		draft?.text ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
-	const write = (typed: string) => {
-		draft = { ...draft, text: typed };
+	const write = (text: string) => {
+		const prior = draft === null ? queued : draft.prior;
+		if (text === '') draft = { text };
+		else if (prior) draft = /^[+−-]/.test(text.trimStart()) ? { text, prior } : { text };
+		else draft = { ...draft, text };
+		if (queued !== undefined) budget.cancelQueuedAssignment(month, categoryId);
 	};
 
 	const expression = $derived.by(() => {
@@ -69,18 +75,22 @@
 		const { text, pendingBase } = draft;
 		if (pendingBase && text.startsWith(pendingBase)) {
 			const suffix = text.slice(pendingBase.length);
-			if (/^[+−-]/.test(suffix)) return { text: suffix, absolute: false };
+			if (/^[+−-]/.test(suffix)) return { text: suffix, absolute: false, prior: undefined };
 		}
 		return draft;
 	});
-	const preview = $derived.by(() => {
-		if (!expression || pending || !/[+−-]/.test(expression.text)) return undefined;
-		return parseAssigned(expression.text, base, expression.absolute);
-	});
+	const result = $derived(
+		expression === null
+			? base
+			: parseAssigned(expression.text, base, expression.absolute, expression.prior)
+	);
+	const preview = $derived(
+		!pending && expression && /[+−-]/.test(expression.text) ? result : undefined
+	);
 
 	function beginEdit(target: HTMLInputElement, replace: boolean) {
 		if (replace) {
-			if (draft) draft = { text: target.value };
+			if (draft) draft = { text: target.value, prior: draft.prior };
 			return;
 		}
 		if (draft !== null) return;
@@ -89,7 +99,6 @@
 			pendingBase: pendingMutation && queued === undefined ? target.value : undefined,
 			absolute: queued === undefined ? base < 0 : queued.kind === 'set'
 		};
-		if (queued !== undefined) budget.cancelQueuedAssignment(month, categoryId);
 	}
 
 	async function operator(op: Operator) {
@@ -133,7 +142,12 @@
 		if (expression === null && !(retry && refused)) return base;
 		if (pending) {
 			if (expression === null) return undefined;
-			const intent = parseAssignmentIntent(expression.text, base, expression.absolute);
+			const intent = parseAssignmentIntent(
+				expression.text,
+				base,
+				expression.absolute,
+				expression.prior
+			);
 			if (intent === undefined || !budget.queueAssignment(month, categoryId, intent, base)) {
 				invalid = true;
 				return undefined;
@@ -141,8 +155,7 @@
 			invalid = false;
 			return base;
 		}
-		const cents =
-			expression === null ? base : parseAssigned(expression.text, base, expression.absolute);
+		const cents = result;
 		if (cents === undefined) {
 			invalid = true;
 			return undefined;
