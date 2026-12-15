@@ -50,7 +50,7 @@
 	"plaid/stop-and-bring-back": 4500,
 	"plaid/superseded-sync": 3600,
 	"plaid/sync-waiting": 8500,
-	"reconciliation/difference": 7500,
+	"reconciliation/difference": 9500,
 	"reconciliation/failed-preview": 3350,
 	"search/filters": 12350,
 	"search/phone": 7500,
@@ -79,6 +79,6 @@
 	"transactions/select-categorize": 10750,
 	"transactions/select-categorize-late": 16600,
 	"transfers/import-link": 8700,
-	"transfers/pair": 6600,
+	"transfers/pair": 13700,
 	"transfers/review-import": 8650
 }
