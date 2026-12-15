@@ -361,7 +361,7 @@
 	<p role="status" class="text-muted-foreground">Loading…</p>
 {:else}
 	<div class="flex flex-col gap-1 max-sm:-mt-3 sm:gap-6">
-		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-0 sm:gap-y-4">
+		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-1 sm:gap-y-4">
 			<div class="flex w-full flex-col gap-1 sm:w-auto">
 				<h1 class="text-2xl font-bold tracking-tight max-sm:sr-only">Budget</h1>
 				<div class="-mx-2 flex items-center justify-between sm:mr-0 sm:gap-1">

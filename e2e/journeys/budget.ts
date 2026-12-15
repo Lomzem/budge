@@ -1013,6 +1013,37 @@ export const budget = {
 						await skipThenNextThenBack((next) => tap(page, next));
 					}
 				);
+				await step(
+					'the month controls and Add menu each have 44 px of clear space for taps',
+					async () => {
+						await tap(page, picker);
+						await tap(page, page.getByRole('button', { name: 'Next year' }));
+						const september = `September ${String(monthOf(12).getFullYear())}`;
+						await tap(page, page.getByRole('button', { name: september, exact: true }));
+						await expect(picker).toHaveAccessibleName(`${september}, choose a month`);
+						await expect(picker).toBeFocused();
+
+						for (const control of [
+							page.getByRole('button', { name: 'Previous month', exact: true }),
+							picker,
+							page.getByRole('button', { name: 'Next month', exact: true }),
+							page.getByRole('button', { name: 'Add Category or Group', exact: true })
+						]) {
+							const misses = await control.evaluate((button) => {
+								const { x, y, width, height } = button.getBoundingClientRect();
+								const cx = x + width / 2;
+								const cy = y + height / 2;
+								const pixels = Array.from({ length: 44 }, (_, i) => i - 21.5);
+								return pixels.filter(
+									(offset) =>
+										!button.contains(document.elementFromPoint(cx + offset, cy)) ||
+										!button.contains(document.elementFromPoint(cx, cy + offset))
+								);
+							});
+							expect(misses, String(control)).toEqual([]);
+						}
+					}
+				);
 			} finally {
 				if (stopTouching) {
 					await page.goto('about:blank');
