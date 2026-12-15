@@ -332,7 +332,7 @@ test('linking requires the owner to remove the imported split first and leaves n
 	expect(await rows(savings)).toMatchObject([{ _id: toSavings._id, splits, transfer: null }]);
 	expect(await rows(checking)).toMatchObject([{ _id: fromChecking._id, transfer: null }]);
 
-	await owner.mutation(api.transactions.update, edit);
+	await owner.mutation(api.transactions.update, { ...edit, expectedSplits: splits });
 	await link();
 
 	expect(await rows(savings)).toMatchObject([

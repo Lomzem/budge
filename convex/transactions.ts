@@ -28,6 +28,7 @@ import {
 	payeeNameOf,
 	requireUnlocked,
 	saveTransaction,
+	type SplitInput,
 	splitLinesOf,
 	transferCandidatesOf,
 	transferReplacement
@@ -448,16 +449,48 @@ export const create = mutation({
 	}
 });
 
+async function matchesSavedSplit(
+	ctx: QueryCtx,
+	transaction: Doc<'transactions'>,
+	expected: readonly SplitInput[] | undefined
+) {
+	if (transaction.split !== true) return expected === undefined;
+	if (expected === undefined) return false;
+	const saved = await splitLinesOf(ctx, transaction._id);
+	return (
+		saved.length === expected.length &&
+		saved.every((line, index) => {
+			const original = expected[index];
+			return (
+				original?.categoryId === line.categoryId &&
+				original.amount === line.amount &&
+				original.memo === (line.memo ?? '')
+			);
+		})
+	);
+}
+
 export const update = mutation({
 	args: {
 		transactionId: v.id('transactions'),
 		replaceTransfer: v.optional(transferReplacement),
+		expectedSplits: transactionInput.splits,
 		...transactionInput
 	},
 	returns: v.null(),
-	handler: async (ctx, { transactionId, replaceTransfer, rememberCategory = false, ...input }) => {
+	handler: async (
+		ctx,
+		{ transactionId, replaceTransfer, expectedSplits, rememberCategory = false, ...input }
+	) => {
 		await requireOwner(ctx);
-		await saveTransaction(ctx, await requireTransaction(ctx, transactionId), input, {
+		const transaction = await requireTransaction(ctx, transactionId);
+		if (!(await matchesSavedSplit(ctx, transaction, expectedSplits))) {
+			throw publicError(
+				'INVALID_INPUT',
+				'The split lines changed. Close and reopen this Transaction to review it before saving.'
+			);
+		}
+		await saveTransaction(ctx, transaction, input, {
 			rememberCategory,
 			replaceTransfer
 		});

@@ -463,7 +463,11 @@ describe('a Transfer and file imports', () => {
 		).toBe('INVALID_INPUT');
 		expect(
 			await publicErrorCode(
-				owner.mutation(api.transactions.update, { ...edit, transferAccountId: checking })
+				owner.mutation(api.transactions.update, {
+					...edit,
+					expectedSplits: splits,
+					transferAccountId: checking
+				})
 			)
 		).toBe('INVALID_INPUT');
 		expect(await rows(savings)).toMatchObject([{ splits }]);

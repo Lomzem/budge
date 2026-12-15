@@ -157,8 +157,8 @@
 	const transfer = $derived(shown.transfer);
 	const blankLines = $derived(draft.lines.filter((line) => line.amount.trim() === ''));
 	function replacementDescription(row: Row, fields: Fields) {
-		if (row.splits && !fields.splits) {
-			return `Saving removes all ${String(row.splits.length)} split lines and their memos.`;
+		if (draft.originalSplits && !fields.splits) {
+			return `Saving removes all ${String(draft.originalSplits.length)} split lines and their memos.`;
 		}
 		const other = row.transfer;
 		if (
@@ -374,7 +374,11 @@
 		}
 		const { fields } = payload;
 		if (!transaction) return saveFields(then, fields);
-		const edit = { transactionId: transaction._id, ...fields };
+		const edit = {
+			transactionId: transaction._id,
+			...fields,
+			...(draft.originalSplits && { expectedSplits: draft.originalSplits })
+		};
 		const description = replacementDescription(transaction, fields);
 		if (description) {
 			const replaceTransfer = transferToReplace(transaction);

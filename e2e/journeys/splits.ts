@@ -284,6 +284,66 @@ export const splits = {
 					await expect(editing.getByRole('button', { name: 'Add memo to line 3' })).toBeVisible();
 				}
 			);
+			await step(
+				'a confirmation for two lines cannot remove a third line saved in another tab',
+				async () => {
+					const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+					const category = editing.getByLabel('Category or Transfer');
+					const save = editing.getByRole('button', { name: 'Save', exact: true });
+					await editing.getByRole('button', { name: 'Remove line 3' }).click();
+					await choose(category, 'Groceries');
+					await save.click();
+					const remove = page.getByRole('alertdialog', { name: 'Remove these split lines?' });
+					await expect(remove).toContainText('2 split lines and their memos');
+
+					const other = await page.context().newPage();
+					try {
+						await other.goto('/');
+						await openAccount(other, 'Card');
+						await other.getByRole('searchbox', { name: 'Search' }).fill('Warehouse');
+						await other.getByRole('button', { name: /^Sample Warehouse Club/ }).click();
+						const editor = other.getByRole('dialog');
+						await editor.getByLabel('Line 1 amount').fill('50.15');
+						await editor.getByRole('button', { name: 'Add line' }).click();
+						await choose(editor.getByLabel('Line 3 Category'), 'Coffee');
+						await editor.getByLabel('Line 3 amount').fill('4');
+						await editor.getByRole('button', { name: 'Add memo to line 3' }).click();
+						await editor.getByLabel('Line 3 memo').fill('Espresso');
+						await editor.getByRole('button', { name: 'Save', exact: true }).click();
+						await expect(editor).toBeHidden();
+					} finally {
+						await other.close();
+					}
+
+					const confirm = remove.getByRole('button', { name: 'Save' });
+					await expect(remove).toContainText('2 split lines and their memos');
+					await confirm.click();
+					await expect(editing.getByRole('alert')).toContainText('split lines changed');
+					await save.click();
+					await expect(remove).toContainText('2 split lines and their memos');
+					await remove.getByRole('button', { name: 'Keep editing' }).click();
+					await page.keyboard.press('Escape');
+					await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+					await expect(editing).toBeHidden();
+					await reloadOnceSaved(page);
+					await page.getByRole('searchbox', { name: 'Search' }).fill('Warehouse');
+					const warehouse = page.getByRole('button', { name: /^Sample Warehouse Club/ });
+					await warehouse.click();
+					await expect(editing.getByLabel('Line 1 amount')).toHaveValue('50.15');
+					await expect(editing.getByLabel('Line 2 memo')).toHaveValue('Birthday present');
+					await expect(editing.getByLabel('Line 3 Category')).toHaveText('Coffee');
+					await expect(editing.getByLabel('Line 3 amount')).toHaveValue('4.00');
+					await expect(editing.getByLabel('Line 3 memo')).toHaveValue('Espresso');
+					await choose(category, 'Groceries');
+					await save.click();
+					await expect(remove).toContainText('3 split lines and their memos');
+					await confirm.click();
+					await expect(editing).toBeHidden();
+					await warehouse.click();
+					await expect(category).toHaveText('Groceries');
+					await expect(editing.getByLabel('Line 1 amount')).toHaveCount(0);
+				}
+			);
 		}
 	}
 } satisfies Record<string, Journey>;

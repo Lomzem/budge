@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import { splitLinesOf } from './lib/transactions';
 import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
@@ -98,21 +99,32 @@ test.each([1, 2, 3, 4, 5])(
 				const transactionId = rand.pick(live);
 				const change = entry();
 				const current = await t.run((ctx) => ctx.db.get('transactions', transactionId));
-				if ('transferAccountId' in change && current?.split) {
+				let expectedSplits = current?.split
+					? (await t.run((ctx) => splitLinesOf(ctx, transactionId))).map(
+							({ categoryId, amount, memo }) => ({
+								categoryId,
+								amount,
+								memo: memo ?? ''
+							})
+						)
+					: undefined;
+				if ('transferAccountId' in change && expectedSplits) {
 					expect(
 						await publicErrorCode(
-							owner.mutation(api.transactions.update, { transactionId, ...change })
+							owner.mutation(api.transactions.update, { transactionId, expectedSplits, ...change })
 						)
 					).toBe('INVALID_INPUT');
 					const { accountId, date, amount, payee, memo } = change;
 					await owner.mutation(api.transactions.update, {
 						transactionId,
+						expectedSplits,
 						accountId,
 						date,
 						amount,
 						payee,
 						memo
 					});
+					expectedSplits = undefined;
 				}
 				const otherId = current?.transferTransactionId;
 				const other =
@@ -125,6 +137,7 @@ test.each([1, 2, 3, 4, 5])(
 				await owner.mutation(api.transactions.update, {
 					transactionId,
 					...change,
+					...(expectedSplits ? { expectedSplits } : {}),
 					...(replaceTransfer ? { replaceTransfer } : {})
 				});
 			} else {

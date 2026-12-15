@@ -44,6 +44,7 @@ export interface Draft {
 	amount: string;
 	memo: string;
 	readonly lines: Line[];
+	readonly originalSplits: Fields['splits'];
 	readonly choice: Choice;
 	readonly picked: boolean;
 	remember: boolean;
@@ -177,6 +178,7 @@ export function openDraft(start: {
 			amount: '',
 			memo: '',
 			lines: [],
+			originalSplits: undefined,
 			choice: { kind: 'uncategorized' },
 			picked: false,
 			remember: true,
@@ -186,11 +188,16 @@ export function openDraft(start: {
 		};
 	}
 	const sign = saved.amount < 0 ? -1 : 1;
-	const lines = (saved.splits ?? []).map((line, key) => ({
+	const originalSplits = saved.splits?.map(({ categoryId, amount, memo }) => ({
+		categoryId,
+		amount,
+		memo: memo ?? ''
+	}));
+	const lines = (originalSplits ?? []).map((line, key) => ({
 		key,
 		categoryId: line.categoryId,
 		amount: formatCents(sign * line.amount).replace('$', ''),
-		memo: line.memo ?? ''
+		memo: line.memo
 	}));
 	return {
 		accountId: saved.accountId,
@@ -200,6 +207,7 @@ export function openDraft(start: {
 		amount: shownSize(saved.amount),
 		memo: saved.memo ?? '',
 		lines,
+		originalSplits,
 		choice: choiceOf(saved),
 		picked: false,
 		remember: true,
