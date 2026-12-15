@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { findCheckout, requireInstalled } from '../scripts/local/checkout';
 import { loadCredentials, testUserProblem } from '../scripts/local/credentials';
 import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/local/env-file';
+import { portInUse } from '../scripts/local/processes';
 import { redact } from '../scripts/local/redaction';
 import { withTestBackend } from '../scripts/local/test-backend';
 import { partition, readPassed } from './shards';
@@ -127,6 +128,10 @@ async function main() {
 					E2E_OWN_PREVIEW: '1',
 					E2E_PREVIEW_PORT: String(worker.ports.preview)
 				};
+				if (await portInUse(worker.ports.preview))
+					throw new Error(
+						`Preview port ${testEnv.E2E_PREVIEW_PORT} is in use before Playwright launch.`
+					);
 				if (!journeys) {
 					await run('tests', [...playwright, ...args], testEnv);
 					return [];
