@@ -2,7 +2,8 @@ import medians from './median-ms.json';
 
 const durations: Readonly<Record<string, number>> = medians;
 
-export function partition(names: string[], shard: number, count = 10) {
+export function partition(names: string[], shard: number, workerPartition?: { workers: number }) {
+	const count = workerPartition?.workers ?? 10;
 	const bins = Array.from({ length: count }, () => ({ names: [] as string[], time: 0 }));
 	if (
 		!Number.isInteger(shard) ||
@@ -26,7 +27,7 @@ export function partition(names: string[], shard: number, count = 10) {
 		lightest.names.push(name);
 		lightest.time += weight(name);
 	}
-	if (count === 2 || count === 3) bins.sort((a, b) => b.time - a.time);
+	if (workerPartition) bins.sort((a, b) => b.time - a.time);
 	const selected = bins[shard - 1]?.names;
 	if (!selected?.length) throw new Error('Empty journey shard.');
 	return selected;

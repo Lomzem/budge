@@ -9,16 +9,18 @@ test('all ten shards cover exactly the discovered journeys, including new names'
 	expect(shards.map((list) => list.length).sort()).toEqual([2, 2, 2, 2, 2, 2, 2, 2, 2, 3]);
 });
 
-test.each([2, 3])(
+test.each([2, 3, 4])(
 	'each shard assigns every journey once, heaviest first, across %i workers',
-	(count) => {
+	(workers) => {
 		const durations = new Map(Object.entries(medians));
 		const time = (group: string[]) =>
 			group.reduce((ms, name) => ms + (durations.get(name) ?? 0), 0);
 		const assigned: string[] = [];
 		for (let id = 1; id <= 10; id++) {
 			const names = partition([...durations.keys()], id);
-			const groups = Array.from({ length: count }, (_, i) => partition(names, i + 1, count));
+			const groups = Array.from({ length: workers }, (_, i) =>
+				partition(names, i + 1, { workers })
+			);
 			const times = groups.map(time);
 			expect(Math.min(...times)).toBeGreaterThan(0);
 			expect(times).toEqual(times.toSorted((a, b) => b - a));

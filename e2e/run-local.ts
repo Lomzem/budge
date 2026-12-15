@@ -139,7 +139,7 @@ async function main() {
 					await run('tests', [...playwright, ...args], testEnv);
 					return [];
 				}
-				const assigned = partition(journeys.selected, index + 1, workers.length);
+				const assigned = partition(journeys.selected, index + 1, { workers: workers.length });
 				await run(
 					name + '-tests',
 					[...playwright, reporter, '--grep', ' (?:' + assigned.join('|') + ') '],
