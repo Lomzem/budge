@@ -21,11 +21,20 @@ test.each(['build', 'install'])(
 	}
 );
 
-function checkFailure(step: string, failure: string, expectedStarts: number) {
+test('a different instance on the secondary port receives no environment or functions', () => {
+	checkFailure('build', 'bun fail.js', 2, 'wrong');
+});
+
+function checkFailure(
+	step: string,
+	failure: string,
+	expectedStarts: number,
+	identity: 'match' | 'wrong' = 'match'
+) {
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
 	const cwd = fakeCheckout({
-		'.gitignore': 'node_modules/\ntmp/\n',
+		'.gitignore': 'node_modules/\ntmp/\nrequests\n',
 		'package.json': JSON.stringify({ scripts: { build } }),
 		'fail.js': `
 			import { readFileSync } from 'node:fs';
@@ -45,25 +54,73 @@ function checkFailure(step: string, failure: string, expectedStarts: number) {
 		`,
 		'node_modules/convex/package.json': '{}',
 		'node_modules/convex/bin/main.js': `
-			import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
-			if (process.argv[2] !== 'dev') process.exit(0);
+			import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+			import { createServer } from 'node:http';
+			import { join } from 'node:path';
+			if (process.argv[2] !== 'dev') {
+				if (process.argv[2] === 'env')
+					appendFileSync(process.env.REQUESTS, process.cwd() + ' environment\\n');
+				if (process.argv.includes('--push'))
+					appendFileSync(process.env.REQUESTS, process.cwd() + ' functions\\n');
+				process.exit(0);
+			}
+			const backendVersion = 'precompiled-2026-09-15-4e9b83a';
+			const cache = join(process.env.HOME, '.cache/convex/binaries', backendVersion);
+			mkdirSync(cache, { recursive: true });
+			copyFileSync('node_modules/convex/bin/convex-local-backend', join(cache, 'convex-local-backend'));
 			const cloud = Number(process.argv[process.argv.indexOf('--local-cloud-port') + 1]);
 			appendFileSync(process.env.STARTS, [process.ppid, cloud, process.cwd(), process.env.HOME].join('\\t') + '\\n');
 			mkdirSync('.convex/local/default', { recursive: true });
 			writeFileSync('.convex/local/default/config.json', JSON.stringify({
-				deploymentName: 'anonymous-test', ports: { cloud }, adminKey: 'invented'
+				deploymentName: 'anonymous-test', backendVersion, ports: { cloud }, adminKey: 'invented'
 			}));
 			writeFileSync('.env.local', 'CONVEX_DEPLOYMENT=anonymous:anonymous-test\\nPUBLIC_CONVEX_URL=http://127.0.0.1:' + cloud);
+			createServer((request, response) => {
+				response.statusCode = request.url === '/version' ? 200 : 404;
+				response.end(backendVersion);
+			}).listen(cloud, '127.0.0.1');
 			console.log('Convex functions ready');
+			setTimeout(() => process.exit(1), 10000);
+		`,
+		'node_modules/convex/bin/convex-local-backend': `#!/usr/bin/env bun
+			import { appendFileSync } from 'node:fs';
+			import { createServer } from 'node:http';
+			function flag(name) {
+				const index = process.argv.indexOf(name);
+				if (index < 0 || !process.argv[index + 1]) process.exit(1);
+				return process.argv[index + 1];
+			}
+			const instance = flag('--instance-name');
+			flag('--instance-secret');
+			if (process.argv[2] === 'keygen' && process.argv[3] === 'admin-key') {
+				console.log(instance + '|invented');
+				process.exit(0);
+			}
+			const cloud = Number(flag('--port'));
+			appendFileSync(process.env.STARTS, [process.pid, cloud, process.cwd(), process.env.HOME].join('\\t') + '\\n');
+			createServer((request, response) => {
+				if (request.url !== '/instance_name') {
+					response.statusCode = 404;
+					return response.end();
+				}
+				appendFileSync(process.env.REQUESTS, process.cwd() + ' identity\\n');
+				response.end(process.env.IDENTITY === 'wrong' ? 'anonymous-other' : instance);
+			}).listen(cloud, '127.0.0.1');
 			setTimeout(() => process.exit(1), 10000);
 		`,
 		'tmp/starts': '',
 		'run.js': `
-			globalThis.fetch = async () => Response.json({ email_addresses: [{ email_address: 'test@example.invalid' }] });
+			const realFetch = globalThis.fetch;
+			globalThis.fetch = async (url, options) => {
+				if (new URL(url).origin === 'https://api.clerk.com')
+					return Response.json({ email_addresses: [{ email_address: 'test@example.invalid' }] });
+				return realFetch(url, options);
+			};
 			await import('./e2e/run-local.ts');
 		`
 	});
 	chmodSync(join(cwd, 'node_modules/.bin/playwright'), 0o700);
+	chmodSync(join(cwd, 'node_modules/convex/bin/convex-local-backend'), 0o700);
 	for (const path of ['scripts/local', 'e2e/run-local.ts', 'e2e/shards.ts', 'e2e/median-ms.json'])
 		cpSync(path, join(cwd, path), { recursive: true });
 	const tmp = join(cwd, 'tmp');
@@ -77,6 +134,8 @@ function checkFailure(step: string, failure: string, expectedStarts: number) {
 			E2E_SHARD: '10',
 			TMPDIR: tmp,
 			STARTS: join(tmp, 'starts'),
+			REQUESTS: join(cwd, 'requests'),
+			IDENTITY: identity,
 			GITHUB_OUTPUT: join(tmp, 'results'),
 			PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_' + Buffer.from('example.invalid$').toString('base64'),
 			CLERK_SECRET_KEY: 'sk_test_invented',
@@ -107,4 +166,11 @@ function checkFailure(step: string, failure: string, expectedStarts: number) {
 	for (const field of ['pid', 'cloud', 'dir', 'home'] as const)
 		expect(new Set(starts.map((start) => start[field])).size).toBe(expectedStarts);
 	expect(readdirSync(tmp)).toEqual(['starts']);
+	const secondaryDir = starts[1]?.dir;
+	if (secondaryDir) {
+		const requests = readFileSync(join(cwd, 'requests'), 'utf8').trim().split('\n');
+		expect(requests).toContain(secondaryDir + ' identity');
+		for (const action of ['environment', 'functions'])
+			expect(requests.includes(secondaryDir + ' ' + action), action).toBe(identity === 'match');
+	}
 }

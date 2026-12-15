@@ -40,7 +40,7 @@ export function anonymousConvexEnv(): NodeJS.ProcessEnv {
 	return { ...inheritedEnvWithoutDeploymentSettings(), CONVEX_AGENT_MODE: 'anonymous' };
 }
 
-interface TestRuntime {
+export interface TestRuntime {
 	home: string | undefined;
 	ensureOpen: () => void;
 	track: (child: ChildProcess) => void;
@@ -234,12 +234,7 @@ export async function waitForAnonymousBackend(
 	if (deployment === undefined) throw new Error('the anonymous backend did not start');
 	stillRunning();
 
-	const variables = [
-		...(test ? [`BUDGE_TEST_ORIGIN=${deployment.url}`] : []),
-		`CLERK_JWT_ISSUER_DOMAIN=${credentials.CLERK_JWT_ISSUER_DOMAIN}`,
-		`BUDGE_OWNER_SUBJECT=${credentials.E2E_CLERK_USER_ID}`
-	].join('\n');
-	const code = await runConvex(deployment, dir, ['env', 'set', '--force'], variables, test);
+	const code = await setBackendEnvironment(deployment, dir, credentials, test);
 	stillRunning();
 	if (code !== 0) {
 		throw new Error('setting the backend env vars failed');
@@ -255,4 +250,18 @@ export async function waitForAnonymousBackend(
 		250
 	);
 	return deployment;
+}
+
+export function setBackendEnvironment(
+	deployment: LocalDeployment,
+	dir: string,
+	credentials: Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>,
+	test?: TestRuntime
+) {
+	const variables = [
+		...(test ? [`BUDGE_TEST_ORIGIN=${deployment.url}`] : []),
+		`CLERK_JWT_ISSUER_DOMAIN=${credentials.CLERK_JWT_ISSUER_DOMAIN}`,
+		`BUDGE_OWNER_SUBJECT=${credentials.E2E_CLERK_USER_ID}`
+	].join('\n');
+	return runConvex(deployment, dir, ['env', 'set', '--force'], variables, test);
 }

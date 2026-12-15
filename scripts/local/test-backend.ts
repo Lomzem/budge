@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runLocalCommand, spawnAnonymousBackend, waitForAnonymousBackend } from './backend';
@@ -7,6 +7,7 @@ import { copyCheckout } from './checkout';
 import type { Credentials } from './credentials';
 import { claimE2EPorts } from './e2e-ports';
 import { processGroupAlive, stopProcessGroup } from './processes';
+import { startSecondaryBackend } from './secondary-backend';
 
 type Identity = Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>;
 type PortClaim = Awaited<ReturnType<typeof claimE2EPorts>>;
@@ -50,6 +51,7 @@ export async function withTestBackend(
 	process.on('SIGTERM', interrupt);
 	try {
 		async function start(first?: TestBackend): Promise<TestBackend> {
+			if (first) await first.ready;
 			ensureOpen();
 			const dir = mkdtempSync(join(tmpdir(), 'budge-' + purpose + '-'));
 			dirs.push(dir);
@@ -66,19 +68,20 @@ export async function withTestBackend(
 			if (purpose === 'capacity')
 				copyFileSync(join(dir, 'scripts/capacity/harness.js'), join(dir, 'convex/capacity.js'));
 			const home = purpose === 'shard' ? join(dir, '.local-app') : undefined;
-			if (first && home) {
-				const cache = join(first.dir, '.local-app', '.cache', 'convex');
-				if (existsSync(cache)) cpSync(cache, join(home, '.cache', 'convex'), { recursive: true });
-			}
 			const claim = await claimE2EPorts(dir, first ? Object.values(first.ports) : []);
 			claims.push(claim);
 			const { ports } = claim;
 			ensureOpen();
-			const logPath = join(dir, 'convex.log');
-			const backend = spawnAnonymousBackend(dir, logPath, ports, home);
-			track(backend);
 			const runtime = { home, ensureOpen, track };
-			const ready = waitForAnonymousBackend(backend, dir, logPath, ports, identity, runtime);
+			let ready: TestBackend['ready'];
+			if (first) {
+				ready = startSecondaryBackend(first.dir, dir, ports, identity, runtime);
+			} else {
+				const logPath = join(dir, 'convex.log');
+				const backend = spawnAnonymousBackend(dir, logPath, ports, home);
+				track(backend);
+				ready = waitForAnonymousBackend(backend, dir, logPath, ports, identity, runtime);
+			}
 			function execute(command: string[], env: NodeJS.ProcessEnv) {
 				return runLocalCommand(dir, command, env, runtime);
 			}
