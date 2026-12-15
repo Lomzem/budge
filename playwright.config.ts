@@ -16,10 +16,10 @@ export default defineConfig({
 
 	fullyParallel: true,
 	workers: 1,
-	use: { timezoneId: journeyTimeZone },
+	use: { timezoneId: journeyTimeZone, baseURL: `http://localhost:${String(port)}` },
 	reporter: process.env.CI ? 'github' : 'list',
 	webServer: {
-		command: `bun run build && bun scripts/local/preview.ts ${String(port)}`,
+		command: `${process.env.E2E_PREBUILT === '1' ? '' : 'bun run build && '}bun scripts/local/preview.ts ${String(port)}`,
 		port,
 		reuseExistingServer: !process.env.CI && process.env.E2E_OWN_PREVIEW !== '1'
 	}

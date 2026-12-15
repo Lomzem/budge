@@ -1,21 +1,14 @@
-import {
-	cpSync,
-	mkdirSync,
-	writeFileSync,
-	symlinkSync,
-	existsSync,
-	rmSync,
-	appendFileSync,
-	readFileSync
-} from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConvexHttpClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
 import { findCheckout, git } from '../local/checkout.ts';
-import { requireLocalAnonymousDeployment } from '../local/deployment.ts';
-import { loadCredentials } from '../local/credentials.ts';
-import { emptyEveryTable } from '../app/reset.ts';
-import { runConvex } from '../local/backend.ts';
+import {
+	requireNoDeploymentOverrides,
+	requireLocalAnonymousDeployment
+} from '../local/deployment.ts';
+import { withTestBackend } from '../local/test-backend.ts';
+import { resetTestData, setupWrite } from '../local/test-data.ts';
 import { writeReport } from './report.js';
 import { capacityPassed, limits } from './limits.ts';
 import { loadavg, cpus, freemem } from 'node:os';
@@ -26,18 +19,26 @@ import { BULK_CATEGORIZE_LIMIT } from '../../src/lib/domain/bulkCategorize.ts';
 const checkMode = process.argv[2] === '--check';
 const started = performance.now();
 
-const { checkout, mainCheckout } = findCheckout();
-const deployment = requireLocalAnonymousDeployment(checkout, 'measure capacity');
-const originalEnv = readFileSync(join(checkout, '.env.local'));
-const credentials = loadCredentials(mainCheckout);
+const lane = checkMode ? process.argv[3] : undefined;
+if (
+	checkMode &&
+	(process.argv.length > 4 ||
+		(lane !== undefined && !['qfx', 'csv', 'cutover-bulk'].includes(lane)))
+)
+	throw new Error('Unknown capacity lane');
+const { checkout } = findCheckout();
+requireNoDeploymentOverrides(checkout, 'measure capacity');
+if (existsSync(join(checkout, '.env.local')))
+	requireLocalAnonymousDeployment(checkout, 'measure capacity');
+const identity = {
+	E2E_CLERK_USER_ID: 'user_capacity',
+	CLERK_JWT_ISSUER_DOMAIN: 'https://capacity.invalid'
+};
 const out = join(checkout, 'test-results/capacity', new Date().toISOString().replaceAll(':', '-'));
 mkdirSync(out, { recursive: true });
-const runtime = join(checkout, '.local-app/capacity-runtime');
-const client = new ConvexHttpClient(deployment.url, { logger: false });
-client.setAdminAuth(deployment.adminKey, {
-	subject: credentials.E2E_CLERK_USER_ID,
-	issuer: credentials.CLERK_JWT_ISSUER_DOMAIN
-});
+let runtime;
+let deployment;
+let client;
 const records = [];
 let cursor = 0;
 
@@ -53,6 +54,7 @@ async function call(name, args = {}, query = false) {
 async function logs() {
 	const response = await fetch(`${deployment.url}/api/stream_udf_execution?cursor=${cursor}`, {
 		headers: { Authorization: `Convex ${deployment.adminKey}` },
+		redirect: 'error',
 		signal: AbortSignal.timeout(60000)
 	});
 	if (!response.ok) throw new Error(`metrics HTTP ${response.status}`);
@@ -61,32 +63,17 @@ async function logs() {
 	return body.entries;
 }
 
-async function deployHarness() {
-	rmSync(runtime, { recursive: true, force: true });
-	mkdirSync(runtime, { recursive: true });
-	cpSync(join(checkout, 'convex'), join(runtime, 'convex'), { recursive: true });
-	symlinkSync(join(checkout, 'src'), join(runtime, 'src'), 'dir');
-	symlinkSync(join(checkout, 'node_modules'), join(runtime, 'node_modules'), 'dir');
-	cpSync(join(checkout, 'package.json'), join(runtime, 'package.json'));
-	cpSync(new URL('harness.js', import.meta.url), join(runtime, 'convex/capacity.js'));
-	const code = await runConvex(deployment, runtime, [
-		'dev',
-		'--once',
-		'--typecheck',
-		'disable',
-		'--codegen',
-		'disable'
-	]);
-	if (code !== 0) throw new Error(`harness deploy exit ${code}`);
+function setup(name, args) {
+	return setupWrite(() => call(name, args));
 }
 
 async function seed(count, history, diverse = false) {
-	await emptyEveryTable(checkout, deployment);
-	const ids = await call('initialize');
+	await resetTestData(runtime, deployment.url);
+	const ids = await setup('initialize');
 	const size = history ? count : 1000;
 	for (let start = 0; start < size; start += 100) {
 		const batch = Math.min(100, size - start);
-		const receipt = await call('prepare', {
+		const receipt = await setup('prepare', {
 			...ids,
 			start,
 			count: batch,
@@ -116,7 +103,7 @@ async function measured(name, args, scenario, count, run, query = false) {
 	const completion = entries.findLast(
 		(entry) => entry.identifier === `capacity.js:${name}` || entry.identifier === `capacity:${name}`
 	);
-	if (!completion || completion.cachedResult)
+	if (completion?.cachedResult !== false)
 		throw new Error(
 			`missing uncached ${name} receipt: ${entries.map((e) => e.identifier).join(',')}`
 		);
@@ -131,7 +118,7 @@ async function measured(name, args, scenario, count, run, query = false) {
 			count,
 			run,
 			function: name,
-			error,
+			failed: Boolean(error),
 			metrics: result?.metrics,
 			duration: completion.executionTime
 		})
@@ -189,7 +176,7 @@ async function importTrial(source, count, run, phase, diverse = false) {
 
 async function rebuildTrial(count, run) {
 	await seed(count, true);
-	await call('rebuild');
+	await setup('rebuild');
 	const record = await measured('rebuild', {}, 'history', count, run);
 	if (!record.error) {
 		const totals = await call('totals', {}, true);
@@ -233,16 +220,16 @@ function cutoverShapes() {
 }
 
 async function seedCutover(shape) {
-	await emptyEveryTable(checkout, deployment);
-	await call('cutoverBase', { accounts: shape.accounts });
+	await resetTestData(runtime, deployment.url);
+	await setup('cutoverBase', { accounts: shape.accounts });
 	for (let start = 0; start < shape.assignments; start += 1000)
-		await call('cutoverAssignments', {
+		await setup('cutoverAssignments', {
 			start,
 			count: Math.min(1000, shape.assignments - start)
 		});
 	const history = shape.transferPairs + shape.others;
 	for (let start = 0; start < history; start += 50)
-		await call('cutoverHistory', {
+		await setup('cutoverHistory', {
 			start,
 			count: Math.min(50, history - start),
 			transferPairs: shape.transferPairs,
@@ -250,10 +237,10 @@ async function seedCutover(shape) {
 			bankRows: shape.bankRows,
 			others: shape.others
 		});
-	await call('rebuild');
+	await setup('rebuild');
 	const rebuilt = (await call('totals', {}, true)).rows;
 	for (let start = 0; start < shape.totals - rebuilt; start += 1000)
-		await call('cutoverTotalsFill', {
+		await setup('cutoverTotalsFill', {
 			start,
 			count: Math.min(1000, shape.totals - rebuilt - start)
 		});
@@ -309,11 +296,11 @@ async function cutoverCapacity(runs) {
 }
 
 async function bulkTrial(count, run) {
-	await emptyEveryTable(checkout, deployment);
-	const { accountId, categoryId } = await call('initialize');
-	const bulkCategoryId = await call('bulkBase', { categoryId });
+	await resetTestData(runtime, deployment.url);
+	const { accountId, categoryId } = await setup('initialize');
+	const bulkCategoryId = await setup('bulkBase', { categoryId });
 	for (let start = 0; start < count; start += 100) {
-		await call('bulkRows', {
+		await setup('bulkRows', {
 			accountId,
 			categoryId,
 			start,
@@ -321,7 +308,7 @@ async function bulkTrial(count, run) {
 		});
 		await new Promise((resolve) => setTimeout(resolve, 250));
 	}
-	await call('rebuild');
+	await setup('rebuild');
 	const transactionIds = await call('bulkIds', {}, true);
 	const seeded = await call('bulkState', { categoryId: bulkCategoryId }, true);
 	const expectedSeed = { inCategory: 0, unapproved: count, totalsInCategory: 0 };
@@ -414,35 +401,39 @@ function diverseDate(i) {
 }
 
 async function checkCapacity() {
+	const expected = [];
 	for (const source of ['qfx', 'csv']) {
+		if (lane !== undefined && lane !== source) continue;
 		for (const diverse of [false, true]) {
-			for (let run = 1; run <= 3; run++)
+			for (let run = 1; run <= 3; run++) {
+				const scenario = diverse ? source + '-diverse' : source;
+				expected.push([scenario, run, 'preview'], [scenario, run, 'commit']);
 				await importTrial(source, MAX_FILE_ROWS, run, 'workflow', diverse);
+			}
 		}
 	}
+	let cutover;
+	let bulk;
+	if (lane === undefined || lane === 'cutover-bulk') {
+		for (const shape of ['startingBalances', 'splitLines'])
+			for (const operation of ['cutoverPreview', 'cutoverApply', 'cutoverUndo'])
+				expected.push(['cutover-' + shape, 1, operation]);
+		expected.push(['bulk-categorize', 1, 'bulkCategorize'], ['bulk-categorize', 1, 'bulkUndo']);
+		cutover = await cutoverCapacity(1);
+		bulk = await bulkCapacity(BULK_CATEGORIZE_LIMIT, 1);
+	}
+	const actual = records.map((row) => [row.scenario, row.run, row.function]);
+	if (JSON.stringify(actual) !== JSON.stringify(expected))
+		throw new Error('Incomplete capacity receipts');
 	const passed = capacityPassed(records);
 	if (!passed) {
-		console.error(
-			'Import capacity contract failed; reduce MAX_FILE_ROWS or reduce measured preview/commit work.'
-		);
-		process.exitCode = 1;
-	}
-	const cutover = await cutoverCapacity(1);
-	if (!cutover.passed) {
-		console.error(
-			'Later cutover capacity contract failed; reduce LATER_CUTOVER_READS or reduce measured preview/apply/undo work.'
-		);
-		process.exitCode = 1;
-	}
-	const bulk = await bulkCapacity(BULK_CATEGORIZE_LIMIT, 1);
-	if (!bulk.passed) {
-		console.error(
-			'Bulk categorize capacity contract failed; reduce BULK_CATEGORIZE_LIMIT or reduce measured categorize/undo work.'
-		);
+		console.error('Capacity contract failed.');
 		process.exitCode = 1;
 	}
 	return {
-		passed: passed && cutover.passed && bulk.passed,
+		passed,
+		lane,
+		receipts: actual.length,
 		maxFileRows: MAX_FILE_ROWS,
 		cutover,
 		bulk,
@@ -465,16 +456,26 @@ if (
 	throw new Error(
 		`usage: bun run capacity [qfx|csv|history|bulk COUNT | cutover]; imports admit at most ${MAX_FILE_ROWS} rows, bulk categorize at most ${BULK_CATEGORIZE_LIMIT}`
 	);
-save('manifest.json', {
-	limits,
-	sourceHead: git(checkout, 'rev-parse', 'HEAD').trim(),
-	decision: checkMode
-		? 'Admitted MAX_FILE_ROWS preview and commit below full limits, three fresh runs at dense and diverse dates'
-		: 'Every measured transaction resource strictly below 50%, three fresh runs',
-	backendVersion: await (await fetch(`${deployment.url}/version`)).text()
-});
-try {
-	await deployHarness();
+await withTestBackend(checkout, 'capacity', identity, async ({ dir, ready }) => {
+	runtime = dir;
+	deployment = await ready;
+	client = new ConvexHttpClient(deployment.url, {
+		logger: false,
+		fetch: (url, options) => fetch(url, { ...options, redirect: 'error' })
+	});
+	client.setAdminAuth(deployment.adminKey, {
+		subject: identity.E2E_CLERK_USER_ID,
+		issuer: identity.CLERK_JWT_ISSUER_DOMAIN
+	});
+	save('manifest.json', {
+		limits,
+		sourceHead: git(checkout, 'rev-parse', 'HEAD').trim(),
+		decision: checkMode
+			? 'Admitted MAX_FILE_ROWS preview and commit below full limits, three fresh runs at dense and diverse dates'
+			: 'Every measured transaction resource strictly below 50%, three fresh runs',
+		backendVersion: await (await fetch(`${deployment.url}/version`, { redirect: 'error' })).text()
+	});
+
 	const summary = {};
 	if (checkMode) summary.check = await checkCapacity();
 	else if (scenario === 'cutover') summary.cutover = await cutoverCapacity(3);
@@ -493,33 +494,7 @@ try {
 		join(out, 'table.md'),
 		`\n## Summary\n\n\`\`\`json\n${JSON.stringify(summary, null, 2)}\n\`\`\`\n`
 	);
+	if (lane && summary.check.passed && process.env.GITHUB_OUTPUT)
+		appendFileSync(process.env.GITHUB_OUTPUT, lane + '=' + summary.check.receipts + '\n');
 	console.log(JSON.stringify(summary));
-} finally {
-	try {
-		const code = await runConvex(deployment, checkout, [
-			'dev',
-			'--once',
-			'--typecheck',
-			'disable',
-			'--codegen',
-			'disable'
-		]).catch((cause) => {
-			console.error(`restoring original functions failed: ${cause}`);
-			return 1;
-		});
-		if (code !== 0) {
-			console.error(`restoring original functions exit ${code}`);
-			process.exitCode = 1;
-		}
-		try {
-			writeFileSync(join(checkout, '.env.local'), originalEnv, { mode: 0o600 });
-		} finally {
-			save('restore.json', {
-				exitCode: code,
-				originalEnvRestored: readFileSync(join(checkout, '.env.local')).equals(originalEnv)
-			});
-		}
-	} finally {
-		if (existsSync(runtime)) rmSync(runtime, { recursive: true, force: true });
-	}
-}
+});

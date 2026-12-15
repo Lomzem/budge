@@ -16,11 +16,12 @@ export function sleep(milliseconds: number) {
 export async function waitFor(
 	what: string,
 	seconds: number,
-	ready: () => boolean | Promise<boolean>
+	ready: () => boolean | Promise<boolean>,
+	intervalMs = 1000
 ) {
-	for (let elapsed = 0; elapsed < seconds; elapsed++) {
+	for (let elapsed = 0; elapsed < seconds * 1000; elapsed += intervalMs) {
 		if (await ready()) return;
-		await sleep(1000);
+		await sleep(intervalMs);
 	}
 	throw new Error(`timed out waiting for ${what}`);
 }

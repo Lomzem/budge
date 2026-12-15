@@ -162,7 +162,8 @@ export async function waitForAnonymousBackend(
 	dir: string,
 	logPath: string,
 	ports: BackendPorts,
-	credentials: Credentials
+	credentials: Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>,
+	disposable = false
 ) {
 	let backendExited = false;
 	void exitCode(backend).then(() => {
@@ -173,14 +174,20 @@ export async function waitForAnonymousBackend(
 	};
 
 	let deployment: LocalDeployment | undefined;
-	await waitFor('the anonymous backend', 180, async () => {
-		stillRunning();
-		deployment = servedDeployment(dir, ports);
-		return deployment !== undefined && (await reachable(`${deployment.url}/version`));
-	});
+	await waitFor(
+		'the anonymous backend',
+		180,
+		async () => {
+			stillRunning();
+			deployment = servedDeployment(dir, ports);
+			return deployment !== undefined && (await reachable(`${deployment.url}/version`));
+		},
+		250
+	);
 	if (deployment === undefined) throw new Error('the anonymous backend did not start');
 
 	const variables = [
+		...(disposable ? [`BUDGE_TEST_ORIGIN=${deployment.url}`] : []),
 		`CLERK_JWT_ISSUER_DOMAIN=${credentials.CLERK_JWT_ISSUER_DOMAIN}`,
 		`BUDGE_OWNER_SUBJECT=${credentials.E2E_CLERK_USER_ID}`
 	].join('\n');
@@ -188,9 +195,14 @@ export async function waitForAnonymousBackend(
 		throw new Error('setting the backend env vars failed');
 	}
 	repushAfterEnvVarsChange(dir);
-	await waitFor('Convex functions', 120, () => {
-		stillRunning();
-		return readFileSync(logPath, 'utf8').includes('Convex functions ready');
-	});
+	await waitFor(
+		'Convex functions',
+		120,
+		() => {
+			stillRunning();
+			return readFileSync(logPath, 'utf8').includes('Convex functions ready');
+		},
+		250
+	);
 	return deployment;
 }

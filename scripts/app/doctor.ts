@@ -8,6 +8,7 @@ import {
 	CREDENTIALS,
 	developmentInstanceProblems,
 	findCredentials,
+	testUserProblem,
 	missingCredentials,
 	type Credentials
 } from '../local/credentials';
@@ -75,26 +76,6 @@ function usableCredentials(found: Partial<Credentials>): Credentials | undefined
 	if (missingCredentials(found).length > 0) return undefined;
 	const complete = found as Credentials;
 	return developmentInstanceProblems(complete).length === 0 ? complete : undefined;
-}
-
-async function testUserProblem(found: Partial<Credentials>): Promise<Problem> {
-	const credentials = usableCredentials(found);
-	if (credentials === undefined) return 'needs every Clerk variable, with development keys';
-	const response = await fetch(
-		`https://api.clerk.com/v1/users/${encodeURIComponent(credentials.E2E_CLERK_USER_ID)}`,
-		{
-			headers: { Authorization: `Bearer ${credentials.CLERK_SECRET_KEY}` },
-			signal: AbortSignal.timeout(10_000)
-		}
-	).catch(() => undefined);
-	if (response === undefined) return 'the Clerk API did not answer';
-	if (!response.ok)
-		return `the Clerk API answered ${String(response.status)} for E2E_CLERK_USER_ID`;
-	const user = (await response.json()) as { email_addresses?: { email_address?: string }[] };
-	const emails = (user.email_addresses ?? []).map((email) => email.email_address);
-	return emails.includes(credentials.E2E_CLERK_USER_EMAIL)
-		? undefined
-		: 'E2E_CLERK_USER_EMAIL is not an address of E2E_CLERK_USER_ID';
 }
 
 function checks(checkout: string, mainCheckout: string): Check[] {
