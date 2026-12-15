@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { answerInsteadOfServer, holdResponseTo } from '../heldResponse';
 import {
+	bringBack,
 	expectClearOf,
 	expectNothingPastTheRightEdge,
 	expectTapTargetHeight,
@@ -68,15 +69,6 @@ async function fakePlaidLinkOnceTheCachedPageLoaded(page: Page) {
 		route.fulfill({ contentType: 'text/javascript', body: syntheticPlaidLink })
 	);
 	return () => page.unroute(PLAID_LINK_SCRIPT);
-}
-
-async function bringBack(connection: Locator, label: string) {
-	const ignored = connection.getByRole('region', { name: 'Ignored bank Accounts' });
-	const restore = ignored.getByRole('button', { name: `Bring back ${label}` });
-	await expect(ignored).toBeVisible();
-	await expect(restore).toBeHidden();
-	await ignored.getByText('Ignored bank Accounts').click();
-	await restore.click();
 }
 
 async function openBank(page: Page) {

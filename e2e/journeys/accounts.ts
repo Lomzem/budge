@@ -3,6 +3,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { formatCents } from '../../src/lib/domain/money';
 import { holdResponseTo } from '../heldResponse';
 import {
+	bringBack,
 	cents,
 	centsIn,
 	choicesOf,
@@ -572,9 +573,7 @@ export const accounts = {
 				await expect(creditUnion.getByRole('status')).toHaveText(
 					'Stopped syncing Sample Savings Plus ending 4417. Its Transactions stay in Savings.'
 				);
-				await creditUnion
-					.getByRole('button', { name: 'Bring back Sample Savings Plus ending 4417' })
-					.click();
+				await bringBack(creditUnion, 'Sample Savings Plus ending 4417');
 				await expect(creditUnion.getByRole('status')).toHaveText(
 					'Brought back. Set it up to choose where its new transactions go.'
 				);
@@ -681,9 +680,7 @@ export const accounts = {
 			await step(
 				'brought back on the same page, it offers Set up again, and ignoring it again hides it',
 				async () => {
-					await page
-						.getByRole('button', { name: 'Bring back Sample Holiday Club ending 1180' })
-						.click();
+					await bringBack(creditUnion, 'Sample Holiday Club ending 1180');
 					await expect(held).toBeFocused();
 					await held.click();
 					const choose = page.getByRole('dialog', { name: 'Sample Holiday Club ending 1180' });

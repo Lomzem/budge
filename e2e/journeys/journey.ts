@@ -53,6 +53,15 @@ export async function openAccount(page: Page, name: string) {
 	await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
 
+export async function bringBack(connection: Locator, label: string) {
+	const ignored = connection.getByRole('region', { name: 'Ignored bank Accounts' });
+	const restore = ignored.getByRole('button', { name: `Bring back ${label}`, exact: true });
+	await expect(ignored).toBeVisible();
+	await expect(restore).toBeHidden();
+	await ignored.getByText('Ignored bank Accounts').click();
+	await restore.click();
+}
+
 export async function chooseBankFile(page: Page, name: string, csv: string) {
 	const field = page.getByRole('dialog', { name: 'Import a bank file' }).getByLabel('File');
 	await expect(field).toBeEnabled();

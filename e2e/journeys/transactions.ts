@@ -608,10 +608,12 @@ export const transactions = {
 					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
 					await expect(pending).toBeVisible();
 					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
-					const shellLink = page.getByRole('link', {
-						name: `Transactions ${String(total - 1)} Unapproved`
-					});
-					await expect(shellLink).toBeVisible();
+					const transactionsLink = (unapproved: number) =>
+						page.getByRole('link', {
+							name: `Transactions 3 bank changes ${String(unapproved)} Unapproved`,
+							exact: true
+						});
+					await expect(transactionsLink(total - 1)).toBeVisible();
 					const searchbox = page.getByRole('searchbox', { name: 'Search' });
 					await searchbox.focus();
 					refusal.failWithServerError('transactions:approve');
@@ -642,10 +644,12 @@ export const transactions = {
 					await expect(page.getByRole('alert')).toHaveText(
 						"Budge couldn't undo the approvals. Try again."
 					);
+					await expect(transactionsLink(total - 1)).toBeVisible();
 					await expect(undo).toBeVisible();
 					await undo.click();
 					await expect(hardware).toBeVisible();
 					await expect(approveAll).toHaveText(label ?? '');
+					await expect(transactionsLink(total)).toBeVisible();
 				}
 			);
 
