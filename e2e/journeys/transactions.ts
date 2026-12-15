@@ -810,7 +810,9 @@ export const transactions = {
 					await reloadOnceSaved(page);
 					await expect(approveAll).toHaveText(label ?? '');
 					await expect.poll(unapprovedRows).toEqual(waiting);
+					await expect(approveAll).toBeEnabled();
 					await approveAll.focus();
+					await expect(approveAll).toBeFocused();
 					await page.keyboard.press('Enter');
 					await expect(
 						page.getByText(`Approved ${String(total)} Transaction${total === 1 ? '' : 's'}.`)
