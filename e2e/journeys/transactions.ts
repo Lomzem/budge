@@ -479,6 +479,39 @@ export const transactions = {
 					await expect(imported).toHaveAccessibleName(/^Groceries, /);
 				}
 			);
+			await step('a refused Category or Cleared change restores the original row', async () => {
+				const failed = await failFirstCallTo(
+					page,
+					'transactions:categorize',
+					'transactions:setCleared'
+				);
+				await page.goto('/transactions');
+				const picker = page.getByRole('button', { name: /Category of SAMPLE BOOKSHOP 0193 on / });
+				const cleared = page.getByRole('checkbox', { name: /^Cleared: SAMPLE BOOKSHOP 0193,/ });
+				await expect(picker).toHaveText('Uncategorized');
+				await choose(picker, 'Coffee');
+				await failed.called('transactions:categorize');
+				await expect(picker).toHaveText('Coffee');
+				failed.failWithServerError('transactions:categorize');
+				await expect(picker).toHaveText('Uncategorized');
+				await expect(
+					page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ })
+				).toBeEnabled();
+				await expect(cleared).toBeChecked();
+				await cleared.click();
+				await failed.called('transactions:setCleared');
+				await expect(cleared).not.toBeChecked();
+				await expect(cleared).toBeDisabled();
+				failed.failWithServerError('transactions:setCleared');
+				await expect(cleared).toBeChecked();
+				await expect(page.getByRole('alert')).toContainText("couldn't change Cleared");
+				await cleared.click();
+				await expect(
+					page.getByRole('status').filter({ hasText: 'Uncleared SAMPLE BOOKSHOP 0193' })
+				).toBeVisible();
+				await reloadOnceSaved(page);
+				await expect(cleared).not.toBeChecked();
+			});
 		}
 	},
 	'approve-all-undo': {
@@ -521,6 +554,9 @@ export const transactions = {
 					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
 					await expect(pending).toBeDisabled();
 					await expect(pending).toHaveText('Approving…');
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
+					).toBeDisabled();
 					const fit = await pending.evaluate((button) => {
 						const box = button.getBoundingClientRect();
 						const container = button
@@ -1180,6 +1216,8 @@ export const transactions = {
 			const warehouse = 'SAMPLE WAREHOUSE 7701';
 			const lookalike = 'SAMPLE WAREHOUSE 7702';
 			const today = localToday();
+			const shownDate = (date: string) =>
+				formatDate(date, date.slice(0, 4) === today.slice(0, 4) ? 'day' : 'long');
 			const visits = [
 				{ date: today, amount: '61.20' },
 				{ date: addDays(today, -1), amount: '18.45' },
@@ -1259,7 +1297,7 @@ export const transactions = {
 					await expect(rowBoxes(warehouse)).toHaveCount(4);
 					await expect(rowBoxes(lookalike)).toHaveCount(1);
 					const visitRows = groupOf(warehouse).getByRole('button', { name: /edit Transaction on/ });
-					await expect(visitRows).toHaveText(visits.map(({ date }) => formatDate(date)));
+					await expect(visitRows).toHaveText(visits.map(({ date }) => shownDate(date)));
 					for (const { amount } of visits)
 						await expect(
 							groupOf(warehouse).getByRole('cell', { name: `−$${amount}`, exact: true })
@@ -1309,7 +1347,7 @@ export const transactions = {
 					await expect(groupBox(warehouse, 2)).toBeVisible();
 					await expect(
 						groupOf(warehouse).getByRole('button', { name: /edit Transaction on/ })
-					).toHaveText([visits[0], visits[2]].map((visit) => formatDate(visit?.date ?? '')));
+					).toHaveText([visits[0], visits[2]].map((visit) => shownDate(visit?.date ?? '')));
 				}
 			);
 
@@ -1341,7 +1379,10 @@ export const transactions = {
 					`at ${String(width)} px a group heads its rows with the whole Payee name, and nothing reaches past the right edge`,
 					async () => {
 						await page.setViewportSize({ width, height: 740 });
-						if ((await grouping.getAttribute('aria-pressed')) !== 'true') await grouping.click();
+						await page.getByRole('button', { name: 'Savings actions' }).click();
+						const group = page.getByRole('menuitemcheckbox', { name: 'Group by Payee' });
+						if (await group.isChecked()) await page.keyboard.press('Escape');
+						else await group.click();
 						const heading = groupOf(warehouse).getByRole('rowheader');
 						await heading.scrollIntoViewIfNeeded();
 						await expect(heading).toHaveText(new RegExp(`^${warehouse}\\s*2 shown$`));
@@ -1510,6 +1551,14 @@ export const transactions = {
 				});
 				await page.setViewportSize({ width: 320, height: 640 });
 				const table = page.locator('[data-slot="table-container"]');
+				const expectThreeRows = async () => {
+					const rows = table
+						.getByRole('row')
+						.filter({ has: page.getByRole('button', { name: /edit Transaction on/ }) });
+					const nav = page.getByRole('navigation', { name: 'Sections', exact: true });
+					expect(await page.evaluate(() => window.scrollY)).toBe(0);
+					for (let i = 0; i < 3; i++) await expectClearOf(rows.nth(i), nav);
+				};
 
 				await step(
 					'the named Card register reaches its first approval without scrolling',
@@ -1519,6 +1568,7 @@ export const transactions = {
 							approve,
 							page.getByRole('navigation', { name: 'Sections', exact: true })
 						);
+						await expectThreeRows();
 						await approve.click({ trial: true });
 						await expect(page.getByTestId('account-sync')).toHaveCount(0);
 						await expect(
@@ -1544,13 +1594,30 @@ export const transactions = {
 					}
 				);
 
-				await step('the first Transaction shows above the tab bar without scrolling', async () => {
+				await step('three Transactions show above the tab bar without scrolling', async () => {
+					await expectThreeRows();
 					await expectClearOf(
 						table.getByRole('button', { name: /edit Transaction on/ }).first(),
 						page.getByRole('navigation', { name: 'Sections', exact: true })
 					);
 				});
 
+				await step('the heading switches directly between registers', async () => {
+					for (const name of ['Savings', 'Checking', 'All Accounts']) {
+						await page.getByRole('button', { name: /^Switch Account,/ }).click();
+						await page
+							.getByRole('navigation', { name: 'Accounts', exact: true })
+							.getByRole('link', { name: new RegExp('^' + name) })
+							.click();
+						await expect(
+							page.getByRole('heading', {
+								level: 1,
+								name: name === 'All Accounts' ? 'Transactions' : name,
+								exact: true
+							})
+						).toBeVisible();
+					}
+				});
 				await step('approve it from its dialog', async () => {
 					await table.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, Unapproved/ }).click();
 					const editing = page.getByRole('dialog', { name: 'Edit Transaction' });

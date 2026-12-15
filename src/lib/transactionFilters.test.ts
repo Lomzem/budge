@@ -8,6 +8,8 @@ import {
 	filtersFromUrl,
 	noFilters,
 	offeredFilters,
+	payeesForFilter,
+	registerPage,
 	UNAPPROVED,
 	UNCATEGORIZED,
 	withDateRange
@@ -64,6 +66,21 @@ describe('offeredFilters', () => {
 		const values = filtersFromUrl(new URL(`https://budge.test/accounts${url}`));
 		const offered = offeredFilters(values, loaded);
 		expect([offered?.accountId, offered?.categoryId, offered?.payeeId]).toEqual(kept);
+	});
+
+	test('a saved Payee outside the menu stays pending until its own lookup resolves', () => {
+		const values = filtersFromUrl(new URL('https://budge.test/transactions?payee=last'));
+		const menu = [{ _id: 'first', name: 'First' }];
+		const last = { _id: 'last', name: 'Last' };
+		const available = (lookup: typeof last | null | undefined) => {
+			const choices = payeesForFilter(menu, values.payeeId, lookup);
+			return offeredFilters(values, { ...loaded, payeeIds: choices?.map((payee) => payee._id) });
+		};
+		expect(available(undefined)).toBeUndefined();
+		expect(available({ _id: 'other', name: 'Earlier lookup' })).toBeUndefined();
+		expect(available(last)?.payeeId).toBe('last');
+		expect(available(null)?.payeeId).toBe('');
+		expect(payeesForFilter(menu, values.payeeId, last)).toContainEqual(last);
 	});
 
 	test('waits for a list before judging a filter that needs it', () => {
@@ -131,4 +148,13 @@ describe('date range presets run on local calendar dates', () => {
 			to: '2026-03-31'
 		});
 	});
+});
+
+test('an empty filtered page keeps searching within a bound, then offers manual paging until exhaustion', () => {
+	expect(registerPage('CanLoadMore', true, 0, 0)).toBe('advance');
+	expect(registerPage('LoadingMore', true, 0, 1)).toBe('loading');
+	expect(registerPage('CanLoadMore', true, 1, 1)).toBe('search');
+	expect(registerPage('CanLoadMore', true, 0, 3)).toBe('search');
+	expect(registerPage('Exhausted', true, 0, 3)).toBe('done');
+	expect(registerPage('CanLoadMore', false, 0, 0)).toBe('more');
 });

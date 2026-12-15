@@ -120,6 +120,26 @@ export const accounts = {
 				await reloadOnceSaved(page);
 				await expect.poll(readyToAssign).toBe(before.ready + 10_000);
 			});
+			await step('replacing a Transfer requires consent to remove the Checking entry', async () => {
+				await openAccount(page, 'Checking');
+				const checking = await centsIn(page.getByTestId('account-balance'));
+				await openAccount(page, 'Savings');
+				const transfer = page.getByRole('button', { name: /^To Checking, Category of / });
+				await choose(transfer, 'Groceries');
+				const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
+				await expect(confirm).toContainText('deletes $25.00 in Checking');
+				await confirm.getByRole('button', { name: 'Keep Transfer' }).click();
+				await expect(transfer).toHaveText('To Checking');
+				await openAccount(page, 'Checking');
+				await expect(page.getByTestId('account-balance')).toHaveText(formatCents(checking));
+				await openAccount(page, 'Savings');
+				await choose(transfer, 'Groceries');
+				await confirm.getByRole('button', { name: 'Replace Transfer' }).click();
+				await expect(transfer).toHaveCount(0);
+				await expect.poll(savingsBalance).toBe(before.savings + 7_500);
+				await openAccount(page, 'Checking');
+				await expect(page.getByTestId('account-balance')).toHaveText(formatCents(checking - 2500));
+			});
 		}
 	},
 	'start-late-save': {

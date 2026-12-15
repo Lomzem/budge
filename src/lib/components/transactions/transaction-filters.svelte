@@ -1,7 +1,7 @@
 <script lang="ts">
 	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 
 	import { getShellQueries } from '$lib/shellQueries.svelte';
@@ -21,6 +21,7 @@
 		UNAPPROVED,
 		UNCATEGORIZED,
 		withDateRange,
+		type PayeeOption,
 		type TransactionFilterValues
 	} from '$lib/transactionFilters';
 
@@ -28,15 +29,20 @@
 
 	let {
 		values = $bindable({ ...noFilters }),
-		showAccount
+		showAccount,
+		payees,
+		submitSearch,
+		children
 	}: {
 		values?: TransactionFilterValues;
-
 		showAccount: boolean;
+		payees: PayeeOption[];
+		submitSearch: () => void;
+		children: Snippet;
 	} = $props();
 
 	const accounts = getAccounts();
-	const { categories, payees } = getShellQueries();
+	const { categories } = getShellQueries();
 	const active = $derived(Object.values(values).some((value) => value !== ''));
 	let filtersOpen = $state(false);
 	let searchInput: HTMLInputElement | null = $state(null);
@@ -52,7 +58,7 @@
 	function payeeChoices(): Choices {
 		return [
 			{ value: '', label: 'Any Payee' },
-			...(payees.data ?? []).map((payee) => ({ value: payee._id, label: payee.name }))
+			...payees.map((payee) => ({ value: payee._id, label: payee.name }))
 		];
 	}
 
@@ -124,7 +130,10 @@
 		values = { ...values, ...filter.cleared };
 		await tick();
 		const left = [...(activeFilterList?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
-		(left[Math.min(index, left.length - 1)] ?? filtersToggle)?.focus();
+		(
+			left[Math.min(index, left.length - 1)] ??
+			(filtersToggle?.checkVisibility() ? filtersToggle : searchInput)
+		)?.focus();
 	}
 
 	function categoryChoices(): Choices {
@@ -141,7 +150,31 @@
 	}
 
 	const roomy = new MediaQuery('(min-width: 480px)', true);
+	function focusSearch(event: KeyboardEvent) {
+		if (
+			event.key !== '/' ||
+			event.defaultPrevented ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.altKey ||
+			event.isComposing
+		)
+			return;
+		if (
+			event.target instanceof Element &&
+			event.target.closest(
+				'input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], [role="menu"], [role="dialog"], [role="alertdialog"]'
+			)
+		)
+			return;
+		if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+		event.preventDefault();
+		searchInput?.focus();
+		searchInput?.select();
+	}
 </script>
+
+<svelte:window onkeydown={focusSearch} />
 
 <form
 	role="search"
@@ -149,6 +182,7 @@
 	class="@container flex flex-col gap-3"
 	onsubmit={(event) => {
 		event.preventDefault();
+		submitSearch();
 	}}
 >
 	<div class="flex items-end gap-2">
@@ -161,7 +195,14 @@
 				bind:ref={searchInput}
 				type="search"
 				bind:value={values.search}
-				placeholder={roomy.current ? 'Payee or memo' : 'Search'}
+				aria-keyshortcuts="/"
+				placeholder={roomy.current ? 'Payee, memo, or Bank Text' : 'Bank Text, Payee, memo'}
+				onkeydown={(event) => {
+					if (event.isComposing || (event.key !== 'Escape' && event.key !== 'Enter')) return;
+					event.preventDefault();
+					if (event.key === 'Escape') values.search = '';
+					submitSearch();
+				}}
 				autocomplete="off"
 			/>
 		</div>
@@ -181,28 +222,27 @@
 				</span>
 			</Button>
 		</div>
-		<div class="grid @md:min-w-24">
-			<Button
-				type="button"
-				variant="ghost"
-				disabled={!active}
-				onclick={() => {
-					customBounds = null;
-					values = { ...noFilters };
-					searchInput?.focus();
-				}}
-			>
-				<XIcon aria-hidden="true" />
-				<span class="@max-md:sr-only">Clear<span class="sr-only"> search and filters</span></span>
-			</Button>
-		</div>
+		{#if active}
+			<div class="grid @md:min-w-24">
+				<Button
+					type="button"
+					variant="ghost"
+					onclick={() => {
+						customBounds = null;
+						values = { ...noFilters };
+						submitSearch();
+						searchInput?.focus();
+					}}
+				>
+					<XIcon aria-hidden="true" />
+					<span class="@max-md:sr-only">Clear<span class="sr-only"> search and filters</span></span>
+				</Button>
+			</div>
+		{/if}
+		{@render children()}
 	</div>
 	{#if activeFilters.length > 0}
-		<ul
-			bind:this={activeFilterList}
-			aria-label="Active filters"
-			class={['flex flex-wrap gap-2 @3xl:hidden', filtersOpen && 'hidden']}
-		>
+		<ul bind:this={activeFilterList} aria-label="Active filters" class="flex flex-wrap gap-2">
 			{#each activeFilters as filter, index (filter.key)}
 				<li class="flex max-w-full min-w-0">
 					<button

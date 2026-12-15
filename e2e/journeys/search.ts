@@ -118,9 +118,16 @@ export const search = {
 				'search finds a Transaction by its Bank Text and a split by its line memo',
 				async () => {
 					await openAllAccounts(page);
+					await page.keyboard.press('/');
+					await expect(searchbox).toBeFocused();
+					await expect(searchbox).toHaveAttribute('placeholder', /Bank Text/);
 					const numberOnlyInTheMatchedCoffeesBankText = '0042';
 					await searchbox.fill(numberOnlyInTheMatchedCoffeesBankText);
+					await searchbox.press('Enter');
 					await expect.poll(() => listedPayees(page)).toEqual(['Sample Coffee Shop']);
+					await searchbox.press('Escape');
+					await expect(searchbox).toHaveValue('');
+					await expect(page).toHaveURL(/\/transactions$/);
 					await searchbox.fill('birthday');
 					await expect.poll(() => listedPayees(page)).toEqual(['Sample Warehouse Club']);
 				}
@@ -161,6 +168,12 @@ export const search = {
 					await page.keyboard.press('Enter');
 					await expect(category).toHaveText('Gifts');
 					await expect.poll(() => listedPayees(page)).toContain('Sample Warehouse Club');
+					const split = page.getByRole('row').filter({ hasText: 'Sample Warehouse Club' });
+					await expect(split).toContainText('Gifts −$32.25');
+					await expect(split).toContainText('−$86.40');
+					await page.getByRole('button', { name: 'Remove Category: Gifts' }).click();
+					await expect(category).toHaveText('Any Category');
+					await expect(searchbox).toBeFocused();
 				}
 			);
 
@@ -363,9 +376,9 @@ export const search = {
 					await expect(page.getByRole('list', { name: 'Active filters' })).toBeHidden();
 					await expect(toggle).toBeFocused();
 					await expect.poll(() => new URL(page.url()).searchParams.get('from')).toBeNull();
-					await expect(
-						page.getByRole('button', { name: 'Clear search and filters' })
-					).toBeDisabled();
+					await expect(page.getByRole('button', { name: 'Clear search and filters' })).toHaveCount(
+						0
+					);
 				}
 			);
 		}

@@ -8,6 +8,8 @@
 				none: '',
 				field:
 					'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-card pr-2 pl-3 text-base transition-colors select-none focus-visible:border-ring disabled:bg-muted aria-invalid:border-destructive aria-invalid:outline-destructive data-placeholder:text-muted-foreground pointer-coarse:h-11',
+				category:
+					'inline-flex max-w-full items-center gap-1 rounded-sm hover:underline active:bg-pressed max-sm:min-h-11 max-sm:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11',
 				inline:
 					'relative inline-flex max-w-full items-center gap-1 rounded-sm hover:underline pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5'
 			}
