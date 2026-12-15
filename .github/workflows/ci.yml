@@ -34,8 +34,11 @@ jobs:
           (
             export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
             git init --quiet --template=
-            env -i PATH="$PATH" HOME="$tools" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
-              timeout 45s git fetch --quiet --depth=1 --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+            fetch_commit() {
+              env -i PATH="$PATH" HOME="$tools" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+                timeout 45s git fetch --quiet --depth=1 --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+            }
+            fetch_commit || fetch_commit
             git checkout --quiet --detach "$GITHUB_SHA"
             head=$(git rev-parse HEAD)
             [[ "$head" == "$GITHUB_SHA" ]]
@@ -43,7 +46,7 @@ jobs:
           checkout=$!
           (
             cd "$tools"
-            curl -qfsS --max-time 45 --max-filesize 64M -o bun.tgz \
+            curl -qfsS --retry 1 --retry-max-time 45 --max-time 45 --max-filesize 64M -o bun.tgz \
               "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-$version.tgz"
             digest=$(openssl dgst -sha512 -binary bun.tgz | base64 -w0)
             [[ "sha512-$digest" == "$integrity" ]] || { echo "Bun archive failed integrity check" >&2; exit 1; }
