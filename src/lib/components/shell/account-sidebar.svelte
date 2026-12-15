@@ -115,7 +115,10 @@
 									>
 										<span class="truncate">{account.name}</span>
 										<span
-											class={['shrink-0 font-normal', account.balance < 0 && 'text-destructive']}
+											class={[
+												'shrink-0 font-normal',
+												account.kind === 'cash' && account.balance < 0 && 'text-destructive'
+											]}
 										>
 											{formatCents(account.balance)}
 										</span>

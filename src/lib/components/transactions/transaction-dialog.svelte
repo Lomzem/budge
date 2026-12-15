@@ -488,6 +488,7 @@
 								onkeydown={(event: KeyboardEvent) => {
 									if (event.key !== 'Enter' || event.isComposing || event.ctrlKey || event.metaKey)
 										return;
+									if (shown.remainder === 0 && blankLines.length === 0) return;
 									event.preventDefault();
 									void addSplitLine();
 								}}
@@ -930,6 +931,9 @@
 				{/if}
 				<Button
 					type="submit"
+					aria-keyshortcuts={shown.selection.kind === 'split'
+						? 'Control+Enter Meta+Enter'
+						: undefined}
 					disabled={saving || (!approveWithoutEdits && shown.payload.kind === 'waiting')}
 				>
 					{submitLabel}

@@ -91,6 +91,9 @@ export const imports = {
 				await expectNothingPastTheRightEdge(page);
 				await page.keyboard.press('Escape');
 				await expect(openReview).toBeFocused();
+				await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+				await expect(openReview).toBeHidden();
+				await expect(page.getByRole('main')).toBeFocused();
 				await reloadOnceSaved(page);
 				await expect(page.getByRole('button', { name: /^Sample Market delivery,/ })).toBeVisible();
 				await expect(

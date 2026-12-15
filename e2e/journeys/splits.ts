@@ -136,6 +136,10 @@ export const splits = {
 					await expect(dialog.getByLabel('Line 3 amount')).toBeFocused();
 					await dialog.getByLabel('Line 3 amount').fill('8.00');
 					await expect(remainder).toHaveText('Fully split');
+					await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toHaveAttribute(
+						'aria-keyshortcuts',
+						'Control+Enter Meta+Enter'
+					);
 					await dialog.getByLabel('Line 3 amount').press('Control+Enter');
 					await expect(dialog).toBeHidden();
 					await expect(
@@ -160,6 +164,14 @@ export const splits = {
 					await row.getByRole('button', { name: /^Smoke Test Warehouse/ }).click();
 					await expect(dialog.getByLabel('Line 2 amount')).toHaveValue('20.00');
 					await expect(dialog.getByLabel('Line 3 amount')).toHaveCount(0);
+					await dialog.getByLabel('Line 1 amount').fill('31.00');
+					await dialog.getByLabel('Line 2 amount').fill('19.00');
+					await expect(remainder).toHaveText('Fully split');
+					await dialog.getByLabel('Line 2 amount').press('Enter');
+					await expect(dialog).toBeHidden();
+					await row.getByRole('button', { name: /^Smoke Test Warehouse/ }).click();
+					await expect(dialog.getByLabel('Line 1 amount')).toHaveValue('31.00');
+					await expect(dialog.getByLabel('Line 2 amount')).toHaveValue('19.00');
 				}
 			);
 

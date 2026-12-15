@@ -273,7 +273,16 @@
 				Review imported Transactions
 			</Button>
 		{/if}
-		<Button variant="ghost" size="sm" onclick={() => (receipt = undefined)}>Dismiss</Button>
+		<Button
+			variant="ghost"
+			size="sm"
+			onclick={() => {
+				receipt = undefined;
+				mainRegion()?.focus({ preventScroll: true });
+			}}
+		>
+			Dismiss
+		</Button>
 	</div>
 	<Dialog.Root bind:open={reviewing}>
 		<Dialog.Content returnFocus={{ fallback: mainRegion }}>

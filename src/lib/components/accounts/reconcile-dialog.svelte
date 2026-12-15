@@ -127,9 +127,11 @@
 	<Dialog.Content
 		returnFocus={{ fallback: mainRegion }}
 		onOpenAutoFocus={(event: Event) => {
-			event.preventDefault();
 			const touch = matchMedia('(pointer: coarse)').matches;
-			document.getElementById(touch ? 'reconcile-same' : 'reconcile-balance')?.focus();
+			const target = document.getElementById(touch ? 'reconcile-same' : 'reconcile-balance');
+			if (!target) return;
+			event.preventDefault();
+			target.focus();
 		}}
 	>
 		<Dialog.Header>

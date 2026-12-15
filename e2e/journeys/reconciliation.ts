@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 
 import { formatDate } from '../../src/lib/domain/dates';
 import { failQueryResult, withholdQueryResult } from '../heldResponse';
-import { centsIn, openAccount, typed, type Journey } from './journey';
+import { centsIn, openAccount, typed, useATouchScreen, type Journey } from './journey';
 
 export const reconciliation = {
 	'failed-preview': {
@@ -29,6 +29,16 @@ export const reconciliation = {
 				await expect(dialog.getByText(message)).toBeVisible();
 				await expect(bank).toHaveValue('15.00');
 				await expect(submit).toBeDisabled();
+				await page.keyboard.press('Escape');
+				await expect(dialog).toBeHidden();
+				const stop = await useATouchScreen(page);
+				try {
+					await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+					await expect(dialog.getByText(message)).toBeVisible();
+					await expect(dialog.getByRole('button', { name: 'Retry' })).toBeFocused();
+				} finally {
+					await stop();
+				}
 			});
 		}
 	},
