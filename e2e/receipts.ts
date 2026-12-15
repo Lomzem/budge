@@ -14,19 +14,27 @@ export const shiftTags = [
 	'a',
 	'button',
 	'div',
+	'form',
 	'h1',
+	'h2',
+	'header',
 	'input',
 	'label',
+	'li',
 	'main',
+	'nav',
 	'p',
+	'section',
 	'span',
 	'td',
+	'tr',
 	'other'
 ] as const;
 
 const rectangle = z.array(z.number()).length(4);
 const layoutShift = z.object({
 	navigation: z.int().nonnegative(),
+	value: z.number().nonnegative(),
 	viewport: z.array(z.int().positive()).length(2),
 	sources: z
 		.array(z.object({ tag: z.enum(shiftTags), previous: rectangle, current: rectangle }))
@@ -35,9 +43,9 @@ const layoutShift = z.object({
 
 export type ShiftDiagnostic = z.infer<typeof layoutShift>;
 
-export function recordLayoutShift({ navigation, viewport, sources }: ShiftDiagnostic) {
+export function recordLayoutShift({ navigation, value, viewport, sources }: ShiftDiagnostic) {
 	if (!process.env.E2E_TESTS_START) return;
-	const shift = layoutShift.safeParse({ navigation, viewport, sources });
+	const shift = layoutShift.safeParse({ navigation, value, viewport, sources });
 	if (shift.success) {
 		test.info().annotations.push({ type: 'layout-shift', description: JSON.stringify(shift.data) });
 	}
@@ -71,7 +79,14 @@ export default class Receipts implements Reporter {
 		if (result.status !== 'failed' || !shift?.description) return;
 		try {
 			const parsed = layoutShift.safeParse(JSON.parse(shift.description));
-			if (parsed.success) console.error('layout-shift', JSON.stringify(parsed.data));
+			if (parsed.success) {
+				const { data } = parsed;
+				console.error(
+					'layout-shift',
+					name,
+					JSON.stringify({ ...data, value: Number(data.value.toFixed(6)) })
+				);
+			}
 		} catch {
 			return;
 		}

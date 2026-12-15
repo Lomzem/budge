@@ -7,8 +7,8 @@ test('the shard reports only bounded layout geometry on failure', () => {
 	using error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 	const reporter = new Receipts();
 	const journey = { parent: { title: 'example/start' }, expectedStatus: 'passed' } as TestCase;
-	const source = { tag: 'main', previous: [0, 0, 200, 100], current: [0, 120, 200, 100] };
-	const shift = { navigation: 2, viewport: [800, 600], sources: [source] };
+	const source = { tag: 'section', previous: [0, 0, 200, 100], current: [0, 120, 200, 100] };
+	const shift = { navigation: 2, value: 0.0013, viewport: [800, 600], sources: [source] };
 	const report = (status: 'failed' | 'passed', description: string) => {
 		reporter.onTestEnd(journey, {
 			status,
@@ -28,6 +28,8 @@ test('the shard reports only bounded layout geometry on failure', () => {
 	};
 	report('passed', JSON.stringify(shift));
 	report('failed', 'private-sentinel');
+	report('failed', JSON.stringify({ ...shift, value: 'private-sentinel' }));
+	report('failed', JSON.stringify({ ...shift, value: -1 }));
 	for (const sources of [
 		[{ ...source, tag: 'private-sentinel' }],
 		[{ ...source, current: [0, 'private-sentinel', 200, 100] }],
@@ -39,10 +41,15 @@ test('the shard reports only bounded layout geometry on failure', () => {
 		'failed',
 		JSON.stringify({
 			...shift,
+			value: 0.001299989,
 			url: 'private-sentinel',
 			sources: [{ ...source, id: 'private-sentinel' }]
 		})
 	);
-	expect(error.mock.calls).toEqual([['layout-shift', JSON.stringify(shift)]]);
+	report('failed', JSON.stringify({ ...shift, sources: [] }));
+	expect(error.mock.calls).toEqual([
+		['layout-shift', 'example/start', JSON.stringify(shift)],
+		['layout-shift', 'example/start', JSON.stringify({ ...shift, sources: [] })]
+	]);
 	expect(JSON.stringify(log.mock.calls)).not.toContain('private-sentinel');
 });

@@ -4,7 +4,6 @@ import { recordLayoutShift, shiftTags, type ShiftDiagnostic } from '../receipts'
 
 export interface LayoutShift extends Omit<ShiftDiagnostic, 'navigation'> {
 	url: string;
-	value: number;
 	moved: string[];
 }
 
