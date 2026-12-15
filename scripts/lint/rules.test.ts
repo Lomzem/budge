@@ -86,6 +86,19 @@ cases.push(
 	],
 	['domain', 'src/lib/domain/pure.ts', 'const f=(window:string)=>window', 0],
 	['result-errors', 'src/fail.ts', 'try { throw Error() }catch{}', 2],
+	['result-errors', 'src/script-throw.svelte', script('throw Error("failed")'), 1],
+	[
+		'no-effect-defects',
+		'src/script-defect.svelte',
+		script('import * as E from "effect/Effect"; E.die("failed")'),
+		1
+	],
+	[
+		'typescript/no-explicit-any',
+		'src/script-any.svelte',
+		script('let {item}:{item:any}=$props()') + '{item}',
+		1
+	],
 	['result-errors', 'convex/errors.ts', "throw publicError('FORBIDDEN')", 0],
 	['result-errors', 'convex/fail.ts', 'throw Error()', 1],
 	['no-old-registered-function-syntax', 'convex/query.ts', 'export const all=query(ctx=>1)', 1],
@@ -142,7 +155,14 @@ cases.push(
 
 const isTemplate = ([id, path, code]: [string, string, string, number]) =>
 	path.endsWith('.svelte') &&
-	!['shell-queries', 'dialog-attempt', 'keep-in-url'].includes(id) &&
+	![
+		'shell-queries',
+		'dialog-attempt',
+		'keep-in-url',
+		'result-errors',
+		'no-effect-defects',
+		'typescript/no-explicit-any'
+	].includes(id) &&
 	!(['banned-copy', 'no-ui-prose'].includes(id) && code.startsWith('<script'));
 test.each(cases.filter(isTemplate))('%s in %s', (id, file, code, count) => {
 	const reports = lint(file, code).filter((d) => d.rule === 'local/' + id);
@@ -183,11 +203,53 @@ test('the project configuration applies each script rule at its boundary', () =>
 		for (const { rule, path, code, count, first, last } of checks) {
 			const reports = diagnostics.filter((d) => {
 				const line = d.labels[0]?.span.line ?? 0;
-				return d.filename === path && d.code === `local(${rule})` && line >= first && line <= last;
+				return (
+					d.filename === path &&
+					d.code ===
+						(rule === 'typescript/no-explicit-any'
+							? 'typescript(no-explicit-any)'
+							: `local(${rule})`) &&
+					line >= first &&
+					line <= last
+				);
 			});
 			expect.soft(reports, path + ' ' + rule + ' ' + code).toHaveLength(count);
 		}
 	} finally {
 		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
+test('the Svelte command reports authored handler offenses at their source lines', () => {
+	const folder = mkdtempSync('.svelte-kit/lint-handlers-');
+	const file = join(folder, 'Handlers.svelte');
+	try {
+		writeFileSync(
+			file,
+			`<script lang="ts">
+import * as E from "effect/Effect";
+import { orDie as fatal } from "effect/Effect";
+const Fx = E;
+</script>
+<button onclick={() => { throw Error("failed"); }}>Save</button>
+<button onclick={() => { E.die("failed"); }}>Save</button>
+<button onclick={(_event: any) => {}}>Save</button>
+<button onclick={() => Fx["dieMessage"]("failed")}>Save</button>
+<button onclick={() => fatal(task)}>Save</button>
+<button onclick={(E) => E.die()}>Save</button>
+<button onclick={(event: MouseEvent) => E.fail(event)}>Save</button>
+{#each items as fatal (fatal.id)}<button onclick={() => fatal()}>Save</button>{/each}`
+		);
+		const result = spawnSync('bun', ['scripts/lint/svelte-lint.ts', file], { encoding: 'utf8' });
+		expect(result.status, result.stderr).toBe(1);
+		const lines = result.stderr.trim().split('\n');
+		expect(lines).toHaveLength(5);
+		expect(lines[0]).toMatch(/Handlers\.svelte:6:26 local\/result-errors /);
+		expect(lines[1]).toMatch(/Handlers\.svelte:7:26 local\/no-effect-defects /);
+		expect(lines[2]).toMatch(/Handlers\.svelte:8:27 typescript\/no-explicit-any /);
+		expect(lines[3]).toMatch(/Handlers\.svelte:9:\d+ local\/no-effect-defects /);
+		expect(lines[4]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
+	} finally {
+		rmSync(folder, { recursive: true, force: true });
 	}
 });

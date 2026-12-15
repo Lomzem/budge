@@ -1,3 +1,4 @@
+import local from '../oxlint-plugin.mjs';
 import { scopesOf } from './scopes.mjs';
 import { reactivity, styleDirectives, unusedIgnores } from './reactivity.mjs';
 import { parse } from 'svelte/compiler';
@@ -137,9 +138,45 @@ function checkExpression(node, warn) {
 	if (typeof expression.value === 'string' && !expression.value.includes('{'))
 		warn('no-useless-mustaches', node, 'Use plain text.');
 }
-function syntax(nodes, source, file, report) {
+function handlerRules(nodes, start, file, scopes, report) {
+	const sourceCode = {
+		getScope: scopes.getScope,
+		getDeclaredVariables: (node) => [scopes.variableOf(node.local ?? node.id)],
+		getAncestors(node) {
+			const parents = [];
+			for (let p = node.parent; p; p = p.parent) parents.push(p);
+			return parents.reverse();
+		}
+	};
+	let inTemplate = false;
+	const visitors = ['result-errors', 'no-effect-defects'].map((name) => {
+		const rule = local.rules[name];
+		return rule.create({
+			filename: file,
+			sourceCode,
+			options: [],
+			report({ node, message, messageId }) {
+				if (inTemplate)
+					report('local/' + name, node.start, message ?? rule.meta.messages[messageId]);
+			}
+		});
+	});
+	for (const [index, node] of nodes.entries()) {
+		inTemplate = index >= start;
+		if (inTemplate && node.type === 'TSAnyKeyword')
+			report(
+				'typescript/no-explicit-any',
+				node.start,
+				'Use a specific type or unknown instead of any.'
+			);
+		for (const visitor of visitors) visitor[node.type]?.(node);
+	}
+}
+function syntax(nodes, source, file, report, templateStart) {
 	const warn = (id, node, message) => report('svelte/' + id, node.start, message);
-	reactivity(nodes, file, warn, scopesOf(nodes).variableOf);
+	const scopes = scopesOf(nodes);
+	if (templateStart !== undefined) handlerRules(nodes, templateStart, file, scopes, report);
+	reactivity(nodes, file, warn, scopes.variableOf);
 	const dom = new Set(
 		nodes
 			.filter((n) => n.type === 'BindDirective' && n.name === 'this')
@@ -215,8 +252,11 @@ function lintComponent(source, file, report, locate, comment) {
 			})
 	);
 	const root = parse(masked, { modern: true, filename: file });
-	const nodes = [];
-	walk(root, nodes);
+	const nodes = [root];
+	for (const child of [root.module, root.instance, root.options, root.css])
+		walk(child, nodes, root);
+	const templateStart = nodes.length;
+	walk(root.fragment, nodes, root);
 	for (const c of root.comments ?? []) comment(c);
 	for (const c of root.css?.comments ?? []) comment(c);
 	for (const node of nodes) {
@@ -230,7 +270,7 @@ function lintComponent(source, file, report, locate, comment) {
 		[...(root.comments ?? []), ...nodes.filter((n) => n.type === 'Comment')],
 		report
 	);
-	syntax(nodes, source, file, report);
+	syntax(nodes, source, file, report, templateStart);
 	template(nodes, source, file, report);
 	if (!file.startsWith('src/lib/components/ui/') || GENERATED_UI_PATHS.includes('!' + file))
 		lintStyle(root, source, file, locate, report);
