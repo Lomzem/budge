@@ -8,7 +8,7 @@ import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { MAX_CENTS } from '$convex/lib/input';
 import { attempt } from '$lib/attempt';
-import { applyAssignedDelta, type BudgetChange } from '$lib/domain/budget';
+import { applyAssignedDelta, neededOf, type BudgetChange } from '$lib/domain/budget';
 import { addMonths, localToday, monthOf } from '$lib/domain/dates';
 import {
 	applyAssignmentIntent,
@@ -32,9 +32,20 @@ interface AssignmentEdit {
 	status: 'saving' | 'refused';
 }
 
+interface FundingRefusal {
+	source: 'table' | 'inspector';
+	goal: string;
+	message: string;
+}
+
+function fundingGoal(row: Category) {
+	return JSON.stringify([neededOf(row), row.target?.definition]);
+}
+
 export class BudgetMonth {
 	readonly #confirmedAssigned = new WeakMap<Category, number>();
 	readonly #assignmentEdits = new SvelteMap<string, AssignmentEdit>();
+	readonly #fundingRefusals = new SvelteMap<string, FundingRefusal>();
 	readonly #pendingBudgetMutations = new SvelteMap<string, number>();
 	readonly #queuedAssignments = new SvelteMap<string, AssignmentIntent>();
 	readonly #mutationEpoch = new SvelteMap<string, number>();
@@ -197,7 +208,10 @@ export class BudgetMonth {
 	}
 
 	#bumpEpoch(keys: readonly string[]) {
-		for (const key of keys) this.#mutationEpoch.set(key, (this.#mutationEpoch.get(key) ?? 0) + 1);
+		for (const key of keys) {
+			this.#fundingRefusals.delete(key);
+			this.#mutationEpoch.set(key, (this.#mutationEpoch.get(key) ?? 0) + 1);
+		}
 	}
 
 	#optimistic(
@@ -429,14 +443,34 @@ export class BudgetMonth {
 		);
 	}
 
-	async assignNeeded(categoryId: Id<'categories'>) {
+	fundingError(categoryId: Id<'categories'>, source: FundingRefusal['source']) {
+		const refusal = this.#fundingRefusals.get(this.#key(this.month, categoryId));
+		if (refusal?.source !== source || !this.view) return;
+		const row = categoryIn(this.view, categoryId);
+		if (row && fundingGoal(row) === refusal.goal) return refusal.message;
+	}
+
+	async assignNeeded(categoryId: Id<'categories'>, source: FundingRefusal['source']) {
 		const month = this.month;
-		return await this.#runBudgetMutation(
+		if (!this.view || this.hasPendingBudgetMutation(month, categoryId)) return;
+		const row = categoryIn(this.view, categoryId);
+		if (!row || neededOf(row) <= 0) return;
+		const key = this.#key(month, categoryId);
+		const saving = this.#runBudgetMutation(
 			month,
 			{ kind: 'assignNeeded', categoryId },
 			(options) => this.#assignNeeded({ month, categoryId }, options),
 			(assigned) => assigned > 0
 		);
+		const epoch = this.#mutationEpoch.get(key);
+		const assigned = await attempt(() => saving);
+		if (this.#mutationEpoch.get(key) !== epoch || this.month !== month) return;
+		if (assigned.ok) return assigned.value;
+		this.#fundingRefusals.set(key, {
+			source,
+			goal: fundingGoal(row),
+			message: assigned.error?.message ?? "Budge couldn't assign the money. Try again."
+		});
 	}
 
 	async setTarget(
@@ -444,6 +478,9 @@ export class BudgetMonth {
 		target: FunctionArgs<typeof api.categories.setTarget>['target']
 	) {
 		await this.#setTarget({ categoryId, target });
+		for (const key of this.#fundingRefusals.keys()) {
+			if (key.endsWith(`:${categoryId}`)) this.#fundingRefusals.delete(key);
+		}
 	}
 }
 

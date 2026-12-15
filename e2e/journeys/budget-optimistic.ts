@@ -1,7 +1,7 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { formatCents } from '../../src/lib/domain/money';
-import { failFirstCallTo, pausableSync } from '../heldResponse';
+import { failFirstCallTo } from '../heldResponse';
 import {
 	cents,
 	centsIn,
@@ -22,6 +22,14 @@ async function assign(field: Locator, text: string) {
 	await field.fill(text);
 	await field.blur();
 	await expect(field).not.toHaveAttribute('aria-busy', 'true');
+}
+
+async function changeMonth(page: Page, direction: 'Previous' | 'Next', field: Locator) {
+	const picker = page.getByRole('button', { name: /, choose a month$/ });
+	const currentMonth = await picker.getAttribute('aria-label');
+	await page.getByRole('button', { name: `${direction} month`, exact: true }).click();
+	await expect(picker).not.toHaveAccessibleName(currentMonth ?? '');
+	await expect(page.locator('[aria-busy="false"]').filter({ has: field })).toBeVisible();
 }
 
 function mobile(viewport: { width: number; height: number }): Journey {
@@ -49,11 +57,11 @@ function mobile(viewport: { width: number; height: number }): Journey {
 					'Give Groceries enough carryover to cover all seeded card spending and assign $100 this month',
 					async () => {
 						await openBudget(page);
-						await page.getByRole('button', { name: 'Previous month' }).click();
+						await changeMonth(page, 'Previous', groceries);
 						await assign(groceries, '2000');
 						await expect(groceries).toHaveValue('2,000.00');
-						await page.getByRole('button', { name: 'Next month' }).click();
-						await expect(groceries).not.toHaveValue('2,000.00');
+						await changeMonth(page, 'Next', groceries);
+						await expect(groceries).toHaveValue('380.00');
 						await assign(groceries, '100');
 					}
 				);
@@ -168,6 +176,7 @@ export const optimisticBudget = {
 					'Move $10 from Internet and append +7 then −2 to the pending Phone assignment',
 					async () => {
 						await tap(page, page.getByRole('button', { name: 'Phone', exact: true }));
+						await tap(page, dialog.getByRole('button', { name: 'Move money', exact: true }));
 						await choose(dialog.getByRole('button', { name: 'From', exact: true }), /^Internet \(/);
 						await dialog.getByLabel('Amount', { exact: true }).fill('10');
 						await dialog.getByLabel('Amount', { exact: true }).press('Enter');
@@ -227,46 +236,89 @@ export const optimisticBudget = {
 		}
 	},
 	'optimistic-funding': {
-		title: 'cash cover and monthly target funding update totals before the server responds',
+		title:
+			'cash cover and target funding update totals immediately and a keyboard retry funds the target once',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const sync = await pausableSync(page);
+			const cover = 'budget:cover';
+			const fund = 'budget:assignNeeded';
+			const writes = await failFirstCallTo(page, cover, fund);
 			await page.setViewportSize({ width: 1280, height: 800 });
 			await openBudget(page);
 			const rent = page.getByRole('textbox', { name: 'Assigned for Rent', exact: true });
 			const inspector = page.getByRole('region', { name: 'Rent', exact: true });
 			const ready = page.getByTestId('ready-to-assign');
-			const available = page.getByRole('row').filter({ has: rent }).getByRole('cell').last();
+			const row = page.getByRole('row').filter({ has: rent });
+			const available = row.getByRole('cell').last();
 			const initial = await centsIn(ready);
-			const fund = async (button: Locator, amount: number) => {
-				sync.pause();
-				try {
-					await button.click();
-					await expect(rent).toHaveAttribute('aria-busy', 'true');
-					await expect(rent).toHaveValue(typed(amount));
-					await expect(available).toHaveText(formatCents(amount - 145000));
-					await expect(ready).toHaveText(formatCents(initial + 145000 - amount));
-				} finally {
-					sync.resume();
-				}
-				await expect(rent).not.toHaveAttribute('aria-busy', 'true');
+			const totals = async (amount: number) => {
+				await expect(rent).toHaveValue(typed(amount));
+				await expect(available).toHaveText(formatCents(amount - 145000));
+				await expect(ready).toHaveText(formatCents(initial + 145000 - amount));
+			};
+			const button = inspector.getByRole('button', { name: 'Assign $25.00', exact: true });
+			const error = inspector.getByRole('alert');
+			const setTarget = async (action: 'Add Target' | 'Edit Target', amount: string) => {
+				await inspector.getByRole('button', { name: action }).click();
+				const dialog = page.getByRole('dialog');
+				await dialog.getByLabel('Amount', { exact: true }).fill(amount);
+				await dialog.getByLabel('Set aside the amount', { exact: true }).check();
+				await dialog.getByRole('button', { name: 'Save' }).click();
+				await expect(dialog).toBeHidden();
 			};
 			await step('Cover a $5 cash shortfall in Rent', async () => {
 				await assign(rent, '1445');
 				await page.getByRole('button', { name: 'Rent', exact: true }).click();
-				await fund(
-					inspector.getByRole('button', { name: 'Cover $5.00 from Ready to Assign' }),
-					145000
-				);
+				await inspector.getByRole('button', { name: 'Cover $5.00 from Ready to Assign' }).click();
+				await writes.called(cover);
+				await expect(rent).toHaveAttribute('aria-busy', 'true');
+				await totals(145000);
+				writes.forward(cover);
+				await expect(rent).not.toHaveAttribute('aria-busy', 'true');
+				await totals(145000);
 			});
-			await step('Fund the remaining $25 on a monthly target and reload', async () => {
-				await inspector.getByRole('button', { name: 'Add Target' }).click();
-				const dialog = page.getByRole('dialog');
-				await dialog.getByLabel('Amount', { exact: true }).fill('1475');
-				await dialog.getByLabel('Set aside the amount', { exact: true }).check();
-				await dialog.getByRole('button', { name: 'Save' }).click();
-				await fund(inspector.getByRole('button', { name: 'Assign $25.00', exact: true }), 147500);
+			await step('A table refusal stays with its month and clears on a target edit', async () => {
+				await setTarget('Add Target', '1480');
+				const fromTable = row.getByRole('button', { name: 'Assign $30.00 to Rent' });
+				await fromTable.press('Enter');
+				await writes.called(fund);
+				await totals(148000);
+				writes.failWithServerError(fund);
+				await totals(145000);
+				await expect(fromTable).toBeFocused();
+				await expect(row.getByRole('alert')).toBeVisible();
+				await expect(error).toBeHidden();
+				await changeMonth(page, 'Previous', rent);
+				await expect(fromTable).toBeVisible();
+				await expect(row.getByRole('alert')).toBeHidden();
+				await changeMonth(page, 'Next', rent);
+				await setTarget('Edit Target', '1475');
+				await expect(button).toBeVisible();
+				await expect(row.getByRole('alert')).toBeHidden();
+			});
+			await step('Reject the $25 target assignment and roll back all totals', async () => {
+				writes.failNext(fund);
+				await button.press('Enter');
+				await writes.called(fund);
+				await expect(rent).toHaveAttribute('aria-busy', 'true');
+				await totals(147500);
+				await expect(button).toBeHidden();
+				writes.failWithServerError(fund);
+				await expect(rent).not.toHaveAttribute('aria-busy', 'true');
+				await totals(145000);
+				await expect(button).toBeVisible();
+				await expect(error).toBeVisible();
+				await expect(error).toContainText(/couldn't assign/i);
+				await expect(button).toHaveAccessibleDescription(/couldn't assign/i);
+				await expect(button).toBeFocused();
+			});
+			await step('Retry with Enter and reload with exactly $25 more assigned', async () => {
+				await page.keyboard.press('Enter');
+				await expect(error).toBeHidden();
+				await expect(rent).not.toHaveAttribute('aria-busy', 'true');
+				await totals(147500);
 				await reloadOnceSaved(page);
+				expect(writes.callsTo(fund)).toBe(3);
 				await expect(rent).toHaveValue('1,475.00');
 				await expect(available).toHaveText('$25.00');
 				await expect(ready).toHaveText(formatCents(initial - 2500));
