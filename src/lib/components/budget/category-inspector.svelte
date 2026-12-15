@@ -483,7 +483,6 @@
 		Move money
 	</Button>
 	{#if moveOpen}
-		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<form
 			class="flex flex-col gap-3"
 			aria-label={mode === 'cover' ? 'Cover from another Category' : 'Move money'}
