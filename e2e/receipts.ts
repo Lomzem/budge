@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { test } from '@playwright/test';
 import type {
 	FullConfig,
 	Reporter,
@@ -7,6 +8,40 @@ import type {
 	TestResult,
 	TestStep
 } from '@playwright/test/reporter';
+import { z } from 'zod';
+
+export const shiftTags = [
+	'a',
+	'button',
+	'div',
+	'h1',
+	'input',
+	'label',
+	'main',
+	'p',
+	'span',
+	'td',
+	'other'
+] as const;
+
+const rectangle = z.array(z.number()).length(4);
+const layoutShift = z.object({
+	navigation: z.int().nonnegative(),
+	viewport: z.array(z.int().positive()).length(2),
+	sources: z
+		.array(z.object({ tag: z.enum(shiftTags), previous: rectangle, current: rectangle }))
+		.max(3)
+});
+
+export type ShiftDiagnostic = z.infer<typeof layoutShift>;
+
+export function recordLayoutShift({ navigation, viewport, sources }: ShiftDiagnostic) {
+	if (!process.env.E2E_TESTS_START) return;
+	const shift = layoutShift.safeParse({ navigation, viewport, sources });
+	if (shift.success) {
+		test.info().annotations.push({ type: 'layout-shift', description: JSON.stringify(shift.data) });
+	}
+}
 
 export default class Receipts implements Reporter {
 	onBegin(_config: FullConfig, suite: Suite) {
@@ -31,6 +66,14 @@ export default class Receipts implements Reporter {
 		for (const location of [result.error?.location, step?.location]) {
 			const source = location?.file.match(/\/e2e\/([\w./-]+\.ts)$/)?.[1];
 			if (location && source) console.error('failure', name, source + ':' + String(location.line));
+		}
+		const shift = result.annotations.find((item) => item.type === 'layout-shift');
+		if (result.status !== 'failed' || !shift?.description) return;
+		try {
+			const parsed = layoutShift.safeParse(JSON.parse(shift.description));
+			if (parsed.success) console.error('layout-shift', JSON.stringify(parsed.data));
+		} catch {
+			return;
 		}
 	}
 	private passed: [string, number][] = [];

@@ -1,6 +1,8 @@
 import type { Page } from '@playwright/test';
 
-export interface LayoutShift {
+import { recordLayoutShift, shiftTags, type ShiftDiagnostic } from '../receipts';
+
+export interface LayoutShift extends Omit<ShiftDiagnostic, 'navigation'> {
 	url: string;
 	value: number;
 	moved: string[];
@@ -8,7 +10,7 @@ export interface LayoutShift {
 
 const BINDING = '__budgeLayoutShift';
 
-function observeLayoutShifts(binding: string) {
+function observeLayoutShifts({ binding, tags }: { binding: string; tags: typeof shiftTags }) {
 	interface Entry extends PerformanceEntry {
 		value: number;
 		hadRecentInput: boolean;
@@ -27,8 +29,11 @@ function observeLayoutShifts(binding: string) {
 		const label = labelOf(node) || (named ? labelOf(named) : '');
 		return `<${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ''}> ${label.slice(0, 60)}`;
 	};
+	const coordinates = (rect: DOMRectReadOnly) => [rect.x, rect.y, rect.width, rect.height];
 	const box = (rect: DOMRectReadOnly) =>
-		[rect.x, rect.y, rect.width, rect.height].map((n) => n.toFixed(1)).join(',');
+		coordinates(rect)
+			.map((n) => n.toFixed(1))
+			.join(',');
 	const RECENT_INPUT_MS = 500;
 	const FRAME_BEFORE_INPUT_MS = 50;
 	let lastInput = -Infinity;
@@ -177,6 +182,15 @@ function observeLayoutShifts(binding: string) {
 			const sent = report?.({
 				url: location.pathname + location.search,
 				value: entry.value,
+				viewport: [innerWidth, innerHeight],
+				sources: sources.slice(0, 3).map(({ node, previousRect, currentRect }) => ({
+					tag:
+						node instanceof HTMLElement
+							? (tags.find((tag) => tag === node.localName) ?? 'other')
+							: 'other',
+					previous: coordinates(previousRect),
+					current: coordinates(currentRect)
+				})),
 				moved: sources.map(
 					(source) =>
 						`${describe(source.node)} [${box(source.previousRect)} → ${box(source.currentRect)}]`
@@ -199,11 +213,15 @@ function observeLayoutShifts(binding: string) {
 }
 
 export async function watchUnpromptedLayoutShifts(page: Page) {
-	const shifts: LayoutShift[] = [];
-	await page.exposeFunction(BINDING, (shift: LayoutShift) => {
-		shifts.push(shift);
+	const shifts: (LayoutShift & { navigation: number })[] = [];
+	let navigation = 0;
+	page.on('framenavigated', (frame) => {
+		if (frame === page.mainFrame()) navigation++;
 	});
-	await page.addInitScript(observeLayoutShifts, BINDING);
+	await page.exposeFunction(BINDING, (shift: LayoutShift) => {
+		shifts.push({ ...shift, navigation });
+	});
+	await page.addInitScript(observeLayoutShifts, { binding: BINDING, tags: shiftTags });
 	return {
 		shifts,
 		async assertNone() {
@@ -215,6 +233,7 @@ export async function watchUnpromptedLayoutShifts(page: Page) {
 				);
 			}
 			if (shifts.length === 0) return;
+			if (shifts[0]) recordLayoutShift(shifts[0]);
 			const lines = shifts.map(
 				(shift) => `  ${shift.url} moved by ${shift.value.toFixed(4)}: ${shift.moved.join('; ')}`
 			);
