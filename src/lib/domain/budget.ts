@@ -406,3 +406,81 @@ function byDueDate(a: { dueDate: string }, b: { dueDate: string }) {
 	if (a.dueDate === b.dueDate) return 0;
 	return a.dueDate < b.dueDate ? -1 : 1;
 }
+
+export type BudgetChange<C extends string> =
+	| { kind: 'setAssigned'; categoryId: C; amount: number }
+	| { kind: 'assignNeeded' | 'cover'; categoryId: C }
+	| { kind: 'moveMoney'; fromCategoryId: C; toCategoryId: C; amount: number };
+
+function projectedCategory<C extends string>(
+	row: CategoryBudget<C>,
+	month: string,
+	assigned: number
+): CategoryBudget<C> | undefined {
+	const available = row.available + (assigned - row.assigned);
+	if (row.payment || row.assigned < 0 || assigned < 0 || available < 0) return;
+	if (![assigned, available].every(Number.isSafeInteger)) return;
+	const definition = row.target?.definition;
+	if (definition?.kind === 'byDate') return;
+	const target = definition
+		? progressOf(definition, month, { priorAvailable: row.priorAvailable, assigned })
+		: null;
+	return { ...row, assigned, available, target, status: statusOf(available, target) };
+}
+
+function projectAssignment<C extends string, G extends string>(
+	view: Budget<C, G>,
+	id: C,
+	amount: (row: CategoryBudget<C>) => number
+): Budget<C, G> | undefined {
+	const group = view.groups.find(
+		(g) => g.kind === 'normal' && g.categories.some((c) => c.id === id)
+	);
+	const row = group?.categories.find((c) => c.id === id);
+	if (!group || !row) return;
+	const all = [...view.groups.flatMap((g) => g.categories), ...view.hidden];
+	if (all.some((c) => c.payment?.waitingOn.some((item) => item.id === id))) return;
+	if (view.upcoming.some((item) => item.id === id && monthOf(item.dueDate) !== view.month)) return;
+	const next = projectedCategory(row, view.month, amount(row));
+	if (!next) return;
+	const delta = next.assigned - row.assigned;
+	const assigned = group.assigned + delta;
+	const available = group.available + delta;
+	const ready = view.readyToAssign.amount - delta;
+	if (![assigned, available, ready].every(Number.isSafeInteger)) return;
+	const categories = group.categories.map((c) => (c === row ? next : c));
+	return {
+		...view,
+		groups: view.groups.map((g) => (g === group ? { ...g, assigned, available, categories } : g)),
+		readyToAssign: { ...view.readyToAssign, amount: ready },
+		overspent: view.overspent.filter((item) => item.id !== id),
+		upcoming: view.upcoming.map((item) =>
+			item.id === id ? { ...item, funded: next.target?.needed === 0 } : item
+		)
+	};
+}
+
+export function applyAssignedDelta<C extends string, G extends string>(
+	view: Budget<C, G>,
+	today: string,
+	change: BudgetChange<C>
+): Budget<C, G> | undefined {
+	if (view.month !== monthOf(today) || !view.firstMonth || view.month < view.firstMonth) return;
+	if (change.kind === 'moveMoney') {
+		const { fromCategoryId, toCategoryId, amount } = change;
+		if (fromCategoryId === toCategoryId || amount <= 0) return;
+		const debit = projectAssignment(view, fromCategoryId, (row) => row.assigned - amount);
+		return debit && projectAssignment(debit, toCategoryId, (row) => row.assigned + amount);
+	}
+	const next = projectAssignment(view, change.categoryId, (row) => {
+		switch (change.kind) {
+			case 'setAssigned':
+				return change.amount;
+			case 'cover':
+				return row.assigned + Math.max(0, -row.available);
+			case 'assignNeeded':
+				return row.assigned + neededOf(row);
+		}
+	});
+	if (next && next.readyToAssign.amount >= 0) return next;
+}

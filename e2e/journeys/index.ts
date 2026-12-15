@@ -1,6 +1,7 @@
 import { accounts } from './accounts';
 import { bankChanges } from './bank-changes';
 import { budget } from './budget';
+import { optimisticBudget } from './budget-optimistic';
 import { categories } from './categories';
 import { creditCards } from './credit-cards';
 import { exportJourneys } from './export';
@@ -26,7 +27,7 @@ export { journeyTimeZone, useJourneyTimeZone } from './timeZone';
 const byFeature: Record<string, Record<string, Journey>> = {
 	accounts,
 	'bank-changes': bankChanges,
-	budget,
+	budget: { ...budget, ...optimisticBudget },
 	categories,
 	'credit-cards': creditCards,
 	export: exportJourneys,

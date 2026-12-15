@@ -39,7 +39,11 @@
 	const pending = $derived(pendingMutation || queued !== undefined);
 	const busy = $derived(edit?.status === 'saving' || pending);
 
-	let draft: { text: string; absolute: boolean | undefined } | null = $state(null);
+	let draft: {
+		text: string;
+		absolute?: boolean | undefined;
+		pendingBase?: string | undefined;
+	} | null = $state(null);
 	let focused = $state(false);
 	let invalid = $state(false);
 	const touch = new MediaQuery('(pointer: coarse)', false);
@@ -57,22 +61,32 @@
 	const read = () =>
 		draft?.text ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
 	const write = (typed: string) => {
-		draft = { text: typed, absolute: draft?.absolute };
+		draft = { ...draft, text: typed };
 	};
 
+	const expression = $derived.by(() => {
+		if (!draft) return null;
+		const { text, pendingBase } = draft;
+		if (pendingBase && text.startsWith(pendingBase)) {
+			const suffix = text.slice(pendingBase.length);
+			if (/^[+−-]/.test(suffix)) return { text: suffix, absolute: false };
+		}
+		return draft;
+	});
 	const preview = $derived.by(() => {
-		if (!draft || pending || !/[+−-]/.test(draft.text)) return undefined;
-		return parseAssigned(draft.text, base, draft.absolute);
+		if (!expression || pending || !/[+−-]/.test(expression.text)) return undefined;
+		return parseAssigned(expression.text, base, expression.absolute);
 	});
 
 	function beginEdit(target: HTMLInputElement, replace: boolean) {
 		if (replace) {
-			if (draft) draft.absolute = undefined;
+			if (draft) draft = { text: target.value };
 			return;
 		}
 		if (draft !== null) return;
 		draft = {
 			text: target.value,
+			pendingBase: pendingMutation && queued === undefined ? target.value : undefined,
 			absolute: queued === undefined ? base < 0 : queued.kind === 'set'
 		};
 		if (queued !== undefined) budget.cancelQueuedAssignment(month, categoryId);
@@ -116,10 +130,10 @@
 	}
 
 	function settle(retry = false): number | undefined {
-		if (draft === null && !(retry && refused)) return base;
+		if (expression === null && !(retry && refused)) return base;
 		if (pending) {
-			if (draft === null) return undefined;
-			const intent = parseAssignmentIntent(draft.text, base, draft.absolute);
+			if (expression === null) return undefined;
+			const intent = parseAssignmentIntent(expression.text, base, expression.absolute);
 			if (intent === undefined || !budget.queueAssignment(month, categoryId, intent, base)) {
 				invalid = true;
 				return undefined;
@@ -127,7 +141,8 @@
 			invalid = false;
 			return base;
 		}
-		const cents = draft === null ? base : parseAssigned(draft.text, base, draft.absolute);
+		const cents =
+			expression === null ? base : parseAssigned(expression.text, base, expression.absolute);
 		if (cents === undefined) {
 			invalid = true;
 			return undefined;

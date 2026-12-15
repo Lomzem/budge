@@ -1,3 +1,4 @@
+import type { MutationOptions } from 'convex/browser';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import { useConvexClient, useMutation, useQuery, type UseQueryReturn } from 'convex-svelte';
 import { createContext, untrack } from 'svelte';
@@ -5,7 +6,9 @@ import { SvelteMap } from 'svelte/reactivity';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
+import { MAX_CENTS } from '$convex/lib/input';
 import { attempt } from '$lib/attempt';
+import { applyAssignedDelta, type BudgetChange } from '$lib/domain/budget';
 import { addMonths, localToday, monthOf } from '$lib/domain/dates';
 import {
 	applyAssignmentIntent,
@@ -15,12 +18,22 @@ import {
 
 export type BudgetView = FunctionReturnType<typeof api.budget.month>;
 
+type Category = BudgetView['hidden'][number];
+type Change = BudgetChange<Id<'categories'>>;
+
+function categoryIn(view: BudgetView, id: Id<'categories'>) {
+	return [...view.groups.flatMap((group) => group.categories), ...view.hidden].find(
+		(row) => row.id === id
+	);
+}
+
 interface AssignmentEdit {
 	amount: number;
 	status: 'saving' | 'refused';
 }
 
 export class BudgetMonth {
+	readonly #confirmedAssigned = new WeakMap<Category, number>();
 	readonly #assignmentEdits = new SvelteMap<string, AssignmentEdit>();
 	readonly #pendingBudgetMutations = new SvelteMap<string, number>();
 	readonly #queuedAssignments = new SvelteMap<string, AssignmentIntent>();
@@ -167,14 +180,15 @@ export class BudgetMonth {
 
 	#assignedIn(view: BudgetView | undefined, categoryId: Id<'categories'>) {
 		if (view === undefined) return undefined;
-		return [...view.groups.flatMap((group) => group.categories), ...view.hidden].find(
-			(category) => category.id === categoryId
-		)?.assigned;
+		const row = categoryIn(view, categoryId);
+		return row && (this.#confirmedAssigned.get(row) ?? row.assigned);
 	}
 
 	#savedAssigned(month: string, categoryId: Id<'categories'>) {
 		const view = this.view;
-		return view?.month === month ? this.#assignedIn(view, categoryId) : undefined;
+		return !this.#query.isStale && view?.month === month
+			? this.#assignedIn(view, categoryId)
+			: undefined;
 	}
 
 	discardRefusedAssignment(month: string, categoryId: Id<'categories'>) {
@@ -186,15 +200,58 @@ export class BudgetMonth {
 		for (const key of keys) this.#mutationEpoch.set(key, (this.#mutationEpoch.get(key) ?? 0) + 1);
 	}
 
+	#optimistic(
+		month: string,
+		change: Change,
+		ids: readonly Id<'categories'>[]
+	): MutationOptions | undefined {
+		const view = this.view;
+		if (!view || view.month !== month || this.#query.isStale) return;
+		const args = { month, today: this.today };
+		const bases = ids.map((id) => ({ id, assigned: this.#assignedIn(view, id) }));
+		const conflict = ids.some(
+			(id) =>
+				this.hasPendingBudgetMutation(month, id) ||
+				this.assignmentEdit(month, id)?.status === 'saving'
+		);
+		return {
+			optimisticUpdate: (store) => {
+				const current = store.getQuery(api.budget.month, args);
+				if (!current || current.month !== month) return;
+				if (conflict) {
+					if (change.kind !== 'setAssigned') return;
+					const row = categoryIn(current, change.categoryId);
+					const amount = row && this.#confirmedAssigned.get(row);
+					if (amount === undefined) return;
+					const restored = applyAssignedDelta(current, args.today, { ...change, amount });
+					if (restored) store.setQuery(api.budget.month, args, restored);
+					return;
+				}
+				if (bases.some(({ id, assigned }) => categoryIn(current, id)?.assigned !== assigned))
+					return;
+				const next = applyAssignedDelta(current, args.today, change);
+				if (!next) return;
+				for (const { id, assigned } of bases) {
+					const row = categoryIn(next, id);
+					if (!row || assigned === undefined || row.assigned > MAX_CENTS) return;
+					this.#confirmedAssigned.set(row, assigned);
+				}
+				store.setQuery(api.budget.month, args, next);
+			}
+		};
+	}
+
 	async setAssigned(month: string, categoryId: Id<'categories'>, amount: number) {
 		if (this.hasPendingBudgetMutation(month, categoryId)) return;
 		const key = this.#key(month, categoryId);
 		this.#clearQueuedRetry(key);
 		this.#queuedAssignments.delete(key);
 		this.#bumpEpoch([key]);
+		const args = { month, categoryId, amount };
+		const options = this.#optimistic(month, { kind: 'setAssigned', ...args }, [categoryId]);
 		const edit: AssignmentEdit = { amount, status: 'saving' };
 		this.#assignmentEdits.set(key, edit);
-		const saved = await attempt(() => this.#setAssigned({ month, categoryId, amount }));
+		const saved = await attempt(() => this.#setAssigned(args, options));
 		if (this.#assignmentEdits.get(key) !== edit) return;
 		if (saved.ok) this.#assignmentEdits.delete(key);
 		else this.#assignmentEdits.set(key, { amount, status: 'refused' });
@@ -315,10 +372,15 @@ export class BudgetMonth {
 
 	async #runBudgetMutation<T>(
 		month: string,
-		categoryIds: readonly Id<'categories'>[],
-		run: () => Promise<T>,
+		change: Change,
+		run: (options: MutationOptions | undefined) => Promise<T>,
 		changed: (result: T) => boolean = () => true
 	) {
+		const categoryIds =
+			change.kind === 'moveMoney'
+				? [change.fromCategoryId, change.toCategoryId]
+				: [change.categoryId];
+		const options = this.#optimistic(month, change, categoryIds);
 		const entries = categoryIds
 			.filter((id, index) => categoryIds.indexOf(id) === index)
 			.map((categoryId) => {
@@ -332,7 +394,7 @@ export class BudgetMonth {
 		let succeeded = false;
 		let value!: T;
 		return await Promise.resolve()
-			.then(run)
+			.then(() => run(options))
 			.then((result) => {
 				succeeded = true;
 				value = result;
@@ -351,8 +413,9 @@ export class BudgetMonth {
 		amount: number
 	) {
 		const month = this.month;
-		await this.#runBudgetMutation(month, [fromCategoryId, toCategoryId], () =>
-			this.#moveMoney({ month, fromCategoryId, toCategoryId, amount })
+		const args = { month, fromCategoryId, toCategoryId, amount };
+		await this.#runBudgetMutation(month, { kind: 'moveMoney', ...args }, (options) =>
+			this.#moveMoney(args, options)
 		);
 	}
 
@@ -360,8 +423,8 @@ export class BudgetMonth {
 		const month = this.month;
 		return await this.#runBudgetMutation(
 			month,
-			[categoryId],
-			() => this.#cover({ month, categoryId }),
+			{ kind: 'cover', categoryId },
+			(options) => this.#cover({ month, categoryId }, options),
 			(covered) => covered > 0
 		);
 	}
@@ -370,8 +433,8 @@ export class BudgetMonth {
 		const month = this.month;
 		return await this.#runBudgetMutation(
 			month,
-			[categoryId],
-			() => this.#assignNeeded({ month, categoryId }),
+			{ kind: 'assignNeeded', categoryId },
+			(options) => this.#assignNeeded({ month, categoryId }, options),
 			(assigned) => assigned > 0
 		);
 	}

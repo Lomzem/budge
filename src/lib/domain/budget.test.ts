@@ -1,9 +1,15 @@
 import { assert, describe, expect, test } from 'vitest';
 
-import { computeBudget, type BudgetInput, type Target } from './budget';
+import {
+	applyAssignedDelta,
+	computeBudget,
+	type BudgetChange,
+	type BudgetInput,
+	type Target
+} from './budget';
 
 type CategoryId = 'groceries' | 'rent' | 'readyToAssign' | 'discoverPayment' | 'visaPayment';
-type GroupId = 'everyday' | 'system' | 'cards';
+type GroupId = 'everyday' | 'system' | 'cards' | 'bills';
 type AccountId = 'checking' | 'savings' | 'discover' | 'visa';
 type Input = BudgetInput<CategoryId, GroupId, AccountId>;
 
@@ -592,6 +598,64 @@ describe('the cash invariant', () => {
 		};
 	}
 
+	test('projected assignments, moves, target funding and cash covers equal a complete recomputation', () => {
+		const random = replayableSeededRandom(422);
+		const { month, today } = budget();
+		for (let i = 0; i < 400; i++) {
+			const kind = random.pick(['setAssigned', 'moveMoney', 'cover', 'assignNeeded'] as const);
+			const moving = kind === 'moveMoney';
+			const amount = 1 + random.int(5000);
+			const prior = random.int(5000);
+			const assigned = random.int(10000) + amount;
+			const spending =
+				kind === 'cover' ? prior + assigned + amount : random.int(prior + assigned - amount + 1);
+			const mode = random.pick(['refill', 'setAside'] as const);
+			const goal = assigned + amount + (mode === 'refill' ? prior : 0);
+			const target: Target | undefined =
+				kind === 'assignNeeded' || i % 2 === 0
+					? { kind: 'monthly', amount: goal, mode, dueDay: 20 }
+					: undefined;
+			const input = withCard({
+				groups: [...budget().groups, { id: 'bills', name: 'Bills', position: 2, kind: 'normal' }],
+				categories: budget().categories.map((c) => {
+					if (c.id === 'groceries') return { ...c, target };
+					if (c.id === 'rent')
+						return { ...c, hidden: !moving, groupId: i % 3 === 0 ? 'bills' : 'everyday' };
+					return c;
+				}),
+				monthlyTotals: [
+					{ month, accountId: 'checking', bucket: 'readyToAssign', amount: 100000, count: 1 },
+					{ month, accountId: 'checking', bucket: 'groceries', amount: -spending, count: 1 }
+				],
+				assignments: [
+					{ month: '2026-09', categoryId: 'groceries', amount: prior },
+					{ month, categoryId: 'groceries', amount: assigned },
+					{ month, categoryId: 'rent', amount: 10000 },
+					{ month: '2026-12', categoryId: 'rent', amount: 500 }
+				]
+			});
+			const next = moving ? assigned - amount : assigned + amount;
+			let change: BudgetChange<CategoryId>;
+			if (moving) change = { kind, fromCategoryId: 'groceries', toCategoryId: 'rent', amount };
+			else if (kind === 'setAssigned') change = { kind, categoryId: 'groceries', amount: next };
+			else change = { kind, categoryId: 'groceries' };
+			const before = computeBudget(input);
+			const after = computeBudget({
+				...input,
+				assignments: input.assignments.map((row) =>
+					row.month !== month
+						? row
+						: {
+								...row,
+								amount: row.categoryId === 'groceries' ? next : 10000 + (moving ? amount : 0)
+							}
+				)
+			});
+			expect(applyAssignedDelta(before, today, change), `${kind} case ${String(i)}`).toEqual(after);
+			expect(before).toEqual(computeBudget(input));
+		}
+	});
+
 	const months = ['2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
 	const buckets = ['groceries', 'rent', 'readyToAssign', null] as const;
 	const accounts = ['checking', 'savings', 'discover'] as const;
@@ -974,5 +1038,79 @@ describe('the Upcoming list', () => {
 			},
 			{ id: 'groceries', name: 'Groceries', amount: 5_000, dueDate: '2026-10-20', funded: false }
 		]);
+	});
+});
+
+describe('assignment projections', () => {
+	const { month, today } = budget();
+	const set = { kind: 'setAssigned', categoryId: 'groceries', amount: 0 } as const;
+	const income = {
+		month,
+		accountId: 'checking',
+		bucket: 'readyToAssign',
+		amount: 10000,
+		count: 1
+	} as const;
+
+	test('clearing the last cent removes funding, with Available and Ready to Assign updated together', () => {
+		const input = budget({ monthlyTotals: [income] });
+		const view = computeBudget({
+			...input,
+			assignments: [{ month, categoryId: 'groceries' as const, amount: 1 }]
+		});
+		expect(applyAssignedDelta(view, today, set)).toEqual(computeBudget(input));
+	});
+
+	test('a card waiting for cash blocks cover even when hidden, and either unsafe side blocks the whole move', () => {
+		const input = withCard({
+			monthlyTotals: [
+				income,
+				{ month, accountId: 'discover', bucket: 'groceries', amount: -50, count: 1 }
+			],
+			assignments: [{ month, categoryId: 'rent', amount: 100 }]
+		});
+		const view = computeBudget({
+			...input,
+			categories: input.categories.map((c) => ({ ...c, hidden: c.id === 'discoverPayment' }))
+		});
+		expect(
+			applyAssignedDelta(view, today, { kind: 'cover', categoryId: 'groceries' })
+		).toBeUndefined();
+		const move = {
+			kind: 'moveMoney',
+			fromCategoryId: 'rent',
+			toCategoryId: 'groceries',
+			amount: 50
+		} as const;
+		expect(applyAssignedDelta(view, today, move)).toBeUndefined();
+		const cash = computeBudget({ ...input, monthlyTotals: [income] });
+		const spent = computeBudget({
+			...input,
+			monthlyTotals: [
+				income,
+				{ month, accountId: 'checking', bucket: 'rent' as const, amount: -60, count: 1 }
+			]
+		});
+		expect(applyAssignedDelta(spent, today, move)).toBeUndefined();
+		expect(applyAssignedDelta(cash, today, { ...move, amount: 101 })).toBeUndefined();
+		expect(
+			applyAssignedDelta(cash, today, { ...move, toCategoryId: 'discoverPayment' })
+		).toBeUndefined();
+		expect(applyAssignedDelta(cash, today, { ...set, amount: -1 })).toBeUndefined();
+		expect(applyAssignedDelta(cash, '2026-11-01', move)).toBeUndefined();
+	});
+
+	test('waits for the server when the upcoming entry depends on another month', () => {
+		const target: Target = { kind: 'monthly', mode: 'refill', dueDay: 1, amount: 500 };
+		const view = computeBudget(
+			budget({
+				monthlyTotals: [income],
+				categories: budget().categories.map((c) => (c.id === 'groceries' ? { ...c, target } : c))
+			})
+		);
+		expect(view.upcoming[0]?.dueDate).toBe('2026-11-01');
+		expect(
+			applyAssignedDelta(view, today, { kind: 'assignNeeded', categoryId: 'groceries' })
+		).toBeUndefined();
 	});
 });
