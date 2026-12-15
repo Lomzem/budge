@@ -1,4 +1,4 @@
-import { attr, attrTexts, classes, visible, join, inlineElement, runs } from './variants.mjs';
+import { attr, attrTexts, classes, visibleText, inlineElement, runs } from './variants.mjs';
 import { BANNED_COPY, POPUP_CONTENT, EMPTY_STATE } from '../policy.ts';
 
 const copyNames = new Set(['aria-label', 'aria-description', 'placeholder', 'title', 'alt']);
@@ -142,23 +142,24 @@ function copy(texts, start, report) {
 				report('local/banned-copy', start, `"${match}" ${why} ${instead}`);
 	}
 }
-function repeated(node, texts, sets, source) {
+function repeated(node, sets, source) {
 	const title = attr(node, 'title');
 	if (!title) return false;
+	const expressions = new Map();
+	const bindings = {
+		expression(part) {
+			const code = source.slice(part.start, part.end);
+			if (!expressions.has(code)) expressions.set(code, expressions.size);
+			return '\uFFFC' + String(expressions.get(code)) + '\uFFFC';
+		}
+	};
 	const clipped = sets.some((tokens) => tokens.some((t) => /^(truncate|line-clamp-)/.test(t)));
-	const label = attr(node, 'aria-label');
-	const [value] = attrTexts(title);
-	if (!value) return false;
-	if (value.includes('X')) {
-		const binding = title.value.expression;
-		if (!binding) return false;
-		const expr =
-			label?.value.expression ??
-			(!clipped && node.fragment.nodes.find((n) => n.type === 'ExpressionTag')?.expression);
-		return expr && source.slice(binding.start, binding.end) === source.slice(expr.start, expr.end);
-	}
-	return [...(clipped ? [] : texts), ...attrTexts(label)].some(
-		(t) => titleKey(value) === titleKey(t.replace(/\bX\b/g, ''))
+	const labels = attrTexts(attr(node, 'aria-label'), bindings);
+	if (!clipped) labels.push(...visibleText(node.fragment.nodes, bindings));
+	const titles = new Set(attrTexts(title, bindings).map(titleKey).filter(Boolean));
+	return labels.some(
+		(text) =>
+			titles.has(titleKey(text)) || titles.has(titleKey(text.replace(/\uFFFC\d+\uFFFC/g, '')))
 	);
 }
 function roleOf(node, aliases) {
@@ -241,7 +242,7 @@ function inspectText(item, confirmed, report) {
 }
 function element(node, aliases, bindings) {
 	const sets = classes(node, bindings);
-	const texts = join(node.fragment.nodes.map(visible)).map(normalized).filter(Boolean);
+	const texts = visibleText(node.fragment.nodes).map(normalized).filter(Boolean);
 	const role = roleOf(node, aliases);
 	const warning =
 		attrTexts(attr(node, 'role')).includes('alert') ||
@@ -294,7 +295,7 @@ function collect(nodes, aliases, bindings, report) {
 function inspect(scope, members, source, file, bindings, report) {
 	const confirmed = confirmation(scope, members);
 	for (const item of members) {
-		const { node, sets, texts } = item;
+		const { node, sets } = item;
 		const protectedScope =
 			item.role !== 'AlertDialog.Description' || scope?.role === 'AlertDialog.Content';
 		inspectText(item, confirmed && protectedScope, report);
@@ -306,7 +307,7 @@ function inspect(scope, members, source, file, bindings, report) {
 		checkClasses(item, popup, report);
 		if (/^(?:\w+\.)?Badge$/.test(node.name))
 			report('local/no-pills', node.start, 'Replace Badge with plain text.');
-		if (repeated(node, texts, sets, source))
+		if (repeated(node, sets, source))
 			report('local/no-redundant-title', attr(node, 'title').start, 'Remove the repeated title.');
 	}
 }

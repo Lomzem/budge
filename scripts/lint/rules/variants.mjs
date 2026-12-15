@@ -57,14 +57,15 @@ export function variants(node, bindings, seen = new Set()) {
 	}
 	if (['TSAsExpression', 'TSSatisfiesExpression'].includes(node.type)) return next(node.expression);
 	if (!bindings) return ['X'];
-	return classVariants(node, bindings, seen);
+	return resolveVariants(node, bindings, seen);
 }
 function choices(bindings, expr, yes, no) {
 	const test = bindings?.test?.(expr);
 	if (test === undefined) return [...yes, ...no];
 	return test ? yes : no;
 }
-function classVariants(node, bindings, seen) {
+function resolveVariants(node, bindings, seen) {
+	if (bindings.expression) return [bindings.expression(node)];
 	const parts = (list) =>
 		join(
 			list.map((n) => variants(n, bindings, seen)),
@@ -129,13 +130,16 @@ export function classes(node, bindings) {
 	}
 	return [...new Set(values)].map((v) => v.split(/\s+/).map((c) => c.split(/:(?![^[]*\])/).at(-1)));
 }
-export function visible(node) {
-	if (node.type === 'Text' || node.type === 'ExpressionTag') return variants(node);
+export function visibleText(nodes, bindings) {
+	return join(nodes.map((node) => visible(node, bindings)));
+}
+function visible(node, bindings) {
+	if (node.type === 'Text' || node.type === 'ExpressionTag') return variants(node, bindings);
 	if (node.type === 'RegularElement' && inline.has(node.name))
-		return join(node.fragment.nodes.map(visible));
+		return visibleText(node.fragment.nodes, bindings);
 	if (node.type === 'IfBlock')
 		return [node.consequent, node.alternate].flatMap((branch) =>
-			join(branch?.nodes.map(visible) ?? [])
+			visibleText(branch?.nodes ?? [], bindings)
 		);
 	if (node.type === 'Comment' || node.type === 'ConstTag') return [''];
 	return [' '];
@@ -147,7 +151,7 @@ export function runs(fragment, check) {
 		const first = run.find((n) => n.type !== 'Text' || n.data.trim());
 		if (first)
 			check(
-				join(run.map(visible)),
+				visibleText(run),
 				first.start +
 					(first.type === 'Text' ? first.data.length - first.data.trimStart().length : 0)
 			);

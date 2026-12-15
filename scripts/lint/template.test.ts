@@ -66,6 +66,22 @@ test.each([
 		'<span title={value}>{value}</span>',
 		'<span title={value}>{label}</span>'
 	],
+	['no-redundant-title', '<button title="XML">XML</button>', '<button title="XML">CSV</button>'],
+	[
+		'no-redundant-title',
+		'<button title="Export XML" aria-label="Export XML">Go</button>',
+		'<button title="Export" aria-label="Export X">Go</button>'
+	],
+	[
+		'no-redundant-title',
+		'<span title="Save {name}">Save {name}</span>',
+		'<span title="Save {name}">Save {other}</span>'
+	],
+	[
+		'no-redundant-title',
+		'<button title="Save {name}" aria-label="Save {name}">Save</button>',
+		'<span class="truncate" title="Save {name}">Save {name}</span>'
+	],
 	[
 		'no-pills',
 		'<script>import {Badge as Item} from "$lib/components/ui/badge";</script><Item />',
