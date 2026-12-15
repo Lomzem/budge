@@ -64,6 +64,19 @@ async function fromGroupMenu(page: Page, group: string, action: string) {
 	await page.getByRole('menuitem', { name: action, exact: true }).click();
 }
 
+function menuVisibleWhenEditingStarts() {
+	return new Promise<boolean>((resolve) => {
+		document.addEventListener('focusin', function check({ target }) {
+			if (!(target instanceof HTMLInputElement)) return;
+			document.removeEventListener('focusin', check);
+			queueMicrotask(() => {
+				const menus = document.querySelectorAll('[role="menu"]');
+				resolve([...menus].some((menu) => menu.checkVisibility({ visibilityProperty: true })));
+			});
+		});
+	});
+}
+
 async function holdDown(page: Page, target: Locator) {
 	await target.scrollIntoViewIfNeeded();
 	const { x, y } = await centerOf(target);
@@ -188,7 +201,12 @@ export const categories = {
 						page.getByRole('button', { name: 'Smoke Test Category', exact: true })
 					).toBeVisible();
 
-					await fromRowMenu(page, rowOf(page, 'Smoke Test Category'), 'Rename');
+					const [menuStillVisible] = await Promise.all([
+						page.evaluate(menuVisibleWhenEditingStarts),
+						fromKeyboardMenu(page, 'Smoke Test Category', 'Rename')
+					]);
+					expect(menuStillVisible).toBe(false);
+					await expect(field).toBeFocused();
 					await field.fill('Smoke Test Renamed');
 					await field.press('Enter');
 					await expect(
@@ -196,6 +214,7 @@ export const categories = {
 					).toBeFocused();
 					await fromGroupMenu(page, 'Smoke Test Group', 'Rename');
 					const groupField = page.getByRole('textbox', { name: 'Category Group name' });
+					await expect(groupField).toBeFocused();
 					await expect(groupField).toHaveValue('Smoke Test Group');
 					await groupField.fill('Smoke Test Shelf');
 					await groupField.press('Enter');
