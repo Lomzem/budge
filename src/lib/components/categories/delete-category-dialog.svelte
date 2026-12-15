@@ -104,9 +104,9 @@
 					/>
 				</div>
 				<Dialog.Footer {error}>
-					<Button type="submit" variant="destructive" disabled={dialog.pending('save')}
-						>Delete Category</Button
-					>
+					<Button type="submit" variant="destructive" disabled={dialog.pending('save')}>
+						Delete Category
+					</Button>
 				</Dialog.Footer>
 			</form>
 		{/if}

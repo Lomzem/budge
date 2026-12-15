@@ -95,9 +95,9 @@
 		</form>
 	{:else}
 		<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-			<time datetime={cutoverDate} class="flex min-h-9 items-center font-bold"
-				>{formatDate(cutoverDate)}</time
-			>
+			<time datetime={cutoverDate} class="flex min-h-9 items-center font-bold">
+				{formatDate(cutoverDate)}
+			</time>
 			<Button variant="outline" bind:ref={changeButton} onclick={startChange}>Change</Button>
 		</div>
 	{/if}

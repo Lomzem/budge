@@ -27,7 +27,12 @@ import {
 } from './transactions';
 
 type LaterCutoverRead =
-	BudgetRead | 'transactions' | 'bankRows' | 'splitLines' | 'accounts' | 'earlierAssignments';
+	| BudgetRead
+	| 'transactions'
+	| 'bankRows'
+	| 'splitLines'
+	| 'accounts'
+	| 'earlierAssignments';
 
 export const LATER_CUTOVER_READS = {
 	transactions: 250,
@@ -237,7 +242,7 @@ export async function applyLaterCutover(
 	}: { to: string; today: string; fingerprint: string; unlockReconciled: boolean }
 ): Promise<Id<'cutoverMoves'>> {
 	const last = await lastCutoverMove(ctx);
-	if (last !== null && last.to === to && last.fingerprint === fingerprint) return last._id;
+	if (last?.to === to && last.fingerprint === fingerprint) return last._id;
 	requireTodaySomewhere(today, Date.now());
 	const planned = await planLaterCutover(ctx, to, today);
 	if (!('plan' in planned)) throw publicError('INVALID_INPUT', refusalOf(planned.preview));

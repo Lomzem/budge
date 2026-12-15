@@ -112,7 +112,7 @@
 			}
 		})
 	);
-	const otherLabel = $derived(direction === 'intoThis' ? 'From' : 'To');
+	const otherLabel = $derived.by(() => (direction === 'intoThis' ? 'From' : 'To'));
 
 	const breakdown = $derived([
 		{ label: 'Left over from last month', cents: category.priorAvailable, assigned: false },
@@ -247,8 +247,9 @@
 			{#snippet children(name: string)}
 				<h2 class="min-w-0 flex-1 text-lg font-bold break-words">
 					{name}
-					{#if hidden}<span class="block text-xs font-normal text-muted-foreground">Hidden</span
-						>{/if}
+					{#if hidden}<span class="block text-xs font-normal text-muted-foreground">
+							Hidden
+						</span>{/if}
 				</h2>
 			{/snippet}
 		</InlineName>
@@ -296,15 +297,18 @@
 		>
 			<span class="whitespace-nowrap">
 				Ready to Assign
-				{#if budget.hasRefusedAssignmentEdits}<span class="block text-xs">Last saved totals</span
-					>{/if}
+				{#if budget.hasRefusedAssignmentEdits}<span class="block text-xs">
+						Last saved totals
+					</span>{/if}
 			</span>
 			<span
 				class={[
 					'font-bold whitespace-nowrap tabular-nums',
 					readyToAssign < 0 ? 'text-destructive' : 'text-funded'
-				]}>{formatCents(readyToAssign)}</span
+				]}
 			>
+				{formatCents(readyToAssign)}
+			</span>
 		</p>
 	{/if}
 

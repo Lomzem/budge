@@ -68,7 +68,7 @@ export function loadCredentials(mainCheckout: string): Credentials {
 	if (!isComplete(found)) {
 		throw new Error(
 			`missing ${missingCredentials(found).join(', ')}. Set them in the environment or the main checkout's .env.local ` +
-				'(Clerk development instance and its CI test user; see docs/agents/authentication.md).'
+				'(Clerk development instance and its CI test user; see .env.example).'
 		);
 	}
 	const problems = developmentInstanceProblems(found);

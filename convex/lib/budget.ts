@@ -8,7 +8,11 @@ import { everyRow, type ReadRows } from './readLimits';
 import { readCutoverDate, requireCutoverDate } from './settings';
 
 export type BudgetRead =
-	'categoryGroups' | 'categories' | 'assignments' | 'monthlyTotals' | 'transactionsAfterToday';
+	| 'categoryGroups'
+	| 'categories'
+	| 'assignments'
+	| 'monthlyTotals'
+	| 'transactionsAfterToday';
 
 export type BudgetInputs = Omit<
 	BudgetInput<Id<'categories'>, Id<'categoryGroups'>, Id<'accounts'>>,

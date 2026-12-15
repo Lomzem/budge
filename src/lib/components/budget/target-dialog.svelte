@@ -175,8 +175,10 @@
 						onclick={() => {
 							error = '';
 							void save(null);
-						}}>Remove Target</Button
+						}}
 					>
+						Remove Target
+					</Button>
 				{/if}
 				<Button type="submit" disabled={dialog.pending('save')}>Save</Button>
 			</Dialog.Footer>

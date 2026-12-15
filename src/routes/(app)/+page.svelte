@@ -76,8 +76,8 @@
 	let addingOpen = $state(false);
 
 	let addDialog:
-		{ reset: (inGroup?: Id<'categoryGroups'>) => void; saving: () => boolean } | undefined =
-		$state();
+		| { reset: (inGroup?: Id<'categoryGroups'>) => void; saving: () => boolean }
+		| undefined = $state();
 
 	const COLLAPSED_KEY = 'budge.collapsedGroups';
 	const collapsed = new SvelteSet<Id<'categoryGroups'>>(rememberedCollapsed());
@@ -467,7 +467,6 @@
 			<section
 				class="flex max-w-2xl flex-col items-start gap-3 rounded-lg border border-dashed border-input p-6"
 			>
-				<p class="font-bold">No Accounts yet</p>
 				<div class="flex flex-wrap gap-2">
 					<Button onclick={() => (addAccountOpen = true)}>
 						<PlusIcon aria-hidden="true" />
@@ -524,7 +523,7 @@
 								month={view.month}
 								selectedId={selected?.id ?? null}
 								{collapsed}
-								onselect={select}
+								onselect={(id) => void select(id)}
 								ontoggle={toggleGroup}
 								onadd={(group: { id: Id<'categoryGroups'>; name: string }) => {
 									add('category', group.id);
@@ -613,8 +612,8 @@
 				editAssigned={!wide.current}
 				readyToAssign={wide.current ? undefined : readyToAssign?.amount}
 				steps={wide.current || selectedHidden ? undefined : stepsAround(inspected.id)}
-				onstep={stepTo}
-				onclose={closeInspector}
+				onstep={(id) => void stepTo(id)}
+				onclose={() => void closeInspector()}
 				focusAfterRemoval={besideTheLastSelected}
 			/>
 		{/key}

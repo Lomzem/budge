@@ -44,13 +44,14 @@
 					class="group flex h-16 flex-col items-center justify-center gap-1 text-xs text-muted-foreground aria-[current]:text-sidebar-accent-foreground"
 				>
 					<span class="grid text-center">
-						<span aria-hidden="true" class="invisible col-start-1 row-start-1 font-bold"
-							>{section.label}</span
-						>
+						<span aria-hidden="true" class="invisible col-start-1 row-start-1 font-bold">
+							{section.label}
+						</span>
 						<span
 							class="col-start-1 row-start-1 group-aria-[current]:font-bold group-aria-[current]:underline group-aria-[current]:underline-offset-4"
-							>{section.label}</span
 						>
+							{section.label}
+						</span>
 					</span>
 					<span class="relative order-first flex h-7 w-full items-center justify-center">
 						<Icon aria-hidden="true" class="size-5" />

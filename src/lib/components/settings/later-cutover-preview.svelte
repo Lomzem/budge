@@ -186,8 +186,9 @@
 									<div class="flex min-w-0 flex-1 flex-col">
 										<span class="break-words">{describe(row)}</span>
 										<span class="text-muted-foreground">
-											<time datetime={row.date}>{formatDate(row.date)}</time
-											>{#if detailsOf(row) !== ''}, {detailsOf(row)}{/if}
+											<time datetime={row.date}>
+												{formatDate(row.date)}
+											</time>{#if detailsOf(row) !== ''}, {detailsOf(row)}{/if}
 										</span>
 									</div>
 									<span class="shrink-0 text-right tabular-nums">{formatCents(row.amount)}</span>
@@ -230,9 +231,9 @@
 									<span class="block break-words whitespace-normal">{category.name}</span>
 									{@render nowOnPhone(category.before)}
 								</Table.Cell>
-								<Table.Cell align="end" numeric showFrom="lg"
-									>{formatCents(category.before)}</Table.Cell
-								>
+								<Table.Cell align="end" numeric showFrom="lg">
+									{formatCents(category.before)}
+								</Table.Cell>
 								<Table.Cell align="end" numeric>{formatCents(category.after)}</Table.Cell>
 							</Table.Row>
 						{/each}
@@ -294,7 +295,9 @@
 			disabled={moving || (needsUnlock && !unlocked)}
 			onclick={() => {
 				onconfirm(fingerprint, needsUnlock && unlocked);
-			}}>Move cutover date</Button
+			}}
 		>
+			Move cutover date
+		</Button>
 	{/if}
 </Dialog.Footer>

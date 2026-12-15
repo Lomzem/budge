@@ -167,8 +167,9 @@
 		if (preset !== undefined) draft = choose(draft, preset, world);
 	}
 
-	const accountShownAsContext = $derived(
-		transaction === undefined &&
+	const accountShownAsContext = $derived.by(
+		() =>
+			transaction === undefined &&
 			defaultAccountId !== undefined &&
 			!changingAccount &&
 			invalidField !== 'transaction-account'
@@ -387,8 +388,7 @@
 	{@const choices = selectionChoices()}
 	{#if offer.already}
 		<p class="text-sm text-muted-foreground">
-			{labelOf(choices, optionOf(shown.selection)) ?? 'This Category'} is remembered for {offer.payee}’s
-			later imports.
+			Remembered for {offer.payee}: {labelOf(choices, optionOf(shown.selection)) ?? 'This Category'}
 		</p>
 	{:else}
 		{@const copy = rememberCopy(choices, offer.payee, offer.remembered)}
@@ -398,7 +398,7 @@
 
 {#snippet splitLines()}
 	<fieldset class="flex flex-col gap-3 rounded-lg border border-border p-3">
-		<legend class="px-1 text-sm font-medium">Split lines</legend>
+		<legend class="px-1 text-sm font-medium">Split lines (− reverses Direction)</legend>
 		<ol class="flex flex-col gap-3">
 			{#each draft.lines as line, index (line.key)}
 				{@const saved = savedCategoryOf(transaction, line.categoryId)}
@@ -478,25 +478,23 @@
 				variant="outline"
 				size="sm"
 				disabled={draft.lines.length >= SPLIT_LINE_LIMIT}
-				onclick={addSplitLine}>Add line</Button
+				onclick={addSplitLine}
 			>
+				Add line
+			</Button>
 			<p aria-live="polite" class="min-w-0 text-right text-sm font-medium">
-				{#if shown.remainder === undefined}
-					Enter amounts to see what's left.
-				{:else if shown.remainder === 0 && blankLine}
-					$0.00 left to split
-				{:else if shown.remainder === 0}
-					Fully split
-				{:else if shown.remainder > 0}
-					{formatCents(shown.remainder)} left to split
-				{:else}
-					{formatCents(-shown.remainder)} over the amount
-				{/if}
+				{#if shown.remainder !== undefined}
+					{#if shown.remainder === 0 && blankLine}
+						$0.00 left to split
+					{:else if shown.remainder === 0}
+						Fully split
+					{:else if shown.remainder > 0}
+						{formatCents(shown.remainder)} left to split
+					{:else}
+						{formatCents(-shown.remainder)} over the amount
+					{/if}{/if}
 			</p>
 		</div>
-		<p class="text-sm text-muted-foreground">
-			Use a minus sign for a line in the opposite Direction.
-		</p>
 	</fieldset>
 {/snippet}
 
@@ -535,16 +533,16 @@
 							{#if bankRow.state === 'changed'}
 								<div class="flex flex-col gap-0.5">
 									<p>
-										The bank now says <strong class="tabular-nums"
-											>{formatCents(bankRow.amount)}</strong
-										>
+										The bank now says <strong class="tabular-nums">
+											{formatCents(bankRow.amount)}
+										</strong>
 										on {formatDate(bankRow.date)}.
 									</p>
 									{#if bankChangeShown}
 										<p>
-											You have <strong class="tabular-nums"
-												>{formatCents(bankChangeShown.amount)}</strong
-											>
+											You have <strong class="tabular-nums">
+												{formatCents(bankChangeShown.amount)}
+											</strong>
 											on {formatDate(bankChangeShown.date)}.
 										</p>
 									{/if}
@@ -581,9 +579,7 @@
 			{/if}
 			{#if locked}
 				<div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-					<p class="text-muted-foreground">
-						Reconciled. You can't change its Account, date or amount, or delete it.
-					</p>
+					<p class="text-muted-foreground">Reconciled</p>
 					<Button
 						type="button"
 						size="sm"
@@ -595,17 +591,15 @@
 					</Button>
 				</div>
 			{:else if unlocked}
-				<p role="status" class="text-sm text-muted-foreground">
-					Unlocked: it's no longer Reconciled. Reconcile the Account again to lock it.
-				</p>
+				<p role="status" class="text-sm text-muted-foreground">Unlocked</p>
 			{/if}
 			{#if accountShownAsContext}
 				<div class="flex items-center justify-between gap-2 text-sm">
 					<p class="min-w-0 truncate">
 						<span class="text-muted-foreground">Account</span>
-						<span class="font-medium"
-							>{accounts.all.find((account) => account._id === draft.accountId)?.name ?? ''}</span
-						>
+						<span class="font-medium">
+							{accounts.all.find((account) => account._id === draft.accountId)?.name ?? ''}
+						</span>
 					</p>
 					<div class="-mr-2">
 						<Button
@@ -660,9 +654,6 @@
 					</datalist>
 				</div>
 			{/if}
-			{#if startingBalance}
-				<p class="text-sm text-muted-foreground">A starting balance has no Payee.</p>
-			{/if}
 			<div class="flex items-start gap-6">
 				<fieldset>
 					<legend class="mb-2 text-sm font-medium">Direction</legend>
@@ -692,9 +683,9 @@
 				</div>
 			</div>
 			<div class="flex flex-col gap-2">
-				<Label for="transaction-category"
-					>{startingBalance ? 'Category' : 'Category or Transfer'}</Label
-				>
+				<Label for="transaction-category">
+					{startingBalance ? 'Category' : 'Category or Transfer'}
+				</Label>
 				<CategoryPicker
 					id="transaction-category"
 					searchLabel={startingBalance ? 'Search Categories' : 'Search Categories and Transfers'}
@@ -720,7 +711,7 @@
 					{@render splitLines()}
 				{/if}
 				{#if shown.selection.kind === 'transfer'}
-					<p class="text-sm text-muted-foreground">Editing or deleting one side changes both.</p>
+					<p class="text-sm text-muted-foreground">Edits and deletions affect both Accounts</p>
 				{/if}
 			</div>
 			{#if shown.candidates.length > 0}
@@ -843,9 +834,9 @@
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Keep it</AlertDialog.Cancel>
-			<AlertDialog.Action variant="destructive" onclick={deleteTransaction} disabled={saving}
-				>Delete</AlertDialog.Action
-			>
+			<AlertDialog.Action variant="destructive" onclick={deleteTransaction} disabled={saving}>
+				Delete
+			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>
@@ -876,8 +867,10 @@
 				disabled={saving}
 				onclick={() => {
 					if (confirmBankRemoval !== null) void resolveBankRow(confirmBankRemoval, 'bank');
-				}}>Delete</AlertDialog.Action
+				}}
 			>
+				Delete
+			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>

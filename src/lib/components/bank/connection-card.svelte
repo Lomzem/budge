@@ -244,9 +244,7 @@
 			</DropdownMenu.Root>
 		</div>
 		<div class="flex flex-col gap-1 sm:pl-13">
-			{#if connection.feeds.length === 0}
-				<p class="text-sm break-words text-muted-foreground">Feeds no Budge Account yet.</p>
-			{:else}
+			{#if connection.feeds.length > 0}
 				<ul aria-label="Where {connection.name} goes" class="flex flex-col gap-2">
 					{#each connection.feeds as feed (feed.connectionAccountId)}
 						<li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
@@ -255,8 +253,9 @@
 									<a
 										href={resolve('/(app)/transactions/[accountId]', { accountId: feed.accountId })}
 										class="font-medium text-foreground underline underline-offset-4 hover:no-underline"
-										>{feed.name}</a
 									>
+										{feed.name}
+									</a>
 									from {labelOf({ name: feed.bankName, mask: feed.mask })}
 								</span>
 								{#if !feed.startingBalanceConfirmed}
@@ -288,8 +287,10 @@
 												class={[
 													'underline underline-offset-4 hover:no-underline',
 													feed.startingBalanceConfirmed && 'font-medium text-foreground'
-												]}>{feed.historyIn.name}</a
-											>.
+												]}
+											>
+												{feed.historyIn.name}
+											</a>.
 										</span>
 									</span>
 								{/if}
@@ -355,17 +356,18 @@
 										'line-clamp-3 min-w-0 sm:line-clamp-2',
 										result.detail !== undefined && 'pointer-coarse:-my-2.5 pointer-coarse:py-2.5'
 									]}
-									><span>{result.text}</span>
+								>
+									<span>{result.text}</span>
 									{#if aside !== undefined}<span class="text-muted-foreground">{aside}</span>{/if}
 									{#if result.detail !== undefined}<Collapsible.Trigger>
-											{#snippet child({ props })}<Button variant="link" size="xs" {...props}
-													>Details<ChevronDownIcon
+											{#snippet child({ props })}<Button variant="link" size="xs" {...props}>
+													Details<ChevronDownIcon
 														aria-hidden="true"
 														class={['transition-transform', detailsOpen && 'rotate-180']}
-													/></Button
-												>{/snippet}
-										</Collapsible.Trigger>{/if}</span
-								>
+													/>
+												</Button>{/snippet}
+										</Collapsible.Trigger>{/if}
+								</span>
 							{:else}
 								{#if nothingNeedsYou}
 									<CircleCheckIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0 text-funded" />
@@ -383,9 +385,9 @@
 					{/if}
 				</Collapsible.Root>
 			</div>
-			<span role="status" class="sr-only"
-				>{[result?.text, result?.detail].filter(Boolean).join(' ')}</span
-			>
+			<span role="status" class="sr-only">
+				{[result?.text, result?.detail].filter(Boolean).join(' ')}
+			</span>
 			<div class="grid grid-cols-2 gap-2 sm:flex">
 				<div class="grid sm:w-36">
 					<Button

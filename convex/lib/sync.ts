@@ -365,7 +365,7 @@ export const suggestStartingBalance = Effect.fnUntraced(function* (
 	if (basis.kind !== 'synced') return basis;
 	const accessToken = yield* cipher.decrypt(basis.encryptedToken, basis.itemId);
 	const [account] = yield* plaid.accountsGet(accessToken, [basis.externalId]);
-	if (account === undefined || account.balance === null) return { kind: 'noBalance' } as const;
+	if (account?.balance == null) return { kind: 'noBalance' } as const;
 	return {
 		kind: 'suggested',
 		startingBalance: account.balance - basis.imported.total,

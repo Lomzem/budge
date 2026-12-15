@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { format } from 'prettier';
+import { format } from 'oxfmt';
 import app from '../convex/convex.config.ts';
 import { version } from '../node_modules/convex/package.json';
 import { serverCodegen } from '../node_modules/convex/src/cli/codegen_templates/server.ts';
@@ -44,8 +44,7 @@ for (const [name, content] of [
 	['server.js', server.JS],
 	['server.d.ts', server.DTS]
 ]) {
-	await writeFile(
-		new URL(`../convex/_generated/${name}`, import.meta.url),
-		await format(content, { parser: 'typescript' })
-	);
+	const { code, errors } = await format(name, content, { printWidth: 80, trailingComma: 'all' });
+	if (errors.length) throw new Error(JSON.stringify(errors));
+	await writeFile(new URL(`../convex/_generated/${name}`, import.meta.url), code);
 }

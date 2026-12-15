@@ -144,9 +144,7 @@ export const payees = {
 					expect(await filledInFor(page, florist)).toBe('Groceries');
 					await page.getByRole('button', { name: 'Add Transaction' }).click();
 					await dialog.getByLabel('Payee').fill(florist);
-					await expect(
-						dialog.getByText(`Groceries is remembered for ${florist}’s later imports.`)
-					).toBeVisible();
+					await expect(dialog.getByText(`Remembered for ${florist}: Groceries`)).toBeVisible();
 					await expect(remember(florist)).toHaveCount(0);
 				}
 			);

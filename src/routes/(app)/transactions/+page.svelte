@@ -57,7 +57,6 @@
 		<section
 			class="flex max-w-2xl flex-col items-start gap-2 rounded-lg border border-dashed border-input p-6"
 		>
-			<p class="font-bold">No Accounts yet</p>
 			<Button variant="outline" href={resolve('/bank')}>Connect a bank</Button>
 		</section>
 	{:else}

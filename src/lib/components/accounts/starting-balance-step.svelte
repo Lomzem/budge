@@ -176,18 +176,13 @@
 
 <Dialog.Header>
 	<Dialog.Title>Starting balance for {account.name}</Dialog.Title>
-	<Dialog.Description>
-		Budge records it on {since === null ? 'the cutover date' : `${since}, the cutover date`}.
-		Confirm or correct it.
-		{#if skippable}
-			You can change it later from the Account's actions.
-		{/if}
-	</Dialog.Description>
 </Dialog.Header>
 <form class="flex flex-col gap-4" onsubmit={confirm}>
 	<div class="flex flex-col gap-2">
 		<Label for="starting-balance">
-			{owed ? `Amount owed on ${since ?? 'the cutover date'}` : 'Starting balance'}
+			{owed
+				? `Amount owed on ${since ?? 'the cutover date'}`
+				: `Starting balance on ${since ?? 'the cutover date'}`}
 		</Label>
 		<Input
 			id="starting-balance"

@@ -1,0 +1,245 @@
+import { attr, attrTexts, classes, visible, join, inlineElement, runs } from './variants.mjs';
+import { BANNED_COPY, POPUP_CONTENT, EMPTY_STATE } from '../policy.ts';
+
+const copyNames = new Set(['aria-label', 'aria-description', 'placeholder', 'title', 'alt']);
+const boundary = /^(AlertDialog|Dialog)\.(Content|Root)$/;
+const control =
+	/^(?:h[1-6]|label|Label|legend|input|Input|select|textarea|button|Button|(?:Dialog|Card)\.Title)$/;
+const normalized = (text) => text.trim().replace(/\s+/g, ' ');
+const titleKey = (text) => normalized(text.replace(/[.!?]+\s*$/, '')).toLowerCase();
+
+const instruction = /^Enter .+ to (see|show) .+/i;
+const consequence =
+	/^(?:Only some |Not all |(?:\w+ )?(?:at most|at least|between) |(?:You |\w+ )?(?:must|cannot|can't|couldn't) )/i;
+const sentence = /[\p{L}\d][.!?]["”’')\]]?(?=\s|$)/gu;
+function prose(text, { description, muted, subordinate, protectedText }) {
+	if (EMPTY_STATE.test(text)) return true;
+	if (protectedText || !text.replaceAll('X', '').match(/\p{L}/u)) return false;
+	if (instruction.test(text)) return true;
+	if (consequence.test(text.replace(/^(?:X\s*)+/, ''))) return false;
+	const count = [...text.matchAll(sentence)].length;
+	if (description || count > 1) return true;
+	if (
+		subordinate &&
+		/^(?:Use|Choose|Select|Add|Pick|Enter|View|Manage|See|Set|Track|This|Here|You)\b/i.test(text)
+	)
+		return true;
+	return (muted || subordinate) && count > 0;
+}
+function allowsRoundControl(node) {
+	if (
+		/^(?:button|Button|Checkbox|Switch|RadioGroup\.Item|Progress|ScrollArea\.Thumb)$/.test(
+			node.name
+		)
+	)
+		return true;
+	if (
+		attrTexts(attr(node, 'role')).some((role) =>
+			['checkbox', 'radio', 'switch', 'progressbar', 'scrollbar'].includes(role)
+		)
+	)
+		return true;
+	return (
+		node.name === 'input' &&
+		attrTexts(attr(node, 'type')).some((type) => type === 'checkbox' || type === 'radio')
+	);
+}
+function pill(node, tokens, hasText) {
+	const has = (re) => tokens.some((t) => re.test(t));
+	if (has(/^(?:(?:status|count|filter)-)?(?:pill|badge|chip|tag)$/)) return true;
+	if (!hasText)
+		return tokens.includes('rounded-full') && has(/^px?-[1-9]/) && !allowsRoundControl(node);
+	if (tokens.includes('rounded-full')) return true;
+	return (
+		has(/^(inline-flex|inline-block|w-fit)$/) &&
+		has(/^px-(?:0\.5|[12](?:\.5)?)$/) &&
+		has(/^py-(?:0|0\.5|1)$/) &&
+		has(/^text-(xs|sm)$/) &&
+		has(/^(?:bg-|border(?:-|$)|ring(?:-|$))/)
+	);
+}
+function checkClasses(node, sets, hasText, popup, report) {
+	if (node.name === 'select')
+		report(
+			'local/ui-primitives',
+			node.start,
+			'Use SelectField or CategoryPicker instead of a native select.'
+		);
+	if (sets.some((tokens) => tokens.some((t) => /^overflow-(?:[xy]-)?(?:auto|scroll)$/.test(t))))
+		report('local/ui-primitives', node.start, 'Use ScrollArea for scrolling.');
+	if (
+		popup &&
+		sets.some((tokens) => tokens.some((t) => /^(?:animate|fade|zoom|slide)-out/.test(t)))
+	)
+		report(
+			'local/popup-exit',
+			node.start,
+			'Remove data-closed exit animations so the next tap reaches its target.'
+		);
+	if (sets.some((tokens) => pill(node, tokens, hasText)))
+		report(
+			'local/no-pills',
+			node.start,
+			'Show the count, status or filter as plain text or an icon.'
+		);
+}
+function copy(texts, start, report) {
+	const words = Math.max(
+		...texts.map((t) => t.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length)
+	);
+	if (words > 12)
+		report('local/concise-copy', start, `${words} words of UI copy. Keep at most 12.`);
+	for (const { regex, why, instead } of BANNED_COPY) {
+		const counts = new Map();
+		for (const text of texts) {
+			const current = new Map();
+			for (const [match] of text.replace(/\s+/g, ' ').matchAll(regex))
+				current.set(match, (current.get(match) ?? 0) + 1);
+			for (const [match, n] of current) counts.set(match, Math.max(n, counts.get(match) ?? 0));
+		}
+		for (const [match, n] of counts)
+			for (let i = 0; i < n; i++)
+				report('local/banned-copy', start, `"${match}" ${why} ${instead}`);
+	}
+}
+function repeated(node, texts, sets, source) {
+	const title = attr(node, 'title');
+	if (!title) return false;
+	const clipped = sets.some((tokens) => tokens.some((t) => /^(truncate|line-clamp-)/.test(t)));
+	const label = attr(node, 'aria-label');
+	const [value] = attrTexts(title);
+	if (!value) return false;
+	if (value.includes('X')) {
+		const binding = title.value.expression;
+		if (!binding) return false;
+		const expr =
+			label?.value.expression ??
+			(!clipped && node.fragment.nodes.find((n) => n.type === 'ExpressionTag')?.expression);
+		return expr && source.slice(binding.start, binding.end) === source.slice(expr.start, expr.end);
+	}
+	return [...(clipped ? [] : texts), ...attrTexts(label)].some(
+		(t) => titleKey(value) === titleKey(t.replace(/\bX\b/g, ''))
+	);
+}
+function roleOf(node, aliases) {
+	const [root, ...path] = node.name.split('.');
+	return [aliases.get(root) ?? root, ...path].join('.');
+}
+function confirmation(scope, members) {
+	const has = (name) => members.some((item) => item.role === name);
+	if (scope?.role === 'AlertDialog.Content')
+		return has('AlertDialog.Action') && has('AlertDialog.Cancel');
+	const title = members.find((item) => item.role === 'Dialog.Title')?.texts.join(' ') ?? '';
+	if (/^Delete\b/.test(title))
+		return members.some(({ node }) => attrTexts(attr(node, 'variant')).includes('destructive'));
+	return (
+		title.endsWith('?') &&
+		has('Dialog.Footer') &&
+		members.some(({ texts }) => texts.includes('Cancel')) &&
+		members.some(({ node, texts }) => attr(node, 'onclick') && !texts.includes('Cancel'))
+	);
+}
+function aliasesOf(imports) {
+	const aliases = new Map();
+	for (const statement of imports) {
+		const module = statement.source.value.split('/').at(-1);
+		const namespace = { dialog: 'Dialog', 'alert-dialog': 'AlertDialog', card: 'Card' }[module];
+		if (!namespace) continue;
+		for (const s of statement.specifiers) {
+			const part = s.imported?.name?.replace(new RegExp('^' + namespace), '');
+			aliases.set(s.local.name, part ? namespace + '.' + part : namespace);
+		}
+	}
+	return aliases;
+}
+function previous(node) {
+	for (let fragment = node.parent; fragment; fragment = fragment.parent) {
+		if (fragment.type !== 'Fragment') continue;
+		const other = fragment.nodes
+			.slice(0, fragment.nodes.indexOf(node))
+			.findLast((n) => n.type !== 'Comment' && (n.type !== 'Text' || n.data.trim()));
+		if (other) return other;
+		node = fragment.parent;
+		if (node?.type !== 'IfBlock' && !['div', 'span'].includes(node?.name)) break;
+	}
+}
+function inspectText(item, confirmed, report) {
+	const { node, role, sets, texts } = item;
+	const description = /^(?:Card|Dialog)\.Description$/.test(role);
+	if (!description && !/^(p|span|small|div|h[1-6]|AlertDialog\.Description)$/.test(role)) return;
+	const muted = sets.some((tokens) => tokens.includes('text-muted-foreground'));
+	const subordinate = control.test(previous(node)?.name);
+	const protectedText = confirmed || item.warning || role === 'AlertDialog.Description';
+	if (texts.some((text) => prose(text, { description, muted, subordinate, protectedText })))
+		report(
+			'local/no-ui-prose',
+			node.start,
+			'Remove the explanation. Keep the value, constraint, action or confirmation impact.'
+		);
+}
+function element(node, aliases, bindings) {
+	const sets = classes(node, bindings);
+	const texts = join(node.fragment.nodes.map(visible)).map(normalized).filter(Boolean);
+	const role = roleOf(node, aliases);
+	const warning =
+		attrTexts(attr(node, 'role')).includes('alert') ||
+		sets.some((tokens) =>
+			tokens.some((t) => /^(?:text-(?:warning|destructive)|bg-warning-tint)$/.test(t))
+		) ||
+		role === 'details';
+	return { node, role, sets, texts, warning };
+}
+export function template(nodes, source, file, report) {
+	const imports = nodes.filter((n) => n.type === 'ImportDeclaration');
+	const aliases = aliasesOf(imports);
+	const bindings = new Map(
+		nodes
+			.filter((n) => n.type === 'VariableDeclarator' && n.id.name)
+			.map((n) => [n.id.name, n.init])
+	);
+	const scopes = collect(nodes, aliases, bindings, report);
+	for (const [scope, members] of scopes) inspect(scope, members, source, file, bindings, report);
+}
+function collect(nodes, aliases, bindings, report) {
+	const scopes = new Map([[null, []]]);
+	const items = new Map();
+	for (const node of nodes) {
+		if (node.type === 'Fragment' && !inlineElement(node.parent) && node.parent?.name !== 'title')
+			runs(node, (texts, start) => copy(texts, start, report));
+		if (node.type === 'Attribute' && copyNames.has(node.name))
+			copy(attrTexts(node), node.start, report);
+		if (!['Component', 'RegularElement'].includes(node.type)) continue;
+		const item = element(node, aliases, bindings);
+		items.set(node, item);
+		let scope = null;
+		for (let p = node.parent; p; p = p.parent) {
+			const outer = items.get(p);
+			if (!outer) continue;
+			if (boundary.test(outer.role)) {
+				scope = outer;
+				break;
+			}
+			if (outer.warning) item.warning = true;
+		}
+		if (!scopes.has(scope)) scopes.set(scope, []);
+		scopes.get(scope).push(item);
+	}
+	return scopes;
+}
+function inspect(scope, members, source, file, bindings, report) {
+	const confirmed = confirmation(scope, members);
+	for (const item of members) {
+		const { node, sets, texts } = item;
+		inspectText(item, confirmed, report);
+		const popup =
+			POPUP_CONTENT.test(file) &&
+			attrTexts(attr(node, 'class'), bindings).some((t) =>
+				/\bdata-closed:(animate|fade|zoom|slide)-out/.test(t)
+			);
+		checkClasses(node, sets, texts.length > 0, popup, report);
+		if (/^(?:\w+\.)?Badge$/.test(node.name))
+			report('local/no-pills', node.start, 'Replace Badge with plain text.');
+		if (repeated(node, texts, sets, source))
+			report('local/no-redundant-title', attr(node, 'title').start, 'Remove the repeated title.');
+	}
+}

@@ -99,9 +99,9 @@ describe('the Budge MCP server', () => {
 		expect(batch('budge_set_targets', 'targets')).toEqual([1, 50]);
 		expect(batch('budge_assign_money', 'operations')).toEqual([1, 100]);
 		expect(batch('budge_approve_transactions', 'transactionIds')).toEqual([1, 100]);
-		expect((byName.get('budge_apply_proposal')?.inputSchema as JsonSchema).required).toEqual([
-			'id'
-		]);
+		expect(
+			(byName.get('budge_apply_proposal')?.inputSchema as JsonSchema | undefined)?.required
+		).toEqual(['id']);
 		for (const tool of tools) {
 			expect(tool.description, tool.name).not.toMatch(/said yes|showed the owner|has not seen/);
 			expect((tool.inputSchema as JsonSchema).additionalProperties, tool.name).toBe(false);

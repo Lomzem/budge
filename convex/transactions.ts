@@ -311,7 +311,6 @@ async function filtered(
 ) {
 	return await narrowestIndex(ctx, { accountId, categoryId, uncategorized, payeeId, from, to })
 		.order('desc')
-		// eslint-disable-next-line @convex-dev/no-filter-in-query
 		.filter((q) =>
 			q.and(
 				approval === 'approved' ? q.neq(q.field('approved'), false) : true,

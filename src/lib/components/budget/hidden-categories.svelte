@@ -83,9 +83,9 @@
 			{#each rows as row (row.id)}
 				<li class="flex min-h-11 flex-wrap items-center gap-x-4 px-4 py-1.5">
 					<span class="min-w-0 grow">
-						<span class={['block break-words', row.kind === 'group' && 'font-semibold']}
-							>{row.name}</span
-						>
+						<span class={['block break-words', row.kind === 'group' && 'font-semibold']}>
+							{row.name}
+						</span>
 					</span>
 					{#if row.kind === 'category'}
 						{@render balance(row.available)}

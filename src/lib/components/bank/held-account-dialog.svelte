@@ -189,7 +189,7 @@
 					<form class="flex flex-col gap-5" onsubmit={decide}>
 						<fieldset class="flex flex-col gap-3">
 							<legend class="mb-3 font-bold">Where its transactions go</legend>
-							<RadioGroup.Root bind:value={session.choice} onValueChange={showDetails}>
+							<RadioGroup.Root bind:value={session.choice} onValueChange={() => void showDetails()}>
 								<div class="flex min-h-9 items-center gap-2.5">
 									<RadioGroup.Item value="new" id="held-to-new" />
 									<Label for="held-to-new">Into a new Account</Label>
@@ -207,9 +207,9 @@
 										<div class="flex min-w-0 flex-col">
 											<Label for="held-to-{account._id}">Into {account.name}</Label>
 											{#if feeder !== undefined}
-												<span id="held-fed-{account._id}" class="text-sm text-muted-foreground"
-													>Already fed by {feeder}</span
-												>
+												<span id="held-fed-{account._id}" class="text-sm text-muted-foreground">
+													Already fed by {feeder}
+												</span>
 											{/if}
 										</div>
 									</div>
@@ -248,11 +248,11 @@
 								</fieldset>
 							</fieldset>
 						{:else if target !== undefined && session.bankAccount.kind === null}
-							<p bind:this={details} class="scroll-mb-36 rounded-md bg-muted p-4">
+							<p bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
 								The bank didn't say its kind. Make sure it's {kindName(target.kind)}.
 							</p>
 						{:else if session.choice === 'ignore'}
-							<p bind:this={details} class="scroll-mb-36 rounded-md bg-muted p-4">
+							<p bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
 								Its waiting transactions are deleted. Bring it back from its Bank card.
 							</p>
 						{/if}

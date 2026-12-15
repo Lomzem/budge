@@ -6,7 +6,8 @@
 
 	type Props = WithElementRef<
 		Omit<HTMLInputAttributes, 'type' | 'value'> & { value?: string | number | null } & (
-				{ type: 'file'; files?: FileList } | { type?: InputType; files?: undefined }
+				| { type: 'file'; files?: FileList }
+				| { type?: InputType; files?: undefined }
 			)
 	>;
 

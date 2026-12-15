@@ -63,7 +63,8 @@ interface PlaidClientShape {
 }
 
 export type LinkRequest = { clientUserId: string } & (
-	{ mode: 'update'; accessToken: string } | { mode: 'create'; webhook: string }
+	| { mode: 'update'; accessToken: string }
+	| { mode: 'create'; webhook: string }
 );
 
 export interface LinkedItem {

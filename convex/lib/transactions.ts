@@ -419,7 +419,12 @@ function isPlainUnlinked(transaction: Doc<'transactions'>): boolean {
 type SystemField = '_id' | '_creationTime';
 type DerivedTransactionField = 'searchText' | 'bankChange';
 type FixedBankRowField =
-	'source' | 'sourceId' | 'accountId' | 'connectionAccountId' | 'merchantName' | 'transactionId';
+	| 'source'
+	| 'sourceId'
+	| 'accountId'
+	| 'connectionAccountId'
+	| 'merchantName'
+	| 'transactionId';
 type RevisedTransaction = Record<
 	Exclude<keyof Doc<'transactions'>, SystemField | DerivedTransactionField>,
 	unknown

@@ -190,7 +190,7 @@
 			</p>
 		{:else if bank.service?.environment === 'sandbox'}
 			<p class="rounded-lg bg-muted p-4">
-				Plaid sandbox. Sign in as <kbd class="font-bold">user_good</kbd> with password
+				Plaid sandbox login <kbd class="font-bold">user_good</kbd> with password
 				<kbd class="font-bold">pass_good</kbd>.
 			</p>
 		{/if}
@@ -235,14 +235,17 @@
 				bind:this={nextLink}
 				href="{resolve('/transactions')}?account={next.accountId}&category=uncategorized"
 				class="font-medium underline underline-offset-4 hover:no-underline"
-				>Categorize its Transactions</a
 			>
+				Categorize its Transactions
+			</a>
 		{:else if result !== '' && next?.to === 'history'}
 			<a
 				bind:this={nextLink}
 				href={resolve('/(app)/transactions/[accountId]', { accountId: next.accountId })}
-				class="font-medium underline underline-offset-4 hover:no-underline">Open {next.name}</a
+				class="font-medium underline underline-offset-4 hover:no-underline"
 			>
+				Open {next.name}
+			</a>
 		{/if}
 	</p>
 	{#if result !== ''}

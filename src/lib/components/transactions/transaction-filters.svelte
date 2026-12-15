@@ -176,9 +176,9 @@
 			>
 				<SlidersHorizontalIcon aria-hidden="true" />
 				<span class="@max-md:sr-only">Filters</span>
-				<span class={['text-left', narrowed > 0 ? 'min-w-4' : '@max-md:hidden @md:min-w-4']}
-					>{narrowed > 0 ? narrowed : ''}</span
-				>
+				<span class={['text-left', narrowed > 0 ? 'min-w-4' : '@max-md:hidden @md:min-w-4']}>
+					{narrowed > 0 ? narrowed : ''}
+				</span>
 			</Button>
 		</div>
 		<div class="grid @md:min-w-24">
@@ -210,9 +210,9 @@
 						class="inline-flex min-h-8 max-w-full min-w-0 items-center gap-1 rounded-sm px-1 text-left text-sm font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11"
 						onclick={() => removeFilter(filter, index)}
 					>
-						<span class="min-w-0 break-words"
-							><span class="sr-only">Remove </span>{filter.label}</span
-						>
+						<span class="min-w-0 break-words">
+							<span class="sr-only">Remove </span>{filter.label}
+						</span>
 						<XIcon aria-hidden="true" class="size-4 shrink-0" />
 					</button>
 				</li>

@@ -313,9 +313,9 @@
 {/snippet}
 
 {#snippet stackedAvailable(cents: number, tone: string)}
-	<span class="mt-1 block text-xs font-medium tabular-nums @md:hidden {tone}"
-		><span class="sr-only">Available </span>{formatCents(cents)}</span
-	>
+	<span class="mt-1 block text-xs font-medium tabular-nums @md:hidden {tone}">
+		<span class="sr-only">Available </span>{formatCents(cents)}
+	</span>
 {/snippet}
 
 {#snippet groupHeader(group: Group, shut: boolean)}
@@ -390,9 +390,9 @@
 		<span class="font-medium">{formatCents(group.activity)}</span>
 	</Table.Cell>
 	<Table.Cell align="end" numeric showFrom="md">
-		<span class={['font-medium', group.available < 0 && 'text-destructive']}
-			>{formatCents(group.available)}</span
-		>
+		<span class={['font-medium', group.available < 0 && 'text-destructive']}>
+			{formatCents(group.available)}
+		</span>
 	</Table.Cell>
 {/snippet}
 
@@ -475,9 +475,9 @@
 											{formatCents(category.activity)}
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="md">
-											<span class={['font-medium', status?.class]}
-												>{formatCents(category.available)}</span
-											>
+											<span class={['font-medium', status?.class]}>
+												{formatCents(category.available)}
+											</span>
 										</Table.Cell>
 									</Table.Row>
 								{/snippet}

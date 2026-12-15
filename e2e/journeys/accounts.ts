@@ -84,7 +84,7 @@ export const accounts = {
 
 			await step('increase the Savings Starting Balance by $100', async () => {
 				const dialog = await openStartingBalance(page, 'Savings');
-				const field = dialog.getByLabel('Starting balance', { exact: true });
+				const field = dialog.getByLabel(/^Starting balance on .+$/);
 				await expect(field).not.toHaveValue('');
 				const start = cents(await field.inputValue());
 				await field.fill(typed(start + 10_000));
@@ -427,9 +427,6 @@ export const accounts = {
 					await expect(dialog.getByRole('button', { name: 'Suggest again' })).toBeEnabled();
 					await expect(dialog.getByLabel('Starting balance')).toHaveValue('');
 					await expect(dialog.getByLabel('Starting balance')).not.toHaveAttribute('placeholder');
-					await expect(dialog).toHaveAccessibleDescription(
-						/^Budge records it on [A-Z][a-z]{2} 1, \d{4}, the cutover date\. Confirm or correct it\./
-					);
 					await dialog.getByText('What it’s based on').click();
 					await expect(dialog).toContainText(
 						'Sample Statement Savings ending 6604 at Sample Community Bank'
@@ -442,7 +439,10 @@ export const accounts = {
 						.getByText(/^Every Transaction since .+ arrived\?$/)
 						.textContent();
 					const date = /since (.+) arrived/.exec(since ?? '')?.[1] ?? '';
-					expect(date).toMatch(/\d{4}$/);
+					expect(date).toMatch(/^[A-Z][a-z]{2} 1, \d{4}$/);
+					await expect(dialog.getByLabel('Starting balance')).toHaveAccessibleName(
+						`Starting balance on ${date}`
+					);
 					await expect(dialog).toContainText(
 						`Check your bank statement for the balance at the start of ${date}.`
 					);

@@ -206,12 +206,14 @@
 				node.scrollIntoView({ block: 'nearest' });
 			}}
 			aria-hidden="true"
-			class="mt-1 block text-xs whitespace-normal text-destructive max-sm:px-2">{invalidHint}</span
+			class="mt-1 block text-xs whitespace-normal text-destructive max-sm:px-2"
 		>
+			{invalidHint}
+		</span>
 	{:else if refused}
-		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive max-sm:px-2"
-			>Not saved</span
-		>
+		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive max-sm:px-2">
+			Not saved
+		</span>
 		<div
 			class="flex flex-wrap justify-end gap-x-3 max-sm:px-2 pointer-coarse:flex-col pointer-coarse:items-end"
 		>
@@ -223,8 +225,10 @@
 				onpointerdown={(event) => {
 					event.preventDefault();
 				}}
-				onclick={retry}>Retry</button
+				onclick={retry}
 			>
+				Retry
+			</button>
 			<button
 				type="button"
 				aria-label="Restore {label}"
@@ -232,8 +236,10 @@
 				onpointerdown={(event) => {
 					event.preventDefault();
 				}}
-				onclick={restore}>Restore</button
+				onclick={restore}
 			>
+				Restore
+			</button>
 		</div>
 	{/if}
 </div>

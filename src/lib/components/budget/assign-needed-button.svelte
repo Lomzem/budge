@@ -38,5 +38,6 @@
 <Button {size} {variant} aria-label={label} disabled={assigning} onclick={assign}>
 	Assign {formatCents(needed)}
 </Button>
-{#if error}<span role="alert" class="block text-xs whitespace-normal text-destructive">{error}</span
-	>{/if}
+{#if error}<span role="alert" class="block text-xs whitespace-normal text-destructive">
+		{error}
+	</span>{/if}

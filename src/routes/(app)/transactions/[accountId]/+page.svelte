@@ -155,11 +155,13 @@
 							href="{resolve('/bank')}#connection-{feeder._id}"
 							aria-describedby={attention === null ? undefined : 'account-sync-attention'}
 							class="font-medium text-foreground underline underline-offset-4 hover:no-underline pointer-coarse:after:absolute pointer-coarse:after:inset-0"
-							>{feeder.name}</a
 						>
+							{feeder.name}
+						</a>
 						{#if attention !== null}
-							· <span id="account-sync-attention" class="font-medium text-warning">{attention}</span
-							>
+							<span id="account-sync-attention" class="ml-1 font-medium text-warning">
+								{attention}
+							</span>
 						{/if}
 					</p>
 				{/if}
@@ -186,8 +188,9 @@
 					>
 						{#if account.lastReconciledOn}
 							Reconciled
-							<time datetime={account.lastReconciledOn}>{formatDate(account.lastReconciledOn)}</time
-							>
+							<time datetime={account.lastReconciledOn}>
+								{formatDate(account.lastReconciledOn)}
+							</time>
 						{:else}
 							Not reconciled yet
 						{/if}
@@ -223,9 +226,9 @@
 {:else if accounts.loaded}
 	<h1 class="text-2xl font-bold tracking-tight">No such Account</h1>
 	<p class="mt-2">
-		<a class="underline underline-offset-4 hover:no-underline" href={resolve('/transactions')}
-			>All Transactions</a
-		>
+		<a class="underline underline-offset-4 hover:no-underline" href={resolve('/transactions')}>
+			All Transactions
+		</a>
 	</p>
 {:else}
 	<p role="status" class="text-muted-foreground">Loading…</p>

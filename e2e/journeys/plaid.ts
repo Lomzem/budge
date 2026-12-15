@@ -332,7 +332,7 @@ export const plaid = {
 
 			await step('only Sample Savings Bank asks for a reconnect', async () => {
 				await expect(savings).toContainText(needsReconnect);
-				await expect(savings).toContainText('Feeds no Budge Account yet.');
+				await expect(savings.getByRole('list', { name: /^Where .+ goes$/ })).toHaveCount(0);
 				await expect(savings).not.toContainText('choose where they go');
 				await expect(card(page, 'Sample Credit Union')).not.toContainText(needsReconnect);
 			});
@@ -524,7 +524,7 @@ export const plaid = {
 
 			await step('the Bank card lists it under Ignored bank Accounts', async () => {
 				await openBank(page);
-				await expect(communityBank).toContainText('Feeds no Budge Account yet.');
+				await expect(communityBank.getByRole('list', { name: /^Where .+ goes$/ })).toHaveCount(0);
 				await expect(
 					communityBank.getByRole('region', { name: 'Ignored bank Accounts' })
 				).toBeVisible();
@@ -545,7 +545,7 @@ export const plaid = {
 				).toBeFocused();
 				await expect(
 					communityBank.getByRole('region', { name: 'New bank Accounts' })
-				).toContainText('No transactions waiting yet');
+				).toContainText('0 transactions waiting');
 			});
 		}
 	}

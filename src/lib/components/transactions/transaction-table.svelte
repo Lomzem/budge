@@ -455,7 +455,7 @@
 			return `${countedTransactions(rows.length, filterValues)}, from ${newest}. ${rest}`;
 		}
 		if (rows.length === 0 && filters.bankChanges) return 'No bank changes.';
-		if (rows.length === 0) return filtering ? 'No Transactions match.' : 'No Transactions yet.';
+		if (rows.length === 0) return filtering ? '0 matches' : '0 Transactions';
 		const counted = countedTransactions(rows.length, filterValues);
 		return canShowMore ? `${counted} shown, more below` : counted;
 	});
@@ -1238,7 +1238,7 @@
 				choices={choicesFor(row)}
 				optIn={rememberingFor(row)}
 				onValueChange={(option: string, remember: boolean) =>
-					pickCategory(row, option, payee, remember)}
+					void pickCategory(row, option, payee, remember)}
 			/>
 		</span>
 	{/if}
@@ -1302,8 +1302,10 @@
 						type="button"
 						aria-label="Clear selection"
 						class={linkButton}
-						onclick={clearSelection}>Clear</button
+						onclick={clearSelection}
 					>
+						Clear
+					</button>
 				{:else if undo}
 					<span class="break-words">{undo.text}</span>
 					{#if undo.kind !== 'undone'}
@@ -1312,8 +1314,10 @@
 							type="button"
 							disabled={undoBlocked}
 							class={[linkButton, 'disabled:pointer-events-none disabled:opacity-50']}
-							onclick={undoLast}>Undo</button
+							onclick={undoLast}
 						>
+							Undo
+						</button>
 					{/if}
 				{:else}
 					<span class="break-words">{result}</span>
@@ -1335,7 +1339,7 @@
 								accepts: () => true
 							}}
 							onValueChange={(option: string, approveToo: boolean) =>
-								categorizeSelected(option, approveToo)}
+								void categorizeSelected(option, approveToo)}
 						/>
 					</div>
 				{/if}
@@ -1394,8 +1398,7 @@
 							indeterminate={selecting && selected.length < rows.length}
 							disabled={rows.length === 0}
 							id="transaction-select-all"
-							aria-label="Select all {rows.length} shown"
-							title="Select all shown"
+							aria-label="Select all {String(rows.length)} shown"
 						/>
 					</Table.Head>
 					{#if !byPayee}
@@ -1406,9 +1409,13 @@
 					{/if}
 					<Table.Head>
 						<span class="@max-lg:sr-only">{byPayee ? 'Date' : 'Payee'}</span>
-						<label for="transaction-select-all" aria-hidden="true" class="cursor-pointer @lg:hidden"
-							>All {rows.length} shown</label
+						<label
+							for="transaction-select-all"
+							aria-hidden="true"
+							class="cursor-pointer @lg:hidden"
 						>
+							All {rows.length} shown
+						</label>
 					</Table.Head>
 					<Table.Head width="name" showFrom="4xl">Category</Table.Head>
 					<Table.Head width="note" showFrom={memoFrom}>Memo</Table.Head>
@@ -1416,9 +1423,9 @@
 						<span class="@max-lg:sr-only">Amount</span>
 					</Table.Head>
 					<Table.Head width="check" align="center" showFrom="lg">Cleared</Table.Head>
-					<Table.Head width="action" showFrom="2xl"
-						><span class="sr-only">Approval</span></Table.Head
-					>
+					<Table.Head width="action" showFrom="2xl">
+						<span class="sr-only">Approval</span>
+					</Table.Head>
 				</Table.Row>
 			</Table.Header>
 			{#each sections as section (section.label)}
@@ -1509,8 +1516,10 @@
 					if (!removed.ok) return;
 					afterRemoval = removed.value;
 					removal.close(opening);
-				}}>Delete</AlertDialog.Action
+				}}
 			>
+				Delete
+			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>

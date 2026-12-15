@@ -1,0 +1,313 @@
+import { expect, test } from 'vitest';
+import { lint } from './rules/svelte.mjs';
+const file = 'src/lib/components/example.svelte';
+const rules = (source: string, path = file) => lint(path, source).map((d) => d.rule);
+const badge =
+	"<script lang=\"ts\">\n\tlet {\n\t\tcount,\n\t\tlabel,\n\t\ttone = 'plain'\n\t}: { count: string; label: string; tone?: 'plain' | 'bad' | 'warn' } = $props();\n\n\tconst tones = {\n\t\tplain: 'bg-primary text-primary-foreground',\n\t\tbad: 'bg-destructive-tint text-destructive ring-1 ring-destructive',\n\t\twarn: 'bg-warning-tint text-warning ring-1 ring-warning'\n\t};\n</script>\n\n<span\n\tclass={[\n\t\t'inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-xs leading-none font-bold',\n\t\ttones[tone]\n\t]}\n>\n\t{count}<span class=\"sr-only\">&nbsp;{label}</span>\n</span>\n";
+test('the former SectionBadge reports its count at the opening tag', () => {
+	expect(lint(file, badge)).toContainEqual(
+		expect.objectContaining({ rule: 'local/no-pills', line: 15 })
+	);
+});
+
+test.each([
+	[
+		'no-pills',
+		'<span class="rounded-full px-2" />',
+		'<button aria-label="Add" class="rounded-full p-2"><Icon /></button>'
+	],
+	[
+		'no-pills',
+		'<span class="rounded-full px-2">{n}</span>',
+		'<span role="switch" class="rounded-full p-1"><span /></span>'
+	],
+	[
+		'no-redundant-title',
+		'<span class="truncate" title={name} aria-label={name}>{name}</span>',
+		'<span class="truncate" title={name}>{name}</span>'
+	],
+	[
+		'no-redundant-title',
+		'<span title={value}>{value}</span>',
+		'<span title={value}>{label}</span>'
+	],
+	[
+		'no-pills',
+		'<script>import {Badge as Item} from "$lib/components/ui/badge";</script><Item />',
+		'<BadgeCheck />'
+	],
+	['no-pills', '<div class="status-badge">Paid</div>', '<div class="pillars">Paid</div>'],
+	[
+		'no-pills',
+		'<button class="rounded-full px-2">Cleared</button>',
+		'<button class="size-10 rounded-full"><Icon/></button>'
+	],
+	[
+		'no-pills',
+		'<span class="inline-flex bg-warning/10 px-2 py-0.5 text-xs">{count}</span>',
+		'<span class={ok ? "inline-flex bg-muted text-xs":"px-2 py-1"}>{count}</span>'
+	],
+	[
+		'no-pills',
+		'<script>const s=cn("rounded-full","px-2")</script><span class={s}>{status}</span>',
+		'<div role="progressbar" class="rounded-full"><div /></div>'
+	],
+	[
+		'no-pills',
+		'<span class:rounded-full={ok}><strong>{n}</strong></span>',
+		'<RadioGroup.Item class="rounded-full"><span class="rounded-full" /></RadioGroup.Item>'
+	],
+	[
+		'no-ui-prose',
+		'<h2>Export</h2><p>Choose the file type below</p>',
+		'<h2>Export</h2><button>Download CSV</button>'
+	],
+	[
+		'no-ui-prose',
+		'<Card.Description>Monthly totals</Card.Description>',
+		'<p class="text-muted-foreground">Net balance {total}</p>'
+	],
+	[
+		'no-ui-prose',
+		'<script>import {Description as Help} from "$lib/components/ui/dialog";</script><Help>Choose an option</Help>',
+		'<Dialog.Description>{waiting}</Dialog.Description>'
+	],
+	[
+		'no-ui-prose',
+		'<Label>Payee</Label><small>Type a name.</small>',
+		'<p role="alert">Save failed. Try again.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<p>{#if ready}Enter amounts to see what’s left.{:else}{amount}{/if}</p>',
+		'<p class="text-muted-foreground">Categorize at most {limit} at once.</p>'
+	],
+	['no-ui-prose', '<p role="status">No Accounts yet.</p>', '<p role="status">0 matches</p>'],
+	[
+		'no-ui-prose',
+		'<p>It has no Categories.</p>',
+		'<Dialog.Content><Dialog.Title>Delete {name}</Dialog.Title><Dialog.Description>Moves all Transactions.</Dialog.Description><Button variant="destructive">Delete</Button></Dialog.Content>'
+	],
+	[
+		'no-ui-prose',
+		'<span>Here is your budget. Start here.</span>',
+		'<span class="text-muted-foreground">$10.00</span>'
+	],
+	[
+		'no-redundant-title',
+		'<button title=" Save. ">Save</button>',
+		'<button title="Save all">Save</button>'
+	],
+	[
+		'no-redundant-title',
+		'<Checkbox aria-label="Select all {rows.length} shown" title="Select all shown"/>',
+		'<span class="truncate" title={name}>{name}</span>'
+	],
+	['ui-primitives', '<select><option>A</option></select>', '<SelectField />'],
+	['ui-primitives', '<div class="overflow-y-auto"/>', '<ScrollArea class="overflow-hidden"/>'],
+	[
+		'ui-primitives',
+		'<div class={["flex",wide&&"overflow-x-auto"]}/>',
+		'<span>overflow-auto</span>'
+	],
+	[
+		'ui-primitives',
+		'<div class={`p-1 ${wide?"flex":""} sm:overflow-scroll`}/>',
+		'<div title="overflow-scroll"></div>'
+	],
+	['ui-primitives', '<div class:overflow-auto={wide}/>', '<div class="overflow-hidden"/>'],
+	[
+		'ui-primitives',
+		'<script>const rows=cn("flex","overflow-y-auto")</script><div class={rows}/>',
+		'<script>const hint="Avoid overflow-auto here."</script><p>{hint}</p>'
+	]
+])('%s detects %s', (id, invalid, valid) => {
+	expect(rules(invalid)).toContain('local/' + id);
+	expect(rules(valid)).not.toContain('local/' + id);
+});
+test.each([
+	[
+		'no-restyle',
+		'<script>import {Button as Action} from "$lib/components/ui/button";</script><Action class="bg-red-500">Save</Action>'
+	],
+	['no-raw-colors', '<p class="bg-red-500"/>'],
+	['no-arbitrary-values', '<div class="w-[37px]"/>'],
+	['no-inline-styles', '<p style="color:red"/>'],
+	['no-unknown-classes', '<p class="definitely-invalid"/>'],
+	[
+		'require-static-classes',
+		'<script>import { Button } from "$lib/components/ui/button";</script><Button class={getDynamicClass()}>Save</Button>'
+	]
+])('shadcn/%s applies the installed theme contract', (id, invalid) => {
+	expect(rules(invalid)).toContain('shadcn/' + id);
+	expect(rules('<p class="text-muted-foreground">Total</p>')).not.toContain('shadcn/' + id);
+});
+test('generated primitives still enforce UI policy', () => {
+	const findings = rules(
+		'<span style="color:red" class="rounded-full">No Accounts yet</span>',
+		'src/lib/components/ui/separator/separator.svelte'
+	);
+	expect(findings).toContain('local/no-pills');
+	expect(findings).toContain('local/no-ui-prose');
+	expect(findings).not.toContain('shadcn/no-inline-styles');
+});
+test.each([
+	'dropdown-menu/dropdown-menu-content',
+	'dropdown-menu/dropdown-menu-sub-content',
+	'context-menu/context-menu-content',
+	'popover/popover-content',
+	'select/select-content'
+])('only opening animations are allowed on %s', (name) => {
+	const path = 'src/lib/components/ui/' + name + '.svelte';
+	const closed = '<Content class={cn("data-closed:zoom-out-95",className)}/>';
+	expect(rules(closed, path)).toContain('local/popup-exit');
+	expect(rules('<Content class="data-open:animate-in"/>', path)).not.toContain('local/popup-exit');
+	expect(rules(closed, 'src/lib/components/ui/dialog/dialog-content.svelte')).not.toContain(
+		'local/popup-exit'
+	);
+});
+const approval =
+	'oxlint-disable-next-line local/no-ui-prose -- bank wording; expires 2999-01-01; approved by Owner';
+test.each([
+	'oxlint-disable',
+	'oxlint-disable-next-line',
+	'oxlint local/no-ui-prose: off',
+	approval.replace('-next-line', ''),
+	approval.replace('-next-line', '-line'),
+	approval.replace('local/no-ui-prose', 'local/no-pills, local/no-ui-prose'),
+	approval.replace('2999', '2020'),
+	approval.replace('2999-01-01', '2999-02-30'),
+	approval.replace(' -- bank wording', ''),
+	approval.split(';')[0] ?? '',
+	approval.replace('no-ui-prose', 'exception-terms')
+])('enforces exception terms even for %s', (comment) => {
+	expect(rules(`<!-- ${comment} -->\n<p>No Accounts yet</p>`)).toContain('local/exception-terms');
+	expect(rules(`// ${comment}\nfoo();`, 'src/example.ts')).toContain('local/exception-terms');
+});
+test('an approved exception covers just the next line and rule', () => {
+	const findings = rules(
+		`<!-- ${approval} -->\n<p class="rounded-full">No Accounts yet</p>\n<p>No Transactions yet.</p>`
+	);
+	expect(findings.filter((id) => id === 'local/no-ui-prose')).toHaveLength(1);
+	expect(findings).toContain('local/no-pills');
+	expect(findings).not.toContain('local/exception-terms');
+});
+
+test.each([
+	[
+		'require-each-key',
+		'{#each rows as row}{row}{/each}',
+		'{#each rows as row (row.id)}{row}{/each}'
+	],
+	[
+		'valid-each-key',
+		'{#each rows as row (constant)}{row}{/each}',
+		'{#each rows as row (row.id)}{row}{/each}'
+	],
+	['no-at-html-tags', '{@html html}', '{html}'],
+	['no-at-debug-tags', '{@debug rows}', '{rows}'],
+	['no-inspect', '<script>$inspect(value)</script>', '<script>const x=$state(0)</script>'],
+	[
+		'no-navigation-without-resolve',
+		'<a href="/bank">Bank</a>',
+		'<a href={resolve("/bank")}>Bank</a>'
+	],
+	[
+		'no-navigation-without-resolve',
+		'<script>goto("/bank")</script>',
+		'<script>goto(resolve("/bank"))</script>'
+	],
+	['no-raw-special-elements', '<window/>', '<svelte:window/>'],
+	[
+		'no-dom-manipulating',
+		'<script>let el;el.innerHTML="text"</script><div bind:this={el}/>',
+		'<div>{value}</div>'
+	],
+	['no-object-in-text-mustaches', '<p>{{foo:1}}</p>', '<Input value={{foo:1}}/>'],
+	[
+		'no-not-function-handler',
+		'<button onclick={false}>Add</button>',
+		'<button onclick={add}>Add</button>'
+	],
+	[
+		'no-svelte-internal',
+		'<script>import { a } from "svelte/internal"</script>',
+		'<script>import {tick} from "svelte"</script>'
+	],
+	[
+		'no-store-async',
+		'<script>const s=writable(0,async()=>1)</script>',
+		'<script>const s=writable(0)</script>'
+	],
+	[
+		'require-store-reactive-access',
+		'<script>const count=writable(0)</script>{count}',
+		'<script>const count=writable(0)</script>{$count}'
+	],
+	[
+		'require-event-dispatcher-types',
+		'<script>const d=createEventDispatcher()</script>',
+		'<script lang="ts">const d=createEventDispatcher<{event:number}>()</script>'
+	],
+	[
+		'no-unnecessary-state-wrap',
+		'<script>let m=$state(new SvelteMap())</script>',
+		'<script>let m=new SvelteMap()</script>'
+	],
+	[
+		'prefer-svelte-reactivity',
+		'<script>const m=new Map();m.set(0,1)</script>',
+		'<script>const m=new SvelteMap();m.set(0,1)</script>'
+	],
+	[
+		'prefer-writable-derived',
+		'<script>let x=$state(0);$effect(()=>{x=y})</script>',
+		'<script>let x=$derived(y)</script>'
+	],
+	[
+		'no-unused-props',
+		'<script lang="ts">let {x}:{x:string;y:string}=$props()</script>',
+		'<script lang="ts">let {x}:{x:string}=$props()</script>'
+	],
+	['no-useless-mustaches', '<p>{"Save"}</p>', '<p>Save</p>'],
+	[
+		'no-useless-children-snippet',
+		'<Panel>{#snippet children()}Hello{/snippet}</Panel>',
+		'<Panel>Hello</Panel>'
+	],
+	['no-unknown-style-directive-property', '<p style:typo={a}/>', '<p style:--token={a}/>'],
+	['no-dupe-style-properties', '<p style="color:red;color:blue"/>', '<p style="color:red"/>'],
+	[
+		'no-shorthand-style-property-overrides',
+		'<p style="margin-left:2px;margin:1px"/>',
+		'<p style="margin:1px;margin-left:2px"/>'
+	],
+	['no-dupe-else-if-blocks', '{#if a}a{:else if a}b{/if}', '{#if a}a{:else if b}b{/if}'],
+	['no-dupe-use-directives', '<div use:act use:act/>', '<div use:act/>'],
+	['no-dupe-on-directives', '<button on:click={a} on:click={b}/>', '<button on:click={a}/>'],
+	[
+		'no-unused-svelte-ignore',
+		'<!-- svelte-ignore a11y_autofocus --><input/>',
+		'<!-- svelte-ignore a11y_autofocus --><input autofocus/>'
+	],
+	[
+		'no-export-load-in-svelte-module-in-kit-pages',
+		'<script module>export const load=()=>1</script>',
+		'<script module>export const value=1</script>'
+	],
+	[
+		'valid-prop-names-in-kit-pages',
+		'<script>let {bad}=$props()</script>',
+		'<script>let {data}=$props()</script>'
+	]
+])('svelte/%s detects %s', (id, invalid, valid) => {
+	const path = 'src/routes/+page.svelte';
+	expect(rules(invalid, path)).toContain('svelte/' + id);
+	expect(rules(valid, path)).not.toContain('svelte/' + id);
+});
+
+test('rune modules detect debug calls without rejecting inspect methods', () => {
+	expect(rules('$inspect(x); obj.inspect(x);', 'src/state.svelte.ts')).toEqual([
+		'svelte/no-inspect'
+	]);
+});

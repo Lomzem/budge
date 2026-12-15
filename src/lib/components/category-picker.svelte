@@ -193,9 +193,7 @@
 				{/each}
 			</Command.List>
 			{#if matches.length === 0}
-				<p class="px-3 py-6 text-center text-sm text-muted-foreground">
-					Nothing matches “{search.trim()}”.
-				</p>
+				<p class="px-3 py-6 text-center text-sm text-muted-foreground">0 matches</p>
 			{/if}
 		</Command.Root>
 		{#if optIn}

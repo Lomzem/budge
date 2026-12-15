@@ -34,10 +34,8 @@ jobs:
         run: bun run codegen:check
       - name: Format check
         run: bun run format:check
-      - name: ESLint
+      - name: Oxlint and Svelte
         run: bun run lint
-      - name: shadcn-lint
-        run: bun run lint:ui
       - name: Typecheck
         run: bun run typecheck
       - name: Vitest

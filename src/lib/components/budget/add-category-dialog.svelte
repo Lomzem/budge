@@ -38,7 +38,7 @@
 	let created: Group | null = $state(null);
 	let error = $state('');
 	const title = $derived(kind === 'group' ? 'Add Category Group' : 'Add Category');
-	const known = $derived(
+	const known = $derived.by(() =>
 		created === null || groups.some((g) => g.id === created?.id) ? groups : [...groups, created]
 	);
 

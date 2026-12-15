@@ -148,7 +148,6 @@
 	>
 		<Dialog.Header>
 			<Dialog.Title>Import a bank file</Dialog.Title>
-			<Dialog.Description>Capital One or Discover CSV, or QFX.</Dialog.Description>
 		</Dialog.Header>
 		<form class="flex min-w-0 flex-col gap-4" onsubmit={save}>
 			<div class="flex flex-col gap-2">
@@ -163,7 +162,7 @@
 				/>
 			</div>
 			<div class="flex flex-col gap-2">
-				<Label for="import-file">File</Label>
+				<Label for="import-file">File (Capital One or Discover CSV, or QFX)</Label>
 				<Input
 					id="import-file"
 					type="file"

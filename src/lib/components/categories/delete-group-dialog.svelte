@@ -62,19 +62,18 @@
 	<Dialog.Content returnFocus={{ fallback: mainRegion }}>
 		<Dialog.Header>
 			<Dialog.Title>Delete {group?.name ?? 'Category Group'}</Dialog.Title>
-			<Dialog.Description>
-				{#if count === 0}
-					It has no Categories.
-				{:else if choices.length === 0}
-					{count === 1
-						? 'Add another Category Group to take over this Category and its history.'
-						: 'Add another Category Group to take over these Categories and their history.'}
-				{:else}
-					{count === 1
-						? 'Its Category moves to the group you pick, with its history.'
-						: `Its ${String(count)} Categories move to the group you pick, with their history.`}
-				{/if}
-			</Dialog.Description>
+			{#if count > 0}
+				<Dialog.Description>
+					{#if choices.length === 0}
+						{count === 1
+							? 'Add another Category Group to take over this Category and its history.'
+							: 'Add another Category Group to take over these Categories and their history.'}
+					{:else}
+						{count === 1
+							? 'Its Category moves to the group you pick, with its history.'
+							: `Its ${String(count)} Categories move to the group you pick, with their history.`}
+					{/if}
+				</Dialog.Description>{/if}
 		</Dialog.Header>
 		{#if count === 0 || choices.length > 0}
 			<form class="flex flex-col gap-4" onsubmit={submit}>
@@ -91,9 +90,9 @@
 					</div>
 				{/if}
 				<Dialog.Footer {error}>
-					<Button type="submit" variant="destructive" disabled={dialog.pending('save')}
-						>Delete group</Button
-					>
+					<Button type="submit" variant="destructive" disabled={dialog.pending('save')}>
+						Delete group
+					</Button>
 				</Dialog.Footer>
 			</form>
 		{/if}

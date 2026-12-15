@@ -108,7 +108,6 @@
 	>
 		<Dialog.Header>
 			<Dialog.Title>Reconcile {account.name}</Dialog.Title>
-			<Dialog.Description>Cleared Transactions lock as Reconciled.</Dialog.Description>
 		</Dialog.Header>
 		<form class="flex flex-col gap-4" onsubmit={submit}>
 			<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -153,17 +152,19 @@
 			{#if unapproved.count > 0 || !unapproved.complete}
 				<p class="text-sm text-warning">{unapprovedWarning}</p>
 			{/if}
-			<p role="status" class="text-sm text-muted-foreground">
+			<p role="status" class="text-sm text-warning">
 				{#if difference !== undefined && difference !== 0}
-					Off by {formatCents(difference)}. The adjustment goes to Ready to Assign.
+					Off by {formatCents(difference)}. Adjustment to Ready to Assign
 				{/if}
 			</p>
 			<Dialog.Footer {error}>
 				<Button
 					type="submit"
 					variant={balance.trim() === '' ? 'outline' : 'default'}
-					disabled={dialog.pending('save')}>{submitLabel}</Button
+					disabled={dialog.pending('save')}
 				>
+					{submitLabel}
+				</Button>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>

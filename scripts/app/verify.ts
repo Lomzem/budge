@@ -201,7 +201,7 @@ export const verify: Verb = {
 		'--run NAME  name the evidence directory (default: the start time). Refuses one that exists.',
 		'Needs `up` and `login`. Reseeds the local backend with each journey’s fixture before it runs.',
 		'Writes a screenshot and ARIA snapshot per step, a trace.zip and kept downloads per journey, and summary.json to',
-		'test-results/verify-budge/<run>/, which `down` keeps. Exits non-zero if any journey fails.'
+		'test-results/app-verify/<run>/, which `down` keeps. Exits non-zero if any journey fails.'
 	].join('\n'),
 	run: async (args) => {
 		if (args.includes('--list')) {
@@ -217,7 +217,7 @@ export const verify: Verb = {
 		if (!existsSync(storageState)) {
 			throw new Error('no saved sign-in. Run `bun run app login` first.');
 		}
-		const runDir = join(checkout, 'test-results', 'verify-budge', run);
+		const runDir = join(checkout, 'test-results', 'app-verify', run);
 		if (existsSync(runDir)) throw new Error(`${runDir} exists; pass a new --run name.`);
 		mkdirSync(runDir, { recursive: true });
 

@@ -1,0 +1,129 @@
+const inline = new Set([
+	'a',
+	'abbr',
+	'b',
+	'code',
+	'em',
+	'i',
+	'kbd',
+	'mark',
+	'small',
+	'span',
+	'strong',
+	'time'
+]);
+const longest = (variants) =>
+	variants.reduce((a, b) => (a.split(/\s+/).length >= b.split(/\s+/).length ? a : b), '');
+export function join(parts, separator = '') {
+	if (parts.reduce((size, v) => size * v.length, 1) > 64) {
+		const base = parts.map((v) => v[0]);
+		return [
+			parts.map(longest).join(separator),
+			...parts.flatMap((variants, i) => variants.map((v) => base.with(i, v).join(separator)))
+		];
+	}
+	return [
+		...new Set(
+			parts.reduce(
+				(acc, values) => acc.flatMap((left) => values.map((right) => left + separator + right)),
+				['']
+			)
+		)
+	];
+}
+export function variants(node, bindings, seen = new Set()) {
+	if (!node) return [''];
+	const next = (part) => variants(part, bindings, seen);
+	switch (node.type) {
+		case 'Text':
+			return [node.data];
+		case 'ExpressionTag':
+			return next(node.expression);
+		case 'Literal':
+			return [String(node.value ?? '')];
+		case 'TemplateLiteral':
+			return join(
+				node.quasis.flatMap((q, i) => [[q.value.cooked ?? q.value.raw], next(node.expressions[i])])
+			);
+		case 'ConditionalExpression':
+			return [...next(node.consequent), ...next(node.alternate)];
+		case 'LogicalExpression':
+			return [...(node.operator === '&&' ? [''] : next(node.left)), ...next(node.right)];
+		case 'BinaryExpression':
+			if (node.operator === '+') return join([next(node.left), next(node.right)]);
+			break;
+	}
+	if (['TSAsExpression', 'TSSatisfiesExpression'].includes(node.type)) return next(node.expression);
+	if (!bindings) return ['X'];
+	return classVariants(node, bindings, seen);
+}
+function classVariants(node, bindings, seen) {
+	const parts = (list) =>
+		join(
+			list.map((n) => variants(n, bindings, seen)),
+			' '
+		);
+	if (node.type === 'Identifier' && bindings.has(node.name) && !seen.has(node.name))
+		return variants(bindings.get(node.name), bindings, new Set([...seen, node.name]));
+	if (node.type === 'CallExpression' && ['cn', 'clsx'].includes(node.callee.name))
+		return parts(node.arguments);
+	if (node.type === 'ArrayExpression') return parts(node.elements);
+	if (node.type === 'ObjectExpression')
+		return [node.properties.map((p) => p.key?.value ?? p.key?.name).join(' ')];
+	return [''];
+}
+export const attr = (node, name) =>
+	node.attributes?.find((a) => a.type === 'Attribute' && a.name === name);
+export const attrTexts = (attribute, bindings) =>
+	attribute && attribute.value !== true
+		? join([attribute.value].flat().map((v) => variants(v, bindings)))
+		: [];
+export function classes(node, bindings) {
+	const directives = node.attributes
+		.filter((a) => a.type === 'ClassDirective')
+		.map((a) => a.name)
+		.join(' ');
+	const values = attrTexts(attr(node, 'class'), bindings);
+	return (values.length ? values : ['']).map((value) =>
+		(value + ' ' + directives)
+			.trim()
+			.split(/\s+/)
+			.map((c) => c.split(/:(?![^[]*\])/).at(-1))
+	);
+}
+export function visible(node) {
+	if (node.type === 'Text' || node.type === 'ExpressionTag') return variants(node);
+	if (node.type === 'RegularElement' && inline.has(node.name))
+		return join(node.fragment.nodes.map(visible));
+	if (node.type === 'IfBlock')
+		return [node.consequent, node.alternate].flatMap((branch) =>
+			join(branch?.nodes.map(visible) ?? [])
+		);
+	if (node.type === 'Comment' || node.type === 'ConstTag') return [''];
+	return [' '];
+}
+export function runs(fragment, check) {
+	let run = [];
+	function flush() {
+		if (!run.length) return;
+		const first = run.find((n) => n.type !== 'Text' || n.data.trim());
+		if (first)
+			check(
+				join(run.map(visible)),
+				first.start +
+					(first.type === 'Text' ? first.data.length - first.data.trimStart().length : 0)
+			);
+		run = [];
+	}
+	for (const node of fragment.nodes) {
+		if (
+			node.type === 'Text' ||
+			node.type === 'ExpressionTag' ||
+			(node.type === 'RegularElement' && inline.has(node.name))
+		)
+			run.push(node);
+		else flush();
+	}
+	flush();
+}
+export const inlineElement = (node) => node?.type === 'RegularElement' && inline.has(node.name);

@@ -49,18 +49,18 @@
 						<Icon aria-hidden="true" class="size-5 shrink-0 text-muted-foreground" />
 						<span class="flex-1">{section.label}</span>
 						{#if section.href === '/transactions' && unapprovedCount > 0}
-							<span class="text-xs font-semibold tabular-nums"
-								>{formatUnapprovedCount(unapprovedCount)}<span class="sr-only">
-									Unapproved</span
-								></span
-							>
+							<span class="text-xs font-semibold tabular-nums">
+								{formatUnapprovedCount(unapprovedCount)}<span class="sr-only"> Unapproved</span>
+							</span>
 						{:else if section.href === '/bank' && bank.needingYou > 0}
 							<span
 								class={[
 									'text-xs font-semibold tabular-nums',
 									bank.broken ? 'text-destructive' : 'text-warning'
-								]}>{bank.needingYou}<span class="sr-only"> need you</span></span
+								]}
 							>
+								{bank.needingYou}<span class="sr-only"> need you</span>
+							</span>
 						{/if}
 					</a>
 				</li>
@@ -79,9 +79,6 @@
 						<PlusIcon aria-hidden="true" />
 					</Button>
 				</div>
-				{#if accounts.all.length === 0}
-					<p class="px-2.5 text-xs text-muted-foreground">No Accounts yet.</p>
-				{/if}
 				{#each accounts.groups as group (group.label)}
 					<section aria-labelledby="sidebar-{group.label}" class="flex flex-col gap-0.5">
 						<h3

@@ -77,9 +77,9 @@
 					today={session.today}
 					{error}
 					moving={dialog.pending('move') || dialog.pending('apply')}
-					onmove={() => move(session)}
+					onmove={() => void move(session)}
 					onconfirm={(fingerprint: string, unlock: boolean) =>
-						confirm(session, fingerprint, unlock)}
+						void confirm(session, fingerprint, unlock)}
 					oncancel={() => {
 						dialog.close(session);
 					}}

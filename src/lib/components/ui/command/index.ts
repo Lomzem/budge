@@ -10,7 +10,6 @@ export {
 	Item,
 	Input,
 	List,
-	//
 	Root as Command,
 	Group as CommandGroup,
 	Item as CommandItem,
