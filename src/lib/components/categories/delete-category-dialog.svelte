@@ -10,6 +10,7 @@
 	import { DialogSession } from '$lib/dialogSession.svelte';
 	import type { FocusDestination, FocusReturn } from '$lib/focusReturn';
 
+	import MergeHistory from './merge-history.svelte';
 	import type { ManagedGroup } from './types';
 
 	let {
@@ -103,14 +104,7 @@
 			<p role="alert">Add another Category first.</p>
 		{:else}
 			<form class="flex flex-col gap-4" onsubmit={submit}>
-				<dl class="grid grid-cols-3 gap-x-3 gap-y-1 tabular-nums">
-					<dt class="col-span-2">Transactions</dt>
-					<dd class="text-right">{preview.data.transactions}</dd>
-					<dt class="col-span-2">Split lines</dt>
-					<dd class="text-right">{preview.data.splitLines}</dd>
-					<dt class="col-span-2">Months with assignments</dt>
-					<dd class="text-right">{preview.data.assignedMonths}</dd>
-				</dl>
+				<MergeHistory preview={preview.data} />
 				<div class="flex flex-col gap-2">
 					<Label for="delete-category-destination">Merge history into</Label>
 					<SelectField

@@ -16,6 +16,7 @@ import {
 import { requireName } from './lib/input';
 import { requireOwner } from './lib/owner';
 import { publicError } from './lib/publicError';
+import type { Rows } from './lib/readLimits';
 import { requireTarget, targetValidator } from './lib/targets';
 
 export const list = query({
@@ -129,12 +130,20 @@ export const setGroupHidden = mutation({
 	}
 });
 
+const MERGE_PREVIEW_LIMIT = 250;
+const previewCount = v.union(v.number(), v.object({ moreThan: v.literal(MERGE_PREVIEW_LIMIT) }));
+
+async function countForPreview(rows: Rows<unknown>) {
+	const count = (await rows.take(MERGE_PREVIEW_LIMIT + 1)).length;
+	return count > MERGE_PREVIEW_LIMIT ? ({ moreThan: MERGE_PREVIEW_LIMIT } as const) : count;
+}
+
 export const mergePreview = query({
 	args: { categoryId: v.id('categories') },
 	returns: v.object({
-		transactions: v.number(),
-		splitLines: v.number(),
-		assignedMonths: v.number(),
+		transactions: previewCount,
+		splitLines: previewCount,
+		assignedMonths: previewCount,
 		removesTarget: v.boolean()
 	}),
 	handler: async (ctx, { categoryId }) => {
@@ -150,9 +159,9 @@ export const mergePreview = query({
 			.query('assignments')
 			.withIndex('by_category_month', (q) => q.eq('categoryId', categoryId));
 		return {
-			transactions: (await transactions.collect()).length,
-			splitLines: (await splitLines.collect()).length,
-			assignedMonths: (await assignments.collect()).length,
+			transactions: await countForPreview(transactions),
+			splitLines: await countForPreview(splitLines),
+			assignedMonths: await countForPreview(assignments),
 			removesTarget: category.target !== undefined
 		};
 	}
