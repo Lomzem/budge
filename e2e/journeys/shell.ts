@@ -1,8 +1,9 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 import { failQueryResult, withholdQueryResult } from '../heldResponse';
 import { centerOf, expectNothingPastTheRightEdge, openBudget, type Journey } from './journey';
 
+const PHONE = { width: 390, height: 844 };
 const SECTIONS = ['Budget', 'Transactions', 'Bank', 'Settings'] as const;
 
 const SECTION_CONTENT = {
@@ -31,6 +32,14 @@ function watchForLoading() {
 function scrolledToTheEnd() {
 	const { scrollTop, scrollHeight } = document.documentElement;
 	return scrollTop + window.innerHeight >= scrollHeight - 1;
+}
+
+async function expectPhonePage(page: Page, heading: string) {
+	await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	await page.mouse.wheel(0, 20_000);
+	await page.waitForLoadState('networkidle');
+	await expect.poll(() => page.evaluate(scrolledToTheEnd)).toBe(true);
 }
 
 function sawLoading() {
@@ -257,30 +266,40 @@ export const shell = {
 		}
 	},
 	'phone-pages': {
-		title: 'on a 390 px phone every Section and an Account register load and scroll without moving',
+		title: 'on a 390 px phone Budget and Transactions load and scroll without moving',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			await page.setViewportSize({ width: 390, height: 844 });
-			const pages = [
-				['/', 'Budget'],
-				['/transactions', 'Transactions'],
-				['/bank', 'Bank'],
-				['/settings', 'Settings']
-			] as const;
-
-			for (const [path, heading] of pages) {
-				await step(`${heading} loads in place and scrolls to its end`, async () => {
-					await page.goto(path);
-					await expect(
-						page.getByRole('heading', { level: 1, name: heading, exact: true })
-					).toBeVisible();
-					await page.waitForLoadState('networkidle');
-					await page.mouse.wheel(0, 20_000);
-					await page.waitForLoadState('networkidle');
-					await expect.poll(() => page.evaluate(scrolledToTheEnd)).toBe(true);
-				});
-			}
-
+			await page.setViewportSize(PHONE);
+			await step('Budget loads in place and scrolls to its end', async () => {
+				await page.goto('/');
+				await expectPhonePage(page, 'Budget');
+			});
+			await step('Transactions loads in place and scrolls to its end', async () => {
+				await page.goto('/transactions');
+				await expectPhonePage(page, 'Transactions');
+			});
+		}
+	},
+	'phone-bank-settings': {
+		title: 'on a 390 px phone Bank and Settings load and scroll without moving',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			await page.setViewportSize(PHONE);
+			await step('Bank loads in place and scrolls to its end', async () => {
+				await page.goto('/bank');
+				await expectPhonePage(page, 'Bank');
+			});
+			await step('Settings loads in place and scrolls to its end', async () => {
+				await page.goto('/settings');
+				await expectPhonePage(page, 'Settings');
+			});
+		}
+	},
+	'phone-register': {
+		title: 'on a 390 px phone an Account register loads and scrolls without moving',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			await page.setViewportSize(PHONE);
 			await step('the Checking register loads in place and scrolls to its end', async () => {
 				await page.goto('/transactions');
 				await page.getByRole('button', { name: 'Switch Account, Transactions' }).click();
@@ -288,13 +307,7 @@ export const shell = {
 					.getByRole('navigation', { name: 'Accounts' })
 					.getByRole('link', { name: /^Checking/ })
 					.click();
-				await expect(
-					page.getByRole('heading', { level: 1, name: 'Checking', exact: true })
-				).toBeVisible();
-				await page.waitForLoadState('networkidle');
-				await page.mouse.wheel(0, 20_000);
-				await page.waitForLoadState('networkidle');
-				await expect.poll(() => page.evaluate(scrolledToTheEnd)).toBe(true);
+				await expectPhonePage(page, 'Checking');
 			});
 		}
 	}
