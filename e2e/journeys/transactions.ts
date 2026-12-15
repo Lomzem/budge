@@ -1,4 +1,4 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
 import {
@@ -22,6 +22,30 @@ import {
 	waitUntilSaved,
 	type Journey
 } from './journey';
+
+function transactionSelection(page: Page) {
+	const selectBoxes = page.getByRole('cell').getByRole('checkbox', { name: /^Select / });
+	const picked = page.getByRole('cell').getByRole('checkbox', { name: /^Select /, checked: true });
+	const rowOf = (box: Locator) => box.locator('xpath=ancestor::tr[1]');
+	const categoryIn = (box: Locator) => rowOf(box).getByRole('button', { name: /, Category of / });
+	const bulk = page.getByRole('button', { name: /^Category for \d+ selected Transactions?$/ });
+	const undo = page.getByRole('button', { name: 'Undo', exact: true });
+	const bookshop = page.getByRole('checkbox', { name: /^Select SAMPLE BOOKSHOP 0193,/ });
+	const hardware = page.getByRole('checkbox', { name: /^Select SAMPLE HARDWARE 2208,/ });
+	const coffee = page.getByRole('checkbox', { name: /^Select Sample Coffee Shop,/ });
+	return {
+		selectBoxes,
+		picked,
+		rowOf,
+		categoryIn,
+		bulk,
+		undo,
+		bookshop,
+		hardware,
+		coffee,
+		between: coffee.nth(2)
+	};
+}
 
 export const transactions = {
 	create: {
@@ -766,14 +790,26 @@ export const transactions = {
 					await page.getByRole('button', { name: 'Undo', exact: true }).click();
 					await expect.poll(unapprovedRows).toEqual(waiting);
 					await expect(approveAll).toHaveText(label ?? '');
+					await reloadOnceSaved(page);
+					await expect.poll(unapprovedRows).toEqual(waiting);
+					await expect(approveAll).toHaveText(label ?? '');
 				}
 			);
+		}
+	},
+	'approve-late': {
+		title: 'Late approvals and Undo respect filter changes and newer work',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			await page.setViewportSize({ width: 1280, height: 800 });
+			const late = await holdResponseTo(page, 'transactions:approve');
+			await page.goto('/transactions');
+			const approveAll = page.getByRole('button', { name: /^Approve all \d/ });
+			const total = Number(/\d+/.exec((await approveAll.textContent()) ?? '')?.[0]);
 
-			await step(
+			const lateUndo = await step(
 				'a late approval saves after the filters change without moving focus or offering a late Undo',
 				async () => {
-					const late = await holdResponseTo(page, 'transactions:approve');
-					await reloadOnceSaved(page);
 					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
 					await bookshop.click();
 					await late.held;
@@ -789,19 +825,19 @@ export const transactions = {
 					).toBeVisible();
 					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
 					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+					const undo = await holdResponseTo(page, 'transactions:unapprove');
 					await reloadOnceSaved(page);
 					await expect(
 						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
 					).toBeVisible();
 					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
+					return undo;
 				}
 			);
 
 			await step(
 				'a late Undo after the filters change puts the row back without stealing focus or showing a stale Undo status',
 				async () => {
-					const lateUndo = await holdResponseTo(page, 'transactions:unapprove');
-					await reloadOnceSaved(page);
 					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
 					await hardware.click();
 					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
@@ -889,20 +925,9 @@ export const transactions = {
 			'Transactions picked one by one, across Payees and within one, take a Category, and approval only when asked; Undo puts back what changed and a search keeps only the checked rows it shows',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const selectBoxes = page.getByRole('cell').getByRole('checkbox', { name: /^Select / });
-			const picked = page
-				.getByRole('cell')
-				.getByRole('checkbox', { name: /^Select /, checked: true });
-			const rowOf = (box: Locator) => box.locator('xpath=ancestor::tr[1]');
-			const categoryIn = (box: Locator) =>
-				rowOf(box).getByRole('button', { name: /, Category of / });
-			const bulk = page.getByRole('button', { name: /^Category for \d+ selected Transactions?$/ });
-			const undo = page.getByRole('button', { name: 'Undo', exact: true });
-			const bookshop = page.getByRole('checkbox', { name: /^Select SAMPLE BOOKSHOP 0193,/ });
-			const hardware = page.getByRole('checkbox', { name: /^Select SAMPLE HARDWARE 2208,/ });
-			const coffee = page.getByRole('checkbox', { name: /^Select Sample Coffee Shop,/ });
+			const { picked, rowOf, categoryIn, bulk, undo, bookshop, hardware, coffee, between } =
+				transactionSelection(page);
 			const chosen = [bookshop, coffee.nth(1), coffee.nth(3)];
-			const between = coffee.nth(2);
 			const categoryNames = (boxes: Locator[]) =>
 				Promise.all(
 					boxes.map(async (box) => {
@@ -1019,14 +1044,29 @@ export const transactions = {
 					await undo.click();
 					for (const id of ids) await expect(category(id)).toHaveAccessibleName(/^Uncategorized, /);
 					await expect(approveAll).toHaveText(waiting ?? '');
+					await reloadOnceSaved(page);
+					for (const id of ids) await expect(category(id)).toHaveAccessibleName(/^Uncategorized, /);
+					await expect(
+						page.getByRole('button', { name: /^SAMPLE (BOOKSHOP 0193|HARDWARE 2208), Unapproved/ })
+					).toHaveCount(2);
+					await expect(approveAll).toHaveText(waiting ?? '');
 				}
 			);
+		}
+	},
+	'select-categorize-late': {
+		title:
+			'Pending edits respect later selections and Undo, Transfers and Splits keep their Categories, and the picker works at 320 px',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			const { selectBoxes, picked, categoryIn, bulk, undo, bookshop, hardware, coffee, between } =
+				transactionSelection(page);
 
 			await step(
 				'while bulk Categorize is held, the checked row disables Approve and Edit while an unrelated row approves, then release clears selection without overwriting the newer Undo',
 				async () => {
 					const saving = await holdRequestTo(page, 'transactions:categorizeMany');
-					await reloadOnceSaved(page);
+					await page.goto('/transactions');
 					const bookshopApprove = page.getByRole('button', {
 						name: /^Approve SAMPLE BOOKSHOP 0193,/
 					});
