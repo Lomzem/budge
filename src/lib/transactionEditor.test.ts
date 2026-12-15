@@ -21,6 +21,8 @@ import {
 	removeLine,
 	rowTransferAccounts,
 	type Saved,
+	transferBalanceChange,
+	transferToReplace,
 	view,
 	type World
 } from './transactionEditor';
@@ -421,6 +423,63 @@ describe('splitting across Categories', () => {
 				]
 			}
 		});
+	});
+});
+
+describe('replacing the other side of a Transfer', () => {
+	const transfer = {
+		transactionId: 'deposit' as Id<'transactions'>,
+		accountId: savings._id,
+		accountName: 'Savings'
+	};
+	const imported = 'import' as Id<'transactions'>;
+	const outflow = { transfer, accountId: checking._id, amount: -1000 };
+
+	test.each([
+		{ original: -1000, edited: -1500, change: -2500 },
+		{ original: 1000, edited: 750, change: 1750 },
+		{ original: -1000, edited: 1000, change: 0 }
+	])(
+		'moving the edited entry into the other Account changes its balance by $change cents',
+		({ original, edited, change }) => {
+			const edit = { accountId: savings._id, amount: edited };
+			expect(transferToReplace({ ...outflow, amount: original }, edit)).toMatchObject({
+				action: 'deletes',
+				balanceChange: change
+			});
+		}
+	);
+
+	test('moving the destination removes the old deposit and counts only entries posted to Savings', () => {
+		const moved = { accountId: checking._id, amount: -1200, transferAccountId: visa._id };
+		expect(transferToReplace(outflow, moved)).toMatchObject({
+			action: 'moves',
+			balanceChange: -1000
+		});
+		expect(transferToReplace(outflow, { ...moved, accountId: savings._id })).toMatchObject({
+			action: 'moves',
+			balanceChange: -2200
+		});
+	});
+
+	test('switching the two Accounts removes the old withdrawal and adds a deposit', () => {
+		const reversed = { accountId: savings._id, amount: -1200, transferAccountId: checking._id };
+		expect(transferBalanceChange(outflow, reversed, checking._id)).toBe(2200);
+	});
+
+	test('linking an existing import adds no second deposit, and retaining the deposit needs no replacement', () => {
+		const edited = { accountId: checking._id, amount: -1200, transferAccountId: savings._id };
+		expect(
+			transferToReplace(outflow, { ...edited, transferTransactionId: imported })
+		).toMatchObject({
+			action: 'deletes',
+			balanceChange: -1000
+		});
+		expect(transferBalanceChange(outflow, edited, savings._id)).toBe(200);
+		expect(transferToReplace(outflow, edited)).toBeUndefined();
+		expect(
+			transferToReplace(outflow, { ...edited, transferTransactionId: transfer.transactionId })
+		).toBeUndefined();
 	});
 });
 

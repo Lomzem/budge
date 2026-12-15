@@ -47,6 +47,7 @@
 		type Remembering,
 		removeLine,
 		savedCategoryOf,
+		transferBalanceChange,
 		transferToReplace,
 		view,
 		type World
@@ -156,24 +157,6 @@
 	const shown = $derived(view(draft, world, lookupOf(linkCandidates)));
 	const transfer = $derived(shown.transfer);
 	const blankLines = $derived(draft.lines.filter((line) => line.amount.trim() === ''));
-	function replacementDescription(row: Row, fields: Fields) {
-		if (draft.originalSplits && !fields.splits) {
-			return `Saving removes all ${String(draft.originalSplits.length)} split lines and their memos.`;
-		}
-		const other = row.transfer;
-		if (
-			!other ||
-			(fields.transferAccountId === other.accountId &&
-				(fields.transferTransactionId === undefined ||
-					fields.transferTransactionId === other.transactionId))
-		)
-			return;
-		const change =
-			fields.transferAccountId === undefined || fields.transferTransactionId !== undefined
-				? 'deletes the other side'
-				: 'moves the other side';
-		return `Saving ${change} of this Transfer. ${other.accountName} balance change: ${balanceChange(row.amount)}.`;
-	}
 
 	function balanceChange(amount: number) {
 		return `${amount > 0 ? '+' : ''}${formatCents(amount)}`;
@@ -379,10 +362,19 @@
 			...fields,
 			...(draft.originalSplits && { expectedSplits: draft.originalSplits })
 		};
-		const description = replacementDescription(transaction, fields);
-		if (description) {
-			const replaceTransfer = transferToReplace(transaction);
-			confirmReplace = { description, edit: replaceTransfer ? { ...edit, replaceTransfer } : edit };
+		const other = transferToReplace(transaction, fields);
+		if (other) {
+			confirmReplace = {
+				description: `Saving ${other.action} the other side of this Transfer. ${other.accountName} balance change: ${balanceChange(other.balanceChange)}.`,
+				edit: { ...edit, replaceTransfer: other.expected }
+			};
+			return;
+		}
+		if (draft.originalSplits && !fields.splits) {
+			confirmReplace = {
+				description: `Saving removes all ${String(draft.originalSplits.length)} split lines and their memos.`,
+				edit
+			};
 			return;
 		}
 		await saveFields(then, edit);
@@ -810,6 +802,12 @@
 					)}
 					<p class="text-sm tabular-nums">
 						{other?.name}, {balanceChange(-fields.amount)} on {formatDate(fields.date)}
+						{#if other}
+							{@const change = transferBalanceChange(transaction, fields, other._id)}
+							{#if change !== -fields.amount}
+								<span class="block">{other.name} balance change: {balanceChange(change)}</span>
+							{/if}
+						{/if}
 						{#if fields.transferTransactionId}
 							<span class="block">Replaces the import's date and memo</span>
 						{/if}

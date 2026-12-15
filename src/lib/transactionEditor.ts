@@ -11,9 +11,43 @@ export type Fields = FunctionArgs<typeof api.transactions.create>;
 
 type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
 
-export function transferToReplace({ transfer, amount }: Pick<Row, 'transfer' | 'amount'>) {
-	if (!transfer) return undefined;
-	return { transactionId: transfer.transactionId, accountId: transfer.accountId, amount: -amount };
+type TransferRow = Pick<Row, 'accountId' | 'amount' | 'transfer'>;
+type TransferEdit = Pick<
+	Fields,
+	'accountId' | 'amount' | 'transferAccountId' | 'transferTransactionId'
+>;
+
+function linksAnotherEntry(row: TransferRow | undefined, edit: TransferEdit) {
+	return (
+		edit.transferTransactionId !== undefined &&
+		edit.transferTransactionId !== row?.transfer?.transactionId
+	);
+}
+
+export function transferBalanceChange(
+	row: TransferRow | undefined,
+	edit: TransferEdit,
+	accountId: Id<'accounts'>
+) {
+	let change = 0;
+	if (row?.accountId === accountId) change -= row.amount;
+	if (row?.transfer?.accountId === accountId) change += row.amount;
+	if (edit.accountId === accountId) change += edit.amount;
+	if (edit.transferAccountId === accountId && !linksAnotherEntry(row, edit)) change -= edit.amount;
+	return change;
+}
+
+export function transferToReplace(row: TransferRow, edit: TransferEdit) {
+	if (!row.transfer) return undefined;
+	const { transactionId, accountId, accountName } = row.transfer;
+	const linking = linksAnotherEntry(row, edit);
+	if (edit.transferAccountId === accountId && !linking) return undefined;
+	return {
+		expected: { transactionId, accountId, amount: -row.amount },
+		accountName,
+		action: edit.transferAccountId === undefined || linking ? 'deletes' : 'moves',
+		balanceChange: transferBalanceChange(row, edit, accountId)
+	};
 }
 
 export type Direction = 'outflow' | 'inflow';

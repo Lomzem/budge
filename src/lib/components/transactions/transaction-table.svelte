@@ -256,9 +256,14 @@
 		Id<'transactions'>,
 		{ accountId: Id<'accounts'>; cleared: boolean }
 	>();
-	let replacement = $state<{ row: Row; option: string; remember: boolean; payee: string } | null>(
-		null
-	);
+	type Replacement = NonNullable<ReturnType<typeof transferToReplace>>;
+	let replacement = $state<{
+		row: Row;
+		option: string;
+		remember: boolean;
+		payee: string;
+		other: Replacement;
+	} | null>(null);
 	let replacementOpener: HTMLElement | undefined;
 	let preset = $state<string | undefined>();
 	const resolveBankChange = useMutation(api.imports.resolveBankChange);
@@ -767,29 +772,32 @@
 		const change = changeOf(row, option, remember);
 		if (change === undefined) return;
 		const { choice } = change;
-		const replacing =
-			row.transfer && (choice.kind !== 'transfer' || choice.accountId !== row.transfer.accountId);
-		if (replacing) {
+		const other = transferToReplace(row, {
+			accountId: row.accountId,
+			amount: row.amount,
+			...(choice.kind === 'transfer' && { transferAccountId: choice.accountId })
+		});
+		if (other) {
 			replacementOpener = categoryPickerOf(row);
-			replacement = { row, option, payee, remember };
+			replacement = { row, option, payee, remember, other };
 			return;
 		}
 		void saveCategory(row, payee, change);
 	}
 
 	function replaceTransfer() {
-		if (!replacement?.row.transfer) return;
-		const { row, option, payee, remember } = replacement;
+		if (!replacement) return;
+		const { row, option, payee, remember, other } = replacement;
 		replacement = null;
 		const change = changeOf(row, option, remember);
-		if (change && !rowMutating(row)) void saveCategory(row, payee, change, transferToReplace(row));
+		if (change && !rowMutating(row)) void saveCategory(row, payee, change, other.expected);
 	}
 
 	async function saveCategory(
 		row: Row,
 		payee: string,
 		change: NonNullable<ReturnType<typeof changeOf>>,
-		replaceTransfer?: ReturnType<typeof transferToReplace>
+		replaceTransfer?: Replacement['expected']
 	) {
 		const { choice, pending, remembers } = change;
 		const { approves, option } = pending;
@@ -1751,10 +1759,14 @@
 		<AlertDialog.Header>
 			<AlertDialog.Title>Replace this Transfer?</AlertDialog.Title>
 			<AlertDialog.Description>
-				{#if replacement?.row.transfer}
-					{replacement.row.accountName} keeps {formatCents(replacement.row.amount)}. This deletes {formatCents(
-						-replacement.row.amount
-					)} in {replacement.row.transfer.accountName}.
+				{#if replacement}
+					{@const { row, other } = replacement}
+					{row.accountName} keeps {formatCents(row.amount)}.
+					{#if other.action === 'moves'}
+						This moves {formatCents(other.expected.amount)} from {other.accountName}.
+					{:else}
+						This deletes {formatCents(other.expected.amount)} in {other.accountName}.
+					{/if}
 				{/if}
 			</AlertDialog.Description>
 		</AlertDialog.Header>
