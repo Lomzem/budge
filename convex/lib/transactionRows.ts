@@ -62,7 +62,11 @@ async function transferOf(ctx: QueryCtx, transaction: Doc<'transactions'>) {
 	const counterpart = await ctx.db.get('transactions', transaction.transferTransactionId);
 	if (counterpart === null) return null;
 	const account = await ctx.db.get('accounts', counterpart.accountId);
-	return { accountId: counterpart.accountId, accountName: account?.name ?? '' };
+	return {
+		transactionId: counterpart._id,
+		accountId: counterpart.accountId,
+		accountName: account?.name ?? ''
+	};
 }
 
 const BANK_ROWS_SHOWN = 10;

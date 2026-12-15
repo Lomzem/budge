@@ -29,7 +29,8 @@ import {
 	requireUnlocked,
 	saveTransaction,
 	splitLinesOf,
-	transferCandidatesOf
+	transferCandidatesOf,
+	transferReplacement
 } from './lib/transactions';
 
 export const transactionRow = v.object({
@@ -61,7 +62,14 @@ export const transactionRow = v.object({
 		})
 	),
 	moreBankRows: v.boolean(),
-	transfer: v.union(v.object({ accountId: v.id('accounts'), accountName: v.string() }), v.null()),
+	transfer: v.union(
+		v.object({
+			transactionId: v.id('transactions'),
+			accountId: v.id('accounts'),
+			accountName: v.string()
+		}),
+		v.null()
+	),
 
 	splits: v.union(
 		v.array(
@@ -441,12 +449,17 @@ export const create = mutation({
 });
 
 export const update = mutation({
-	args: { transactionId: v.id('transactions'), ...transactionInput },
+	args: {
+		transactionId: v.id('transactions'),
+		replaceTransfer: v.optional(transferReplacement),
+		...transactionInput
+	},
 	returns: v.null(),
-	handler: async (ctx, { transactionId, rememberCategory = false, ...input }) => {
+	handler: async (ctx, { transactionId, replaceTransfer, rememberCategory = false, ...input }) => {
 		await requireOwner(ctx);
 		await saveTransaction(ctx, await requireTransaction(ctx, transactionId), input, {
-			rememberCategory
+			rememberCategory,
+			replaceTransfer
 		});
 		return null;
 	}
@@ -455,8 +468,7 @@ export const update = mutation({
 export const categorize = mutation({
 	args: {
 		transactionId: v.id('transactions'),
-		replaceTransfer: v.optional(v.boolean()),
-		expectedTransferAccountId: v.optional(v.id('accounts')),
+		replaceTransfer: v.optional(transferReplacement),
 		choice: v.union(
 			v.object({ kind: v.literal('uncategorized') }),
 			v.object({
@@ -468,22 +480,16 @@ export const categorize = mutation({
 		)
 	},
 	returns: v.null(),
-	handler: async (ctx, { transactionId, choice, replaceTransfer, expectedTransferAccountId }) => {
+	handler: async (ctx, { transactionId, choice, replaceTransfer }) => {
 		await requireOwner(ctx);
 		const transaction = await requireTransaction(ctx, transactionId);
-		if (transaction.transferTransactionId !== undefined) {
-			const other = await requireTransaction(ctx, transaction.transferTransactionId);
-			const keeping = choice.kind === 'transfer' && choice.accountId === other.accountId;
-			if (
-				!keeping &&
-				(replaceTransfer !== true ||
-					(expectedTransferAccountId !== undefined &&
-						expectedTransferAccountId !== other.accountId))
-			) {
-				throw publicError('INVALID_INPUT', 'Confirm replacing the Transfer in the other Account.');
-			}
-		}
-		await categorizeTransaction(ctx, transaction, choice, choice.kind !== 'uncategorized');
+		await categorizeTransaction(
+			ctx,
+			transaction,
+			choice,
+			choice.kind !== 'uncategorized',
+			replaceTransfer
+		);
 		return null;
 	}
 });

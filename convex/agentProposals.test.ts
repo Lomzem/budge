@@ -1569,14 +1569,15 @@ describe('linking imported Transactions as a Transfer', () => {
 	);
 
 	test('replays a transfer proposal by id without re-linking after an owner edit', async () => {
-		const { t, owner, categories, fromChecking, firstSide, secondSide } = await cardPaymentSetup();
+		const { t, owner, accounts, categories, fromChecking, intoCard, firstSide, secondSide } =
+			await cardPaymentSetup();
 		const proposal = {
 			id: 'transfer-replay',
 			transfers: [{ first: firstSide, second: secondSide }]
 		};
 		const firstResult = await apply(t, proposal);
 		await owner.mutation(api.transactions.categorize, {
-			replaceTransfer: true,
+			replaceTransfer: { transactionId: intoCard, accountId: accounts.Discover, amount: 25_000 },
 			transactionId: fromChecking,
 			choice: { kind: 'category', categoryId: categories.Groceries }
 		});
@@ -1811,9 +1812,13 @@ describe('linking imported Transactions as a Transfer', () => {
 		],
 		[
 			'recategorizes the Transfer',
-			({ owner, categories, fromChecking }) =>
+			({ owner, accounts, categories, fromChecking, intoCard }) =>
 				owner.mutation(api.transactions.categorize, {
-					replaceTransfer: true,
+					replaceTransfer: {
+						transactionId: intoCard,
+						accountId: accounts.Discover,
+						amount: 25_000
+					},
 					transactionId: fromChecking,
 					choice: { kind: 'category', categoryId: categories.Groceries }
 				}),

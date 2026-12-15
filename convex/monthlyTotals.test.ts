@@ -97,10 +97,8 @@ test.each([1, 2, 3, 4, 5])(
 			} else if (action === 2) {
 				const transactionId = rand.pick(live);
 				const change = entry();
-				if (
-					'transferAccountId' in change &&
-					(await t.run((ctx) => ctx.db.get('transactions', transactionId)))?.split
-				) {
+				const current = await t.run((ctx) => ctx.db.get('transactions', transactionId));
+				if ('transferAccountId' in change && current?.split) {
 					expect(
 						await publicErrorCode(
 							owner.mutation(api.transactions.update, { transactionId, ...change })
@@ -116,7 +114,19 @@ test.each([1, 2, 3, 4, 5])(
 						memo
 					});
 				}
-				await owner.mutation(api.transactions.update, { transactionId, ...change });
+				const otherId = current?.transferTransactionId;
+				const other =
+					otherId === undefined ? null : await t.run((ctx) => ctx.db.get('transactions', otherId));
+				const replaceTransfer = other && {
+					transactionId: other._id,
+					accountId: other.accountId,
+					amount: other.amount
+				};
+				await owner.mutation(api.transactions.update, {
+					transactionId,
+					...change,
+					...(replaceTransfer ? { replaceTransfer } : {})
+				});
 			} else {
 				const [transactionId] = live.splice(rand.int(live.length), 1);
 				if (transactionId) await owner.mutation(api.transactions.remove, { transactionId });

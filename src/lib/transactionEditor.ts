@@ -1,4 +1,4 @@
-import type { FunctionArgs } from 'convex/server';
+import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 
 import type { api } from '$convex/_generated/api';
 import type { Doc, Id } from '$convex/_generated/dataModel';
@@ -8,6 +8,13 @@ import { formatCents, parseCents } from './domain/money';
 import { SPLIT_LINE_LIMIT } from './domain/splits';
 
 export type Fields = FunctionArgs<typeof api.transactions.create>;
+
+type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
+
+export function transferToReplace({ transfer, amount }: Pick<Row, 'transfer' | 'amount'>) {
+	if (!transfer) return undefined;
+	return { transactionId: transfer.transactionId, accountId: transfer.accountId, amount: -amount };
+}
 
 export type Direction = 'outflow' | 'inflow';
 

@@ -176,6 +176,48 @@ export const transfers = {
 					await expect(leftovers).toHaveCount(0);
 				}
 			);
+
+			await step(
+				'a change in another tab requires a new confirmation before removing the linked import',
+				async () => {
+					const savings = await balance(page)();
+					await linked.getByRole('button', { name: /^Transfer/ }).click();
+					await choose(dialog.getByLabel('Category or Transfer'), 'Groceries');
+					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					await save.click();
+					const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
+					await expect(confirm).toContainText('Checking balance change: +$31.17');
+
+					const other = await page.context().newPage();
+					try {
+						await other.goto('/');
+						await openAccount(other, 'Checking');
+						await other
+							.getByRole('row')
+							.filter({ hasText: memo })
+							.getByRole('button', { name: /^Transfer/ })
+							.click();
+						const editor = other.getByRole('dialog');
+						await editor.getByLabel('Amount', { exact: true }).fill('41.17');
+						await editor.getByRole('button', { name: 'Save', exact: true }).click();
+						await expect(editor).toBeHidden();
+					} finally {
+						await other.close();
+					}
+
+					await expect.poll(balance(page)).toBe(savings + 1000);
+					await expect(confirm).toContainText('Checking balance change: +$31.17');
+					await confirm.getByRole('button', { name: 'Save' }).click();
+					await expect(dialog.getByRole('alert')).toContainText('Transfer changed');
+					await save.click();
+					await expect(confirm).toContainText('Checking balance change: +$41.17');
+					await confirm.getByRole('button', { name: 'Save' }).click();
+					await expect(dialog).toBeHidden();
+					await expect(linked).toContainText('Groceries');
+					await openAccount(page, 'Checking');
+					await expect(linked).toHaveCount(0);
+				}
+			);
 		}
 	}
 } satisfies Record<string, Journey>;

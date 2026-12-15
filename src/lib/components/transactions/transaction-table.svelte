@@ -37,7 +37,8 @@
 		optionOf,
 		rowChoiceFor,
 		rowTransferAccounts,
-		savedOptionOf
+		savedOptionOf,
+		transferToReplace
 	} from '$lib/transactionEditor';
 
 	import { categoryChoices, labelOf, rememberCopy, transferChoices } from './categoryChoices';
@@ -779,21 +780,16 @@
 	function replaceTransfer() {
 		if (!replacement?.row.transfer) return;
 		const { row, option, payee, remember } = replacement;
-		const expectedTransferAccountId = replacement.row.transfer.accountId;
 		replacement = null;
 		const change = changeOf(row, option, remember);
-		if (change && !rowMutating(row))
-			void saveCategory(row, payee, change, {
-				replaceTransfer: true,
-				expectedTransferAccountId
-			});
+		if (change && !rowMutating(row)) void saveCategory(row, payee, change, transferToReplace(row));
 	}
 
 	async function saveCategory(
 		row: Row,
 		payee: string,
 		change: NonNullable<ReturnType<typeof changeOf>>,
-		confirmation?: { replaceTransfer: true; expectedTransferAccountId: Id<'accounts'> }
+		replaceTransfer?: ReturnType<typeof transferToReplace>
 	) {
 		const { choice, pending, remembers } = change;
 		const { approves, option } = pending;
@@ -819,7 +815,7 @@
 			categorize({
 				transactionId: row._id,
 				choice,
-				...confirmation
+				...(replaceTransfer ? { replaceTransfer } : {})
 			})
 		);
 		if (saved.ok) op.retireOverlapping([row._id]);

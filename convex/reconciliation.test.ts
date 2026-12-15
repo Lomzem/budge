@@ -379,6 +379,11 @@ describe('a Reconciled Transaction', () => {
 				payee: '',
 				memo: ''
 			}),
+			b.owner.mutation(api.transactions.categorize, {
+				transactionId: payment,
+				choice: { kind: 'uncategorized' },
+				replaceTransfer: { transactionId: cardSide._id, accountId: b.discover, amount: 10_000 }
+			}),
 			b.owner.mutation(api.transactions.remove, { transactionId: payment })
 		]) {
 			const namesTheLockedSideSinceOnlyItCanBeUnlocked =

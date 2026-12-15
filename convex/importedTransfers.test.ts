@@ -150,19 +150,54 @@ describe('when both sides are already imported', () => {
 		expect(await balances()).toMatchObject({ Checking: 75_000, Savings: 525_000 });
 	});
 
-	test('linking it in place of a created other side deletes that side', async () => {
-		const { owner, savings, rows, fromChecking, toSavings } = await bothImported();
+	test('linking an import in place of a created side requires consent and invalidates the old confirmation', async () => {
+		const { owner, checking, savings, rows, fromChecking, toSavings } = await bothImported();
 		await owner.mutation(api.transactions.update, asTransfer(fromChecking, savings));
 		expect(await rows(savings)).toHaveLength(2);
+		const created = (await rows(savings)).find((side) => side._id !== toSavings._id);
+		assert(created);
+		const change = {
+			transactionId: fromChecking._id,
+			choice: { kind: 'uncategorized' } as const,
+			replaceTransfer: { transactionId: created._id, accountId: savings, amount: 25_000 }
+		};
 
-		await owner.mutation(api.transactions.update, {
+		const link = {
 			...asTransfer(fromChecking, savings),
 			transferTransactionId: toSavings._id
+		};
+		const state = () => Promise.all([rows(checking), rows(savings)]);
+		const beforeLinking = await state();
+		expect(await publicErrorCode(owner.mutation(api.transactions.update, link))).toBe(
+			'INVALID_INPUT'
+		);
+		expect(await state()).toEqual(beforeLinking);
+		await owner.mutation(api.transactions.update, {
+			...link,
+			replaceTransfer: change.replaceTransfer
 		});
 
 		expect(await rows(savings)).toMatchObject([
 			{ _id: toSavings._id, transfer: { accountId: fromChecking.accountId } }
 		]);
+		const before = await state();
+		expect(await publicErrorCode(owner.mutation(api.transactions.categorize, change))).toBe(
+			'INVALID_INPUT'
+		);
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.update, {
+					transactionId: fromChecking._id,
+					accountId: checking,
+					date: fromChecking.date,
+					payee: '',
+					amount: fromChecking.amount,
+					memo: '',
+					replaceTransfer: change.replaceTransfer
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect(await state()).toEqual(before);
 	});
 
 	test.each([

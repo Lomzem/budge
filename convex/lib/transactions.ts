@@ -2,6 +2,7 @@ import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { WithoutSystemFields } from 'convex/server';
+import { v, type Infer } from 'convex/values';
 import { addDays, monthOf } from '../../src/lib/domain/dates';
 import { MATCH_WINDOW_DAYS } from '../../src/lib/domain/matcher';
 import { SPLIT_LINE_LIMIT } from '../../src/lib/domain/splits';
@@ -193,8 +194,42 @@ function editableInput(
 	return { ...given, payee: '' };
 }
 
+export const transferReplacement = v.object({
+	transactionId: v.id('transactions'),
+	accountId: v.id('accounts'),
+	amount: v.number()
+});
+
+function canSaveTransfer(
+	existing: Doc<'transactions'> | null,
+	other: Doc<'transactions'> | null,
+	{ transferAccountId, transferTransactionId }: TransactionInput,
+	expected: Infer<typeof transferReplacement> | undefined
+) {
+	if (existing?.transferTransactionId === undefined) return expected === undefined;
+	if (
+		other === null ||
+		other.transferTransactionId !== existing._id ||
+		other.amount !== -existing.amount
+	) {
+		return false;
+	}
+	if (expected !== undefined) {
+		return (
+			expected.transactionId === other._id &&
+			expected.accountId === other.accountId &&
+			expected.amount === other.amount
+		);
+	}
+	return (
+		transferAccountId === other.accountId &&
+		(transferTransactionId === undefined || transferTransactionId === other._id)
+	);
+}
+
 export interface SaveOptions {
 	approve?: boolean;
+	replaceTransfer?: Infer<typeof transferReplacement> | undefined;
 
 	rememberCategory: boolean;
 }
@@ -202,9 +237,20 @@ export interface SaveOptions {
 export async function saveTransaction(
 	ctx: MutationCtx,
 	existing: Doc<'transactions'> | null,
-	{ transferAccountId, transferTransactionId, ...given }: TransactionInput,
-	{ approve = true, rememberCategory }: SaveOptions
+	change: TransactionInput,
+	{ approve = true, rememberCategory, replaceTransfer }: SaveOptions
 ): Promise<Id<'transactions'>> {
+	const { transferAccountId, transferTransactionId, ...given } = change;
+	const counterpart =
+		existing?.transferTransactionId === undefined
+			? null
+			: await ctx.db.get('transactions', existing.transferTransactionId);
+	if (!canSaveTransfer(existing, counterpart, change, replaceTransfer)) {
+		throw publicError(
+			'INVALID_INPUT',
+			'The Transfer changed. Review the other side and try again.'
+		);
+	}
 	const input = editableInput(existing, given, transferAccountId);
 	const lines = await splitLines(ctx, input);
 	const fields: TransactionFields = {
@@ -215,10 +261,6 @@ export async function saveTransaction(
 	};
 	requireLockKept(existing, fields);
 	await rememberPayee(ctx, existing, fields, rememberCategory);
-	const counterpart =
-		existing?.transferTransactionId === undefined
-			? null
-			: await ctx.db.get('transactions', existing.transferTransactionId);
 	if (transferAccountId === undefined) {
 		if (transferTransactionId !== undefined) {
 			throw publicError('INVALID_INPUT', 'Pick the Account to transfer with.');
@@ -265,7 +307,8 @@ export async function categorizeTransaction(
 	ctx: MutationCtx,
 	existing: Doc<'transactions'>,
 	choice: CategoryChoice,
-	approve = false
+	approve = false,
+	replaceTransfer?: Infer<typeof transferReplacement>
 ) {
 	if (existing.split === true) {
 		throw publicError('INVALID_INPUT', 'A split Transaction takes its Categories on its lines.');
@@ -279,7 +322,11 @@ export async function categorizeTransaction(
 			...(choice.kind === 'category' ? { categoryId: choice.categoryId } : {}),
 			...(choice.kind === 'transfer' ? { payee: '', transferAccountId: choice.accountId } : {})
 		},
-		{ approve, rememberCategory: choice.kind === 'category' && choice.remember === true }
+		{
+			approve,
+			replaceTransfer,
+			rememberCategory: choice.kind === 'category' && choice.remember === true
+		}
 	);
 }
 

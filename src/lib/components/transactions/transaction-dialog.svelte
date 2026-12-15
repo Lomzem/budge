@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { FunctionReturnType } from 'convex/server';
+	import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 	import { useMutation, useQuery } from 'convex-svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { tick, untrack } from 'svelte';
@@ -36,6 +36,7 @@
 		fillRemainder,
 		type Draft,
 		type Field,
+		type Fields,
 		followSaved,
 		linkQuery,
 		lookupOf,
@@ -46,11 +47,13 @@
 		type Remembering,
 		removeLine,
 		savedCategoryOf,
+		transferToReplace,
 		view,
 		type World
 	} from '$lib/transactionEditor';
 
 	type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
+	type Edit = FunctionArgs<typeof api.transactions.update>;
 
 	let {
 		open = $bindable(false),
@@ -100,7 +103,10 @@
 	const dialog = new DialogSession<object, 'write'>();
 	const saving = $derived(dialog.pending('write'));
 	let confirmDelete = $state(false);
-	let confirmReplace = $state(false);
+	let confirmReplace = $state<{
+		description: string;
+		edit: Edit;
+	}>();
 	let confirmBankRemoval = $state<Id<'imports'> | null>(null);
 	let unlocked = $state(false);
 	let confirmUnlock = $state(false);
@@ -150,20 +156,24 @@
 	const shown = $derived(view(draft, world, lookupOf(linkCandidates)));
 	const transfer = $derived(shown.transfer);
 	const blankLines = $derived(draft.lines.filter((line) => line.amount.trim() === ''));
-	const replacement = $derived.by(() => {
-		if (shown.payload.kind !== 'ready' || !transaction) return;
-		const { fields } = shown.payload;
-		if (transaction.splits && !fields.splits) {
-			return `Saving removes all ${String(transaction.splits.length)} split lines and their memos.`;
+	function replacementDescription(row: Row, fields: Fields) {
+		if (row.splits && !fields.splits) {
+			return `Saving removes all ${String(row.splits.length)} split lines and their memos.`;
 		}
-		const other = transaction.transfer;
-		if (!other || fields.transferAccountId === other.accountId) return;
+		const other = row.transfer;
+		if (
+			!other ||
+			(fields.transferAccountId === other.accountId &&
+				(fields.transferTransactionId === undefined ||
+					fields.transferTransactionId === other.transactionId))
+		)
+			return;
 		const change =
 			fields.transferAccountId === undefined || fields.transferTransactionId !== undefined
 				? 'deletes the other side'
 				: 'moves the other side';
-		return `Saving ${change} of this Transfer. ${other.accountName} balance change: ${balanceChange(transaction.amount)}.`;
-	});
+		return `Saving ${change} of this Transfer. ${other.accountName} balance change: ${balanceChange(row.amount)}.`;
+	}
 
 	function balanceChange(amount: number) {
 		return `${amount > 0 ? '+' : ''}${formatCents(amount)}`;
@@ -350,7 +360,7 @@
 		else void save('close');
 	}
 
-	async function save(then: 'close' | 'addAnother', confirmed = false) {
+	async function save(then: 'close' | 'addAnother') {
 		const { payload } = shown;
 		if (saving || payload.kind === 'waiting') return;
 		if (payload.kind === 'invalid') {
@@ -362,19 +372,26 @@
 			document.getElementById(id)?.focus();
 			return;
 		}
-		if (replacement && !confirmed) {
-			confirmReplace = true;
+		const { fields } = payload;
+		if (!transaction) return saveFields(then, fields);
+		const edit = { transactionId: transaction._id, ...fields };
+		const description = replacementDescription(transaction, fields);
+		if (description) {
+			const replaceTransfer = transferToReplace(transaction);
+			confirmReplace = { description, edit: replaceTransfer ? { ...edit, replaceTransfer } : edit };
 			return;
 		}
-		const { fields } = payload;
-		const transactionId = transaction?._id;
+		await saveFields(then, edit);
+	}
+
+	async function saveFields(then: 'close' | 'addAnother', fields: Fields | Edit) {
 		const kept = { accountId: draft.accountId, date: draft.date };
 		const saved =
 			transaction?.approved === false ? 'Transaction saved and approved' : 'Transaction saved';
 		await write(
-			() => (transactionId === undefined ? create(fields) : update({ transactionId, ...fields })),
+			() => ('transactionId' in fields ? update(fields) : create(fields)),
 			"Budge couldn't save the Transaction. Try again.",
-			transactionId === undefined ? 'Transaction added' : saved,
+			'transactionId' in fields ? saved : 'Transaction added',
 			then === 'close'
 				? undefined
 				: async () => {
@@ -943,22 +960,31 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<AlertDialog.Root bind:open={confirmReplace}>
+<AlertDialog.Root
+	open={confirmReplace !== undefined}
+	onOpenChange={(open) => {
+		if (!open) confirmReplace = undefined;
+	}}
+>
 	<AlertDialog.Content returnFocus={confirmFocus}>
 		<AlertDialog.Header>
 			<AlertDialog.Title>
-				{transaction?.transfer ? 'Replace this Transfer?' : 'Remove these split lines?'}
+				{confirmReplace?.edit.replaceTransfer
+					? 'Replace this Transfer?'
+					: 'Remove these split lines?'}
 			</AlertDialog.Title>
-			<AlertDialog.Description>{replacement}</AlertDialog.Description>
+			<AlertDialog.Description>{confirmReplace?.description}</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Keep editing</AlertDialog.Cancel>
 			<AlertDialog.Action
 				variant="destructive"
-				disabled={saving || !replacement}
+				disabled={saving || !confirmReplace}
 				onclick={() => {
-					confirmReplace = false;
-					void save('close', true);
+					if (!confirmReplace) return;
+					const { edit } = confirmReplace;
+					confirmReplace = undefined;
+					void saveFields('close', edit);
 				}}
 			>
 				{submitLabel}
