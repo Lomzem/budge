@@ -325,14 +325,20 @@ describe('when both sides are already imported', () => {
 							replaceTransfer: pair
 						});
 
+			const transactionId = original.transactionId;
+			const flags = { approved: true, cleared: false, reconciled: false };
+			expect((await rows(savings)).find((row) => row._id === transactionId)).toMatchObject({
+				...flags,
+				bankRows: []
+			});
 			const match = { ...intoSavings, bankText: 'SECOND DEPOSIT' };
 			expect(await importCsv(savings, match)).toEqual({ added: 0, matched: 1, skipped: 0 });
-			const transactionId = original.transactionId;
 			await owner.mutation(api.transactions.approve, { transactionId });
 			await owner.mutation(api.transactions.setCleared, { transactionId, cleared: false });
 			const state = () => Promise.all([rows(checking), rows(savings)]);
 			const before = await state();
 			expect(before[1].find((row) => row._id === transactionId)).toMatchObject({
+				...flags,
 				transfer: { transactionId: fromChecking._id },
 				bankRows: [{ bankText: match.bankText, matched: true }]
 			});
