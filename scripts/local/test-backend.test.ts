@@ -26,19 +26,22 @@ test.each(setupSteps)(
 );
 
 test.each(setupSteps)(
-	'if %s fails during secondary startup, both backends stop without testing or publishing',
+	'if %s fails during worker startup, all three backends stop without testing or publishing',
 	(step) => {
-		checkFailure(step, 'bun fail.js', 2);
+		checkFailure(step, 'bun fail.js', 3);
 	}
 );
 
 test('a different instance on the secondary port receives no environment or functions', () => {
-	checkFailure('build', 'bun fail.js', 2, 'wrong');
+	checkFailure('build', 'bun fail.js', 3, 2);
 });
 
-test('a wrong secondary identity fails a shard even when the primary succeeds', () => {
-	checkFailure('identity', '', 2, 'wrong');
-});
+test.each([2, 3])(
+	'a wrong identity on backend %i fails the shard even when the others pass',
+	(worker) => {
+		checkFailure('identity', '', 3, worker);
+	}
+);
 
 test.each(['digest', 'cachedDigest', 'missing', 'redirect', 'directory', 'symlink'] as const)(
 	'an invalid backend release (%s) stops the shard before any executable or tests run',
@@ -48,7 +51,7 @@ test.each(['digest', 'cachedDigest', 'missing', 'redirect', 'directory', 'symlin
 );
 
 test('a different instance on the primary port receives no environment or functions', () => {
-	checkFailure('primary', '', 1);
+	checkFailure('primary', '', 1, 1);
 });
 
 const errors = {
@@ -64,17 +67,17 @@ const errors = {
 	redirect: 'Unexpected backend download redirect'
 };
 type Failure = keyof typeof errors;
-function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
+function fixture(step: Failure, failure: string, wrongWorker: number) {
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
-	const cases = Array.from({ length: 20 }, (_, i) => 'feature/case-' + String(i));
+	const cases = Array.from({ length: 30 }, (_, i) => 'feature/case-' + String(i));
 	const cwd = fakeCheckout({
 		'.gitignore': 'node_modules/\ntmp/\nrequests\n',
 		'package.json': JSON.stringify({ scripts: { build } }),
 		'fail.js': `
 			import { readFileSync } from 'node:fs';
 			const deadline = Date.now() + 5000;
-			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 2 && Date.now() < deadline)
+			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 3 && Date.now() < deadline)
 				await Bun.sleep(20);
 			process.exit(7);
 		`,
@@ -97,7 +100,7 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 				if (!grep.test(' ' + name + ' ')) continue;
 				const start = performance.now();
 				const response = await fetch(process.env.PUBLIC_CONVEX_URL + '/version');
-				if (!response.ok) process.exit(1);
+				if (!response.ok || await response.text() !== process.cwd()) process.exit(1);
 				passed.push([name, Math.ceil(performance.now() - start)]);
 			}
 			await Bun.write('passed.json', JSON.stringify(passed));
@@ -133,15 +136,16 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 			}
 			if (flag('--interface') !== '127.0.0.1') process.exit(1);
 			const cloud = Number(flag('--port'));
-			const secondary = readFileSync(starts, 'utf8') !== '';
-			const wrong = secondary ? ${String(identity === 'wrong')} : ${String(step === 'primary')};
 			const data = dirname(process.argv.at(-1));
 			const storage = dirname(flag('--local-storage'));
 			const mode = statSync(data).mode & 0o777;
 			appendFileSync(starts, [process.pid, cloud, process.cwd(), process.env.HOME, instance, Bun.hash(secret), process.argv[1], data, storage, mode].join('\\t') + '\\n');
+			const workers = readFileSync(starts, 'utf8').trim().split('\\n');
+			const position = workers.findIndex(line => line.split('\\t')[0] === String(process.pid)) + 1;
+			const wrong = position === ${String(wrongWorker)};
 			let starting = true;
 			createServer((request, response) => {
-				if (request.url === '/version') return response.end('test');
+				if (request.url === '/version') return response.end(process.cwd());
 				if (request.url !== '/instance_name') {
 					response.statusCode = 404;
 					return response.end();
@@ -216,13 +220,8 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 	return { cwd, tmp, cached: cached[step], runner };
 }
 
-function checkFailure(
-	step: Failure,
-	failure: string,
-	expectedStarts: number,
-	identity: 'match' | 'wrong' = 'match'
-) {
-	const { cwd, tmp, cached, runner } = fixture(step, failure, identity);
+function checkFailure(step: Failure, failure: string, expectedStarts: number, wrongWorker = 0) {
+	const { cwd, tmp, cached, runner } = fixture(step, failure, wrongWorker);
 	const result = spawnSync('bun', ['--no-env-file', 'run.js'], {
 		cwd,
 		encoding: 'utf8',
@@ -282,16 +281,18 @@ function checkFailure(
 		expect(requests).toContain(String(starts[0]?.dir) + ' identity');
 		expect(requests.some((line) => / (environment|functions)$/.test(line))).toBe(false);
 	}
-	const secondaryDir = starts[1]?.dir;
-	if (secondaryDir) {
-		const tested = requests
-			.filter((line) => line.endsWith(' tests'))
-			.map((line) => line.replace(/ tests$/, ''));
-		expect(tested).toEqual(step === 'identity' ? [starts[0]?.dir] : []);
-		const primary = starts[0]?.dir;
-		if (step === 'identity' && primary) expect(requests).toContain(primary + ' passed');
-		expect(requests).toContain(secondaryDir + ' identity');
+	const tested: string[] = [];
+	for (const [index, { dir }] of starts.entries()) {
+		const verified = index + 1 !== wrongWorker;
+		if (step === 'identity' && verified) tested.push(dir);
+		expect(requests).toContain(dir + ' identity');
 		for (const action of ['environment', 'functions'])
-			expect(requests.includes(secondaryDir + ' ' + action), action).toBe(identity === 'match');
+			expect(requests.includes(dir + ' ' + action), action).toBe(verified);
+	}
+	for (const action of ['tests', 'passed']) {
+		const suffix = ' ' + action;
+		expect(requests.filter((line) => line.endsWith(suffix)).sort()).toEqual(
+			tested.map((dir) => dir + suffix).sort()
+		);
 	}
 }

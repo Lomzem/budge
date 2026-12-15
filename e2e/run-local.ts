@@ -105,18 +105,21 @@ async function main() {
 			phase('shared-setup', setup);
 			return journeys;
 		});
-		const workers = [primary];
+		const workers = [{ name: 'primary', pending: primary }];
 		if (startSecondary) {
-			workers.push(
-				prepared.then(async () => {
-					if (setupFailed) await shared;
-					const since = performance.now();
-					return ready(await startSecondary(), 'secondary-backend', since);
-				})
-			);
+			for (const name of ['secondary', 'tertiary']) {
+				workers.push({
+					name,
+					pending: prepared.then(async () => {
+						if (setupFailed) await shared;
+						const since = performance.now();
+						return ready(await startSecondary(), name + '-backend', since);
+					})
+				});
+			}
 		}
 		const results = await finish(
-			workers.map(async (pending, index) => {
+			workers.map(async ({ name, pending }, index) => {
 				const [worker, journeys] = await finish([pending, shared]);
 				if (index > 0)
 					cpSync(join(dir, '.svelte-kit'), join(worker.dir, '.svelte-kit'), { recursive: true });
@@ -138,7 +141,7 @@ async function main() {
 				}
 				const assigned = partition(journeys.selected, index + 1, workers.length);
 				await run(
-					index === 0 ? 'primary-tests' : 'secondary-tests',
+					name + '-tests',
 					[...playwright, reporter, '--grep', ' (?:' + assigned.join('|') + ') '],
 					testEnv,
 					worker

@@ -26,7 +26,7 @@ export function partition(names: string[], shard: number, count = 10) {
 		lightest.names.push(name);
 		lightest.time += weight(name);
 	}
-	if (count === 2) bins.sort((a, b) => b.time - a.time);
+	if (count === 2 || count === 3) bins.sort((a, b) => b.time - a.time);
 	const selected = bins[shard - 1]?.names;
 	if (!selected?.length) throw new Error('Empty journey shard.');
 	return selected;

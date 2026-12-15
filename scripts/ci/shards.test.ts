@@ -9,18 +9,25 @@ test('all ten shards cover exactly the discovered journeys, including new names'
 	expect(shards.map((list) => list.length).sort()).toEqual([2, 2, 2, 2, 2, 2, 2, 2, 2, 3]);
 });
 
-test('each shard gives the first worker the heavier share without repeating a journey', () => {
-	const durations = new Map(Object.entries(medians));
-	const time = (group: string[]) => group.reduce((ms, name) => ms + (durations.get(name) ?? 0), 0);
-	for (let id = 1; id <= 10; id++) {
-		const names = partition([...durations.keys()], id);
-		const first = partition(names, 1, 2);
-		const second = partition(names, 2, 2);
-		expect([...first, ...second].sort()).toEqual(names.toSorted());
-		expect(time(second)).toBeGreaterThan(0);
-		expect(time(first)).toBeGreaterThanOrEqual(time(second));
+test.each([2, 3])(
+	'each shard assigns every journey once, heaviest first, across %i workers',
+	(count) => {
+		const durations = new Map(Object.entries(medians));
+		const time = (group: string[]) =>
+			group.reduce((ms, name) => ms + (durations.get(name) ?? 0), 0);
+		const assigned: string[] = [];
+		for (let id = 1; id <= 10; id++) {
+			const names = partition([...durations.keys()], id);
+			const groups = Array.from({ length: count }, (_, i) => partition(names, i + 1, count));
+			const times = groups.map(time);
+			expect(Math.min(...times)).toBeGreaterThan(0);
+			expect(times).toEqual(times.toSorted((a, b) => b - a));
+			expect(groups.flat().sort()).toEqual(names.toSorted());
+			assigned.push(...groups.flat());
+		}
+		expect(assigned.sort()).toEqual([...durations.keys()].sort());
 	}
-});
+);
 
 test('a shard accepts each assigned journey once, in any order', () => {
 	const selected = ['feature/a', 'feature/b'];
