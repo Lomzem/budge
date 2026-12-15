@@ -38,7 +38,7 @@
 		"test:core": "bun run test --project '!ssr'",
 		"test:ssr": "bun run test --project ssr",
 		"test:fast": "bun run test --project domain --project lib --project policy",
-		"check:fast": "bun run codegen:check && bun run --parallel format:check lint:syntax lint:svelte test:fast"
+		"check:fast": "bun run codegen:check && bun run lint:syntax"
 	},
 	"dependencies": {
 		"@fontsource-variable/atkinson-hyperlegible-next": "5.3.0",

@@ -25,8 +25,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run check:fast
+      - run: bun install --frozen-lockfile --ignore-scripts && bun run check:fast
 
   types:
     runs-on: ubuntu-latest
@@ -42,7 +41,7 @@ jobs:
         with:
           node-version: 24
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run sync && bun run --parallel typecheck:svelte typecheck:convex lint:typed
+      - run: bun run sync && bun run --parallel typecheck:svelte typecheck:convex lint:typed format:check lint:svelte
 
   unit-core:
     runs-on: ubuntu-latest
@@ -82,6 +81,11 @@ jobs:
   gitleaks:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      timings: ${{ steps.timings.outputs.times }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,6 +95,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_ENABLE_COMMENTS: false
+      - id: timings
+        name: Load one timing snapshot for all journey shards
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=journey-times" --jq '[.artifacts[] | select(.expired == false and .size_in_bytes < 65536)][0].id // empty') || exit 0
+          [[ "$id" =~ ^[0-9]+$ ]] || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/times.zip" || exit 0
+          times=$(unzip -p "$RUNNER_TEMP/times.zip" journey-times.json | jq -aces 'select(length == 1) | .[0] | select(type == "object" and all(.[]; type == "number"))') || exit 0
+          (( ${#times} < 65536 )) || exit 0
+          echo "times=$times" >> "$GITHUB_OUTPUT"
 
   capacity:
     name: capacity (${{ matrix.lane }})
@@ -122,9 +138,8 @@ jobs:
     name: e2e (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 6
-    permissions:
-      contents: read
-      actions: read
+    needs: gitleaks
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -150,21 +165,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Install dependencies and load recent journey times
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          (
-            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=journey-times" --jq '[.artifacts[] | select(.expired == false and .size_in_bytes < 65536)][0].id // empty')
-            if [[ "$id" =~ ^[0-9]+$ ]]; then
-              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/times.zip"
-              unzip -p "$RUNNER_TEMP/times.zip" journey-times.json | jq -ce 'select(type == "object" and all(.[]; type == "number"))' > "$RUNNER_TEMP/times.json"
-            fi
-          ) &
-          timings=$!
-          unset GH_TOKEN
-          bun install --frozen-lockfile --ignore-scripts
-          wait "$timings" || rm -f "$RUNNER_TEMP/times.json"
+      - run: bun install --frozen-lockfile --ignore-scripts
       - id: check
         env:
           PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_DEV_PUBLISHABLE_KEY }}
@@ -173,12 +174,8 @@ jobs:
           E2E_CLERK_USER_ID: ${{ secrets.E2E_CLERK_USER_ID }}
           E2E_CLERK_USER_EMAIL: ${{ secrets.E2E_CLERK_USER_EMAIL }}
           E2E_SHARD: ${{ matrix.shard }}
-        run: |
-          if [ -s "$RUNNER_TEMP/times.json" ]; then
-            export E2E_TIMINGS
-            E2E_TIMINGS=$(cat "$RUNNER_TEMP/times.json")
-          fi
-          bun run test:e2e:local
+          E2E_TIMINGS: ${{ needs.gitleaks.outputs.timings || '{}' }}
+        run: bun run test:e2e:local
 
   budget:
     needs: [fast, types, unit-core, unit-ssr-build, gitleaks, capacity, e2e]
