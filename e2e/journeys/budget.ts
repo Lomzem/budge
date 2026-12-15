@@ -240,7 +240,8 @@ export const budget = {
 			);
 			const stop = await useATouchScreen(page);
 			const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
-			async function replaceDuringMove(text: string) {
+			async function replaceDuringMove(text: string, clearFirst = false) {
+				const saves = writes.callsTo(save);
 				await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 				await inspector.getByRole('button', { name: 'Move money' }).click();
 				await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
@@ -251,7 +252,14 @@ export const budget = {
 				await assigned.blur();
 				await expect(assigned).toHaveValue('+20.00');
 				await assigned.focus();
-				await assigned.pressSequentially(text);
+				if (clearFirst) {
+					await assigned.press('Backspace');
+					await expect(assigned).toHaveValue('');
+					await tap(page, page.getByRole('button', { name: 'Add', exact: true }));
+					await page.keyboard.insertText(text.slice(1));
+				} else {
+					await assigned.pressSequentially(text);
+				}
 				await expect(assigned).toHaveValue(text);
 				writes.forward(move);
 				await expect(inspector.getByRole('status')).toHaveText(
@@ -260,7 +268,7 @@ export const budget = {
 				await expect(assigned).toBeFocused();
 				await expect(assigned).not.toHaveAttribute('aria-busy', 'true');
 				await expect(assigned).toHaveValue(text);
-				expect(writes.callsTo(save)).toBe(0);
+				expect(writes.callsTo(save)).toBe(saves);
 			}
 			try {
 				await step(
@@ -277,6 +285,7 @@ export const budget = {
 				await step('preview and save queued +20 and the new +3 once after the Move', async () => {
 					writes.failNext(move);
 					await replaceDuringMove('+3');
+					expect(writes.callsTo(save)).toBe(0);
 					const total = cents(before.assigned) + 1000 + 2300;
 					await expect(page.getByText(`= ${formatCents(total)}`, { exact: true })).toBeVisible();
 					await assigned.blur();
@@ -286,6 +295,20 @@ export const budget = {
 					expect(writes.callsTo(save)).toBe(1);
 					await expect(assigned).toHaveValue(typed(total));
 					await expect.poll(readyToAssign).toBe(before.readyToAssign - 2300);
+				});
+				await step('clearing before tapping Add also applies the queued amount once', async () => {
+					writes.failNext(move);
+					writes.failNext(save);
+					await replaceDuringMove('+3', true);
+					const total = cents(before.assigned) + 1500 + 4600;
+					await expect(page.getByText(`= ${formatCents(total)}`, { exact: true })).toBeVisible();
+					await assigned.blur();
+					await writes.called(save);
+					writes.forward(save);
+					await reloadOnceSaved(page);
+					expect(writes.callsTo(save)).toBe(2);
+					await expect(assigned).toHaveValue(typed(total));
+					await expect.poll(readyToAssign).toBe(before.readyToAssign - 4600);
 				});
 			} finally {
 				await stop();

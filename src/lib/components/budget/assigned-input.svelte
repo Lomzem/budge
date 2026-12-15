@@ -64,7 +64,7 @@
 		draft?.text ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
 	const write = (text: string) => {
 		const prior = draft === null ? queued : draft.prior;
-		if (text === '') draft = { text };
+		if (text === '') draft = { text, prior };
 		else if (prior) draft = /^[+−-]/.test(text.trimStart()) ? { text, prior } : { text };
 		else draft = { ...draft, text };
 		if (queued !== undefined) budget.cancelQueuedAssignment(month, categoryId);
