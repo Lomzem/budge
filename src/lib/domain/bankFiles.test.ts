@@ -18,6 +18,7 @@ describe('decoding a bank file', () => {
 				const file = yield* decodeBankFile(fixture('capital-one-checking.csv'), cutoverDate);
 
 				expect(file.source).toBe('csv');
+				expect(file.excluded).toEqual({ beforeCutover: 1, corrections: 0, pending: 0 });
 				expect(file.rows).toEqual([
 					{ date: '2026-08-14', amount: -4_250, bankText: 'Debit Card Purchase - SAMPLE GROCER' },
 					{ date: '2026-08-15', amount: 231_042, bankText: 'Deposit from SAMPLE PAYROLL, INC' },
@@ -52,7 +53,12 @@ describe('decoding a bank file', () => {
 
 	it.effect('reads a Capital One QFX with FITID as the import ID, posted rows only', () =>
 		Effect.gen(function* () {
-			const file = yield* decodeBankFile(fixture('capital-one-checking.qfx'), cutoverDate);
+			const text = fixture('capital-one-checking.qfx').replace(
+				'</BANKTRANLIST>',
+				'<STMTTRN><CORRECTACTION>DELETE</STMTTRN></BANKTRANLIST>'
+			);
+			const file = yield* decodeBankFile(text, cutoverDate);
+			expect(file.excluded).toEqual({ beforeCutover: 1, corrections: 1, pending: 1 });
 
 			expect(file.source).toBe('qfx');
 			expect(file.rows).toEqual([

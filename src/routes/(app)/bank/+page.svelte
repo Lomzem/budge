@@ -4,6 +4,7 @@
 
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { formatBankChangeCount } from '$lib/domain/bankChanges';
 	import { getShellQueries } from '$lib/shellQueries.svelte';
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getAccounts, type Account } from '$lib/accounts.svelte';
@@ -22,7 +23,7 @@
 
 	const accounts = getAccounts();
 	const bank = getBankConnections();
-	const { settings } = getShellQueries();
+	const { settings, bankChangeCount } = getShellQueries();
 	let heldDialog: { open: (account: HeldAccount) => void } | undefined = $state();
 	let startingBalance: { open: (account: Account) => void } | undefined = $state();
 	let result = $state('');
@@ -203,7 +204,17 @@
 
 		{#if bank.all.length > 0}
 			<section aria-labelledby="connections-heading" class="flex flex-col gap-3">
-				<h2 id="connections-heading" class="text-lg font-bold">Connections</h2>
+				<div class="flex flex-wrap items-center justify-between gap-x-4">
+					<h2 id="connections-heading" class="text-lg font-bold">Connections</h2>
+					{#if bankChangeCount.data?.count}
+						<a
+							href="{resolve('/transactions')}?status=bank-changes"
+							class="inline-flex min-h-11 items-center font-medium underline underline-offset-4 hover:no-underline"
+						>
+							Review {formatBankChangeCount(bankChangeCount.data)}
+						</a>
+					{/if}
+				</div>
 				<ul aria-label="Bank Connections" class="flex flex-col gap-4">
 					{#each connections as connection (connection._id)}
 						<li>
@@ -234,7 +245,7 @@
 			<a
 				bind:this={nextLink}
 				href="{resolve('/transactions')}?account={next.accountId}&category=uncategorized"
-				class="font-medium underline underline-offset-4 hover:no-underline"
+				class="inline-flex min-h-11 items-center font-medium wrap-anywhere underline underline-offset-4 hover:no-underline"
 			>
 				Categorize its Transactions
 			</a>
@@ -242,7 +253,7 @@
 			<a
 				bind:this={nextLink}
 				href={resolve('/(app)/transactions/[accountId]', { accountId: next.accountId })}
-				class="font-medium underline underline-offset-4 hover:no-underline"
+				class="inline-flex min-h-11 items-center font-medium wrap-anywhere underline underline-offset-4 hover:no-underline"
 			>
 				Open {next.name}
 			</a>

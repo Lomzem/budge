@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
+import type { Id } from '$convex/_generated/dataModel';
 import {
+	connectionsForAccount,
+	type BankConnection,
 	describeReconnect,
 	describeSync,
 	type Report,
@@ -11,6 +14,26 @@ type Expected = Omit<Report, 'failed'> & { failed?: true };
 
 describe('describeSync', () => {
 	test.each([
+		[
+			{
+				kind: 'synced',
+				added: 0,
+				matched: 0,
+				held: 0,
+				updated: 1,
+				removed: 2,
+				refresh: 'requested'
+			},
+			{ text: 'Bank rows: 1 updated, 2 removed. Bank refresh requested.' }
+		],
+		[
+			{ kind: 'synced', added: 1, matched: 0, held: 0, refresh: 'failed' },
+			{ text: '1 Transaction added. Bank refresh failed. Try Sync now again.', failed: true }
+		],
+		[
+			{ kind: 'synced', added: 0, matched: 0, held: 0, hasMore: true },
+			{ text: 'No Transactions added. More rows available. Sync again.' }
+		],
 		[{ kind: 'synced', added: 12, matched: 0, held: 0 }, { text: '12 Transactions added.' }],
 		[{ kind: 'synced', added: 1, matched: 0, held: 0 }, { text: '1 Transaction added.' }],
 		[{ kind: 'synced', added: 0, matched: 0, held: 0 }, { text: 'No Transactions added.' }],
@@ -63,4 +86,46 @@ describe('describeReconnect', () => {
 	] satisfies [SyncOutcome, Expected][])('reports %j as %j', (outcome, expected: Expected) => {
 		expect(describeReconnect(outcome)).toEqual({ failed: false, ...expected });
 	});
+});
+
+test('account warnings include each matching connection and put repairs before healthy feeds', () => {
+	function bank(name: string, account: string): BankConnection {
+		return {
+			_id: name as Id<'bankConnections'>,
+			name,
+			bankLogin: true,
+			status: 'ok',
+			lastError: null,
+			lastSyncedAt: null,
+			overdue: false,
+			consentEndsAt: null,
+			ignored: [],
+			feeds: [
+				{
+					connectionAccountId: name as Id<'connectionAccounts'>,
+					accountId: account as Id<'accounts'>,
+					name: account,
+					bankName: null,
+					mask: null,
+					historyIn: null,
+					startingBalanceConfirmed: true
+				}
+			]
+		};
+	}
+	const connections = connectionsForAccount(
+		[
+			bank('First', 'Checking'),
+			{ ...bank('Other', 'Savings'), overdue: true },
+			{ ...bank('Second', 'Checking'), status: 'needsAttention' },
+			{ ...bank('Third', 'Checking'), consentEndsAt: Date.UTC(2026, 8, 10, 12) }
+		],
+		'Checking'
+	);
+	expect(connections).toMatchObject([
+		{ connection: { name: 'Second' }, attention: 'Reconnect needed' },
+		{ connection: { name: 'Third' } },
+		{ connection: { name: 'First' }, attention: null }
+	]);
+	expect(connections[1]?.attention).toMatch(/^Consent ends /);
 });

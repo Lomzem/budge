@@ -4,7 +4,11 @@
 	import { resolve } from '$app/paths';
 	import { getAccounts, type Account } from '$lib/accounts.svelte';
 	import { attempt } from '$lib/attempt';
-	import { attentionOf, getBankConnections, type Feed } from '$lib/bankConnections.svelte';
+	import {
+		connectionsForAccount,
+		getBankConnections,
+		type Feed
+	} from '$lib/bankConnections.svelte';
 	import { labelOf } from '$lib/components/bank/held';
 	import ReconcileDialog from '$lib/components/accounts/reconcile-dialog.svelte';
 	import RenameAccountDialog from '$lib/components/accounts/rename-account-dialog.svelte';
@@ -24,16 +28,8 @@
 	const accounts = getAccounts();
 	const account = $derived(accounts.find(params.accountId));
 	const bank = getBankConnections();
-	const feeder = $derived(
-		bank.all.find((connection) =>
-			connection.feeds.some((feed) => feed.accountId === params.accountId)
-		)
-	);
-	const feeds = $derived(
-		bank.all.flatMap((connection) =>
-			connection.feeds.filter((feed) => feed.accountId === params.accountId)
-		)
-	);
+	const feeders = $derived(connectionsForAccount(bank.all, params.accountId));
+	const feeds = $derived(feeders.flatMap((feeder) => feeder.feeds));
 	let renameOpen = $state(false);
 	let reconcileOpen = $state(false);
 	let moveError = $state('');
@@ -144,26 +140,30 @@
 				<p id="account-kind" class="sr-only text-sm text-muted-foreground sm:not-sr-only">
 					{account.kind === 'creditCard' ? 'Credit card' : 'Cash'} Account
 				</p>
-				{#if feeder}
-					{@const attention = attentionOf(feeder)}
-					<p
-						class="relative min-h-12 text-sm/6 break-words text-muted-foreground sm:min-h-6 pointer-coarse:sm:min-h-11"
-						data-testid="account-sync"
-					>
-						{formatSynced(feeder.lastSyncedAt, bank.now)} from
-						<a
-							href="{resolve('/bank')}#connection-{feeder._id}"
-							aria-describedby={attention === null ? undefined : 'account-sync-attention'}
-							class="font-medium text-foreground underline underline-offset-4 hover:no-underline pointer-coarse:after:absolute pointer-coarse:after:inset-0"
-						>
-							{feeder.name}
-						</a>
-						{#if attention !== null}
-							<span id="account-sync-attention" class="ml-1 font-medium text-warning">
-								{attention}
-							</span>
-						{/if}
-					</p>
+				{#if feeders.length}
+					<div data-testid="account-sync">
+						{#each feeders as { connection, attention } (connection._id)}
+							<p
+								class="flex min-h-11 flex-wrap items-center gap-x-1 text-sm text-muted-foreground sm:min-h-6 pointer-coarse:min-h-11"
+							>
+								<span>{formatSynced(connection.lastSyncedAt, bank.now)} from</span>
+								<a
+									href="{resolve('/bank')}#connection-{connection._id}"
+									aria-describedby={attention === null
+										? undefined
+										: `account-sync-${connection._id}`}
+									class="inline-flex min-h-11 min-w-11 items-center font-medium wrap-anywhere text-foreground underline underline-offset-4 hover:no-underline sm:min-h-6 pointer-coarse:min-h-11"
+								>
+									{connection.name}
+								</a>
+								{#if attention !== null}
+									<span id="account-sync-{connection._id}" class="font-medium text-warning">
+										{attention}
+									</span>
+								{/if}
+							</p>
+						{/each}
+					</div>
 				{/if}
 			</div>
 			<div

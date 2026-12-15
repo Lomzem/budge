@@ -54,6 +54,7 @@ import {
 	setupConnection,
 	SyncStore,
 	syncConnection,
+	syncedResult,
 	type syncRemoval,
 	type syncRow,
 	type SyncError
@@ -182,12 +183,7 @@ async function bankAccountsOf(
 }
 
 const ownerSyncResult = v.union(
-	v.object({
-		kind: v.literal('synced'),
-		added: v.number(),
-		matched: v.number(),
-		held: v.number()
-	}),
+	syncedResult,
 	v.object({ kind: v.literal('busy') }),
 	v.object({ kind: v.literal('noToken') })
 );
@@ -488,8 +484,7 @@ async function ownerSync(
 	);
 	if (outcome.kind === 'missing') throw publicError('NOT_FOUND');
 	if (outcome.kind === 'paused') throw publicError(needsLogin.code, needsLogin.message);
-	if (outcome.kind !== 'synced') return outcome;
-	return { kind: 'synced', added: outcome.added, matched: outcome.matched, held: outcome.held };
+	return outcome;
 }
 
 export const service = query({
@@ -789,7 +784,7 @@ export const apply = internalMutation({
 		totals.added += changes.added;
 		totals.matched += changes.matched;
 		totals.held += changes.held;
-		await applyBankRemovals(ctx, connectionId, removed);
+		const removedCount = await applyBankRemovals(ctx, connectionId, removed);
 
 		const now = Date.now();
 		const nextLease = release ? undefined : now + LEASE_MS;
@@ -809,6 +804,8 @@ export const apply = internalMutation({
 			kind: 'applied' as const,
 			lease: nextLease ?? null,
 			...totals,
+			updated: changes.updated,
+			removed: removedCount,
 			accountsCheckRequestedAt
 		};
 	}
@@ -866,18 +863,22 @@ async function applyBankChanges(
 	cutoverDate: string,
 	payees: ImportedPayees
 ) {
-	const totals = { added: 0, matched: 0, held: 0 };
+	const totals = { added: 0, matched: 0, held: 0, updated: 0 };
 	for (const { externalAccountId, ...row } of modified) {
 		const checked = requireBankRow(row, cutoverDate);
 		const target = await connectionAccountOf(ctx, connectionId, externalAccountId);
-		if (await changeUnlinkedRow(ctx, target._id, checked, payees)) continue;
+		const unlinked = await changeUnlinkedRow(ctx, target._id, checked, payees);
+		if (unlinked !== null) {
+			if (unlinked) totals.updated++;
+			continue;
+		}
 		if (target.state !== 'mapped') {
 			if (target.state === 'held') totals.held += await holdRows(ctx, target._id, [checked]);
 			continue;
 		}
 		const bankRow = await syncedBankRow(ctx, target.accountId, checked.sourceId);
 		if (bankRow !== null) {
-			await applyBankChange(ctx, bankRow, checked, payees);
+			if (await applyBankChange(ctx, bankRow, checked, payees)) totals.updated++;
 			continue;
 		}
 		const plan = await planBankRows(ctx, target.accountId, 'plaid', [checked]);
@@ -893,18 +894,21 @@ async function applyBankRemovals(
 	connectionId: Id<'bankConnections'>,
 	removed: Infer<typeof syncRemoval>[]
 ) {
+	let count = 0;
 	for (const { externalAccountId, sourceId } of removed) {
 		const target = await findConnectionAccount(ctx, connectionId, externalAccountId);
 		if (target === null) continue;
 		const held = await importOf(ctx, target._id, sourceId);
 		if (held?.state === 'held') {
 			await updateBankRow(ctx, held, { state: 'removed' });
+			count++;
 			continue;
 		}
 		if (target.state !== 'mapped') continue;
 		const bankRow = await syncedBankRow(ctx, target.accountId, sourceId);
-		if (bankRow !== null) await applyBankRemoval(ctx, bankRow);
+		if (bankRow !== null && (await applyBankRemoval(ctx, bankRow))) count++;
 	}
+	return count;
 }
 
 async function changeUnlinkedRow(
@@ -914,11 +918,17 @@ async function changeUnlinkedRow(
 	payees: ImportedPayees
 ) {
 	const held = await importOf(ctx, connectionAccountId, row.sourceId);
-	if (held === null || held.transactionId !== undefined) return false;
+	if (held === null || held.transactionId !== undefined) return null;
 	if (held.state !== 'held') {
-		await applyBankChange(ctx, held, row, payees);
-		return true;
+		return await applyBankChange(ctx, held, row, payees);
 	}
+	if (
+		held.date === row.date &&
+		held.amount === row.amount &&
+		held.bankText === row.bankText &&
+		held.merchantName === row.merchantName
+	)
+		return false;
 	await updateBankRow(ctx, held, {
 		date: row.date,
 		amount: row.amount,

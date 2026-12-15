@@ -58,7 +58,9 @@ export interface Linked {
 	institutionName: string | undefined;
 }
 
-export async function openPlaidLink(token: string): Promise<Linked | 'exit' | 'unavailable'> {
+export type LinkExit = 'exit' | 'unavailable' | 'failed';
+
+export async function openPlaidLink(token: string): Promise<Linked | LinkExit> {
 	const plaid = await loadLink();
 	if (plaid === null) return 'unavailable';
 	return await new Promise((resolve) => {
@@ -72,9 +74,9 @@ export async function openPlaidLink(token: string): Promise<Linked | 'exit' | 'u
 					institutionName: metadata?.institution?.name ?? undefined
 				});
 			},
-			onExit: () => {
+			onExit: (error) => {
 				handler.destroy();
-				resolve('exit');
+				resolve(error === null ? 'exit' : 'failed');
 			}
 		});
 		handler.open();

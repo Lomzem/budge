@@ -127,11 +127,6 @@
 		return reconnecting ? 'Reconnecting…' : null;
 	});
 	const aside = $derived.by(() => (result?.failed ? synced : undefined));
-	const slotText = $derived.by(() => {
-		if (shown !== null) return shown;
-		if (result === null) return synced;
-		return aside === undefined ? result.text : `${result.text} ${aside}`;
-	});
 	const reconnectBlocked = $derived(!connection.bankLogin || bank.linking !== null || syncing);
 	const paused = $derived(connection.bankLogin && connection.status === 'needsAttention');
 	const syncBlocked = $derived(!connection.bankLogin || paused || syncing || reconnecting);
@@ -141,6 +136,9 @@
 	const reconnectFirst = $derived(
 		connection.status === 'needsAttention' || connection.consentEndsAt !== null
 	);
+	const reconnectInMenu = $derived(!reconnectFirst && connection.bankLogin);
+	const renew = $derived(!paused && connection.consentEndsAt !== null);
+	const reconnectLabel = $derived(renew ? 'Renew consent' : 'Reconnect');
 	const reconnectReason = $derived(connection.bankLogin ? undefined : `problems-${connection._id}`);
 
 	const held = $derived(bank.heldFrom(connection._id));
@@ -195,7 +193,7 @@
 
 	async function reconnect() {
 		if (reconnectBlocked) return;
-		await run('Reconnect', 'Reconnecting…', () => bank.reconnect(connection._id));
+		await run(reconnectLabel, 'Reconnecting…', () => bank.reconnect(connection._id));
 	}
 </script>
 
@@ -229,12 +227,17 @@
 					{/snippet}
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content align="end">
+					{#if reconnectInMenu}
+						<DropdownMenu.Item disabled={reconnectBlocked} onSelect={() => void reconnect()}>
+							Reconnect
+						</DropdownMenu.Item>
+					{/if}
 					{#each connection.feeds as feed (feed.connectionAccountId)}
 						<DropdownMenu.Item onSelect={() => void stopSyncing(feed)}>
 							Stop syncing {labelOf({ name: feed.bankName, mask: feed.mask })}
 						</DropdownMenu.Item>
 					{/each}
-					{#if connection.feeds.length > 0}
+					{#if connection.feeds.length > 0 || reconnectInMenu}
 						<DropdownMenu.Separator />
 					{/if}
 					<DropdownMenu.Item variant="destructive" onSelect={() => (confirmRemove = true)}>
@@ -252,7 +255,7 @@
 								<span class="break-words text-muted-foreground">
 									<a
 										href={resolve('/(app)/transactions/[accountId]', { accountId: feed.accountId })}
-										class="font-medium text-foreground underline underline-offset-4 hover:no-underline"
+										class="inline-flex min-h-11 max-w-full min-w-11 items-center font-medium wrap-anywhere text-foreground underline underline-offset-4 hover:no-underline sm:min-h-6 pointer-coarse:min-h-11"
 									>
 										{feed.name}
 									</a>
@@ -285,7 +288,7 @@
 													accountId: feed.historyIn.accountId
 												})}
 												class={[
-													'underline underline-offset-4 hover:no-underline',
+													'inline-flex min-h-11 max-w-full min-w-11 items-center wrap-anywhere underline underline-offset-4 hover:no-underline sm:min-h-6 pointer-coarse:min-h-11',
 													feed.startingBalanceConfirmed && 'font-medium text-foreground'
 												]}
 											>
@@ -333,7 +336,7 @@
 		>
 			<div class="min-w-0 xl:flex-1">
 				<Collapsible.Root bind:open={detailsOpen}>
-					<div title={slotText} class="h-18 min-w-0 sm:h-12 xl:h-14 xl:pt-2">
+					<div class="min-h-18 min-w-0 sm:min-h-12 xl:min-h-14 xl:pt-2">
 						<p
 							class={[
 								'flex min-w-0 items-start gap-1.5 text-sm break-words',
@@ -342,7 +345,7 @@
 						>
 							{#if shown !== null}
 								<RefreshCwIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0 animate-spin" />
-								<span class="line-clamp-3 min-w-0 sm:line-clamp-2">{shown}</span>
+								<span class="min-w-0 wrap-anywhere">{shown}</span>
 							{:else if result !== null}
 								{#if result.failed}
 									<TriangleAlertIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
@@ -351,16 +354,11 @@
 								{:else}
 									<ClockIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
 								{/if}
-								<span
-									class={[
-										'line-clamp-3 min-w-0 sm:line-clamp-2',
-										result.detail !== undefined && 'pointer-coarse:-my-2.5 pointer-coarse:py-2.5'
-									]}
-								>
+								<span class="min-w-0 wrap-anywhere">
 									<span>{result.text}</span>
 									{#if aside !== undefined}<span class="text-muted-foreground">{aside}</span>{/if}
 									{#if result.detail !== undefined}<Collapsible.Trigger>
-											{#snippet child({ props })}<Button variant="link" size="xs" {...props}>
+											{#snippet child({ props })}<Button variant="link" size="sm" {...props}>
 													Details<ChevronDownIcon
 														aria-hidden="true"
 														class={['transition-transform', detailsOpen && 'rotate-180']}
@@ -374,7 +372,7 @@
 								{:else}
 									<ClockIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
 								{/if}
-								<span class="line-clamp-3 min-w-0 sm:line-clamp-2">{synced}</span>
+								<span class="min-w-0 wrap-anywhere">{synced}</span>
 							{/if}
 						</p>
 					</div>
@@ -388,20 +386,22 @@
 			<span role="status" class="sr-only">
 				{[result?.text, result?.detail].filter(Boolean).join(' ')}
 			</span>
-			<div class="grid grid-cols-2 gap-2 sm:flex">
-				<div class="grid sm:w-36">
-					<Button
-						variant={reconnectFirst && connection.bankLogin ? 'default' : 'outline'}
-						aria-disabled={reconnectBlocked}
-						aria-describedby={reconnectReason}
-						onclick={reconnect}
-					>
-						{reconnecting ? 'Reconnecting…' : 'Reconnect'}
-					</Button>
-				</div>
+			<div class="flex flex-wrap gap-2">
+				{#if !reconnectInMenu}
+					<div class="grid flex-1 sm:w-36 sm:flex-none">
+						<Button
+							variant={reconnectFirst && connection.bankLogin ? 'default' : 'outline'}
+							aria-disabled={reconnectBlocked}
+							aria-describedby={reconnectReason}
+							onclick={reconnect}
+						>
+							{reconnecting ? 'Reconnecting…' : reconnectLabel}
+						</Button>
+					</div>
+				{/if}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div
-					class="grid sm:w-36"
+					class="grid flex-1 sm:w-36 sm:flex-none"
 					onclick={(event) => {
 						if (event.target === event.currentTarget) void sync();
 					}}
@@ -459,32 +459,43 @@
 			aria-labelledby="ignored-{connection._id}"
 			class="flex flex-col gap-1 border-t px-4 pt-3 pb-4 sm:px-5"
 		>
-			<h4 id="ignored-{connection._id}" class="font-bold">Ignored bank Accounts</h4>
-			<ul class="flex flex-col divide-y">
-				{#each connection.ignored as ignored (ignored.connectionAccountId)}
-					{@const name = ignored.name ?? 'An unnamed bank Account'}
-					<li class="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
-						<div class="flex min-w-0 flex-1 basis-48 flex-col">
-							<span class="font-bold break-words">{name}</span>
-							{#if ignored.mask !== null}
-								<span class="text-sm text-muted-foreground">Ending {ignored.mask}</span>
-							{/if}
-						</div>
-						<div class="grid min-w-32">
-							<Button
-								variant="outline"
-								aria-label="Bring back {name}{ignored.mask === null
-									? ''
-									: ` ending ${ignored.mask}`}"
-								aria-disabled={restoring !== null}
-								onclick={() => void restore(ignored.connectionAccountId)}
-							>
-								{restoring === ignored.connectionAccountId ? 'Bringing back…' : 'Bring back'}
-							</Button>
-						</div>
-					</li>
-				{/each}
-			</ul>
+			<details class="group">
+				<summary
+					class="flex min-h-11 cursor-pointer items-center justify-between gap-2 font-medium"
+				>
+					<span id="ignored-{connection._id}">Ignored bank Accounts</span>
+					<span class="ml-auto tabular-nums">{connection.ignored.length}</span>
+					<ChevronDownIcon
+						aria-hidden="true"
+						class="size-4 transition-transform group-open:rotate-180"
+					/>
+				</summary>
+				<ul class="flex flex-col divide-y">
+					{#each connection.ignored as ignored (ignored.connectionAccountId)}
+						{@const name = ignored.name ?? 'An unnamed bank Account'}
+						<li class="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
+							<div class="flex min-w-0 flex-1 basis-48 flex-col">
+								<span class="font-bold break-words">{name}</span>
+								{#if ignored.mask !== null}
+									<span class="text-sm text-muted-foreground">Ending {ignored.mask}</span>
+								{/if}
+							</div>
+							<div class="grid min-w-32">
+								<Button
+									variant="outline"
+									aria-label="Bring back {name}{ignored.mask === null
+										? ''
+										: ` ending ${ignored.mask}`}"
+									aria-disabled={restoring !== null}
+									onclick={() => void restore(ignored.connectionAccountId)}
+								>
+									{restoring === ignored.connectionAccountId ? 'Bringing back…' : 'Bring back'}
+								</Button>
+							</div>
+						</li>
+					{/each}
+				</ul>
+			</details>
 		</section>
 	{/if}
 </article>

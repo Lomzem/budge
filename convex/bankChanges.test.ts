@@ -934,7 +934,14 @@ describe('the Bank changes list', () => {
 		await ownerVersions.edited(budget);
 		const payrollRow = await budget.row('SAMPLE PAYROLL');
 		await budget.owner.mutation(api.transactions.approve, { transactionId: payrollRow._id });
-		await budget.sync(changes({ modified: [grocerChanged], removed: [payroll.transaction_id] }));
+		const changesOnly = changes({ modified: [grocerChanged], removed: [payroll.transaction_id] });
+		expect(await budget.sync(changesOnly)).toMatchObject({ updated: 1, removed: 1, added: 0 });
+		expect(await budget.sync(changesOnly)).toEqual({
+			kind: 'synced',
+			added: 0,
+			matched: 0,
+			held: 0
+		});
 		const listed = async (narrowing: { search?: string } = {}) =>
 			(
 				await budget.owner.query(api.transactions.list, {

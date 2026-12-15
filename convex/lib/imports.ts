@@ -137,7 +137,8 @@ export async function planBankRows<R extends IncomingRow>(
 	return { rows, decisions, candidates };
 }
 
-export interface ImportCounts {
+interface ImportResult {
+	transactionIds: Id<'transactions'>[];
 	added: number;
 	matched: number;
 	skipped: number;
@@ -150,8 +151,8 @@ export async function applyBankRows(
 	{ rows, decisions }: ImportPlan<IncomingRow>,
 	payees: ImportedPayees,
 	connectionAccountId?: Id<'connectionAccounts'>
-): Promise<ImportCounts> {
-	const counts = { added: 0, matched: 0, skipped: 0 };
+): Promise<ImportResult> {
+	const counts: ImportResult = { added: 0, matched: 0, skipped: 0, transactionIds: [] };
 	for (const [index, decision] of decisions.entries()) {
 		const row = rows[index];
 		if (row === undefined) continue;
@@ -167,12 +168,18 @@ export async function applyBankRows(
 		};
 		if (decision.kind === 'match') {
 			await matchBankRow(ctx, decision.transactionId, bankRow);
+			counts.transactionIds.push(decision.transactionId);
 			counts.matched++;
 		} else if (decision.kind === 'skip') {
 			if (row.heldId !== undefined) await dropHeldBankRow(ctx, row.heldId);
 			counts.skipped++;
 		} else {
-			await addImportedTransaction(ctx, await importedFields(ctx, accountId, row, payees), bankRow);
+			const id = await addImportedTransaction(
+				ctx,
+				await importedFields(ctx, accountId, row, payees),
+				bankRow
+			);
+			counts.transactionIds.push(id);
 			counts.added++;
 		}
 	}
