@@ -25,14 +25,19 @@ test('a different instance on the secondary port receives no environment or func
 	checkFailure('build', 'bun fail.js', 2, 'wrong');
 });
 
+test('a wrong secondary identity fails a shard even when the primary succeeds', () => {
+	checkFailure('identity', '', 2, 'wrong');
+});
+
 function checkFailure(
-	step: string,
+	step: 'build' | 'install' | 'identity',
 	failure: string,
 	expectedStarts: number,
 	identity: 'match' | 'wrong' = 'match'
 ) {
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
+	const cases = Array.from({ length: 20 }, (_, i) => 'feature/case-' + String(i));
 	const cwd = fakeCheckout({
 		'.gitignore': 'node_modules/\ntmp/\nrequests\n',
 		'package.json': JSON.stringify({ scripts: { build } }),
@@ -47,10 +52,25 @@ function checkFailure(
 		'node_modules/.bin/playwright': `#!/bin/sh
 			if [ "$1" = install ]; then ${install}; exit $?; fi
 			if [ "$2" = --list ]; then
-				echo '${JSON.stringify(Array.from({ length: 20 }, (_, i) => 'feature/case-' + String(i)))}' > discovered.json
+				echo '${JSON.stringify(cases)}' > discovered.json
 				exit 0
 			fi
+			if [ "$FAILURE" = identity ]; then exec bun version.js "$@"; fi
 			touch "$STARTS.tests"
+		`,
+		'version.js': `
+			import { appendFileSync } from 'node:fs';
+			appendFileSync(process.env.REQUESTS, process.cwd() + ' tests\\n');
+			const grep = new RegExp(process.argv[process.argv.indexOf('--grep') + 1]);
+			const passed = [];
+			for (const name of ${JSON.stringify(cases)}) {
+				if (!grep.test(' ' + name + ' ')) continue;
+				const start = performance.now();
+				const response = await fetch(process.env.PUBLIC_CONVEX_URL + '/version');
+				if (!response.ok) process.exit(1);
+				passed.push([name, Math.ceil(performance.now() - start)]);
+			}
+			await Bun.write('passed.json', JSON.stringify(passed));
 		`,
 		'node_modules/convex/package.json': '{}',
 		'node_modules/convex/bin/main.js': `
@@ -96,11 +116,18 @@ function checkFailure(
 				console.log(instance + '|invented');
 				process.exit(0);
 			}
+			if (flag('--interface') !== '127.0.0.1') process.exit(1);
 			const cloud = Number(flag('--port'));
 			appendFileSync(process.env.STARTS, [process.pid, cloud, process.cwd(), process.env.HOME].join('\\t') + '\\n');
+			let starting = true;
 			createServer((request, response) => {
 				if (request.url !== '/instance_name') {
 					response.statusCode = 404;
+					return response.end();
+				}
+				if (starting) {
+					starting = false;
+					response.statusCode = 503;
 					return response.end();
 				}
 				appendFileSync(process.env.REQUESTS, process.cwd() + ' identity\\n');
@@ -135,6 +162,7 @@ function checkFailure(
 			TMPDIR: tmp,
 			STARTS: join(tmp, 'starts'),
 			REQUESTS: join(cwd, 'requests'),
+			FAILURE: step,
 			IDENTITY: identity,
 			GITHUB_OUTPUT: join(tmp, 'results'),
 			PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_' + Buffer.from('example.invalid$').toString('base64'),
@@ -145,9 +173,12 @@ function checkFailure(
 		}
 	});
 	expect(result.status).toBe(1);
-	expect(result.stderr).toContain(
-		step === 'build' ? 'Failed: run build' : 'Failed: x playwright install'
-	);
+	const errors = {
+		build: 'Failed: run build',
+		install: 'Failed: x playwright install',
+		identity: 'Unexpected secondary backend identity.'
+	};
+	expect(result.stderr).toContain(errors[step]);
 	const starts = readFileSync(join(tmp, 'starts'), 'utf8')
 		.trim()
 		.split('\n')
@@ -169,6 +200,10 @@ function checkFailure(
 	const secondaryDir = starts[1]?.dir;
 	if (secondaryDir) {
 		const requests = readFileSync(join(cwd, 'requests'), 'utf8').trim().split('\n');
+		const tested = requests
+			.filter((line) => line.endsWith(' tests'))
+			.map((line) => line.replace(/ tests$/, ''));
+		expect(tested).toEqual(step === 'identity' ? [starts[0]?.dir] : []);
 		expect(requests).toContain(secondaryDir + ' identity');
 		for (const action of ['environment', 'functions'])
 			expect(requests.includes(secondaryDir + ' ' + action), action).toBe(identity === 'match');

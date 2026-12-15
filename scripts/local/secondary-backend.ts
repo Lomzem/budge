@@ -132,7 +132,7 @@ export async function startSecondaryBackend(
 				signal: AbortSignal.timeout(3000),
 				redirect: 'error'
 			}).catch(() => undefined);
-			if (!response) return false;
+			if (!response || response.status === 503) return false;
 			if (!response.ok || (await response.text()) !== deploymentName)
 				throw new Error('Unexpected secondary backend identity.');
 			return true;
