@@ -20,6 +20,7 @@
 	const setCutoverDate = useMutation(api.settings.setCutoverDate);
 	const applyLaterCutover = useMutation(api.settings.applyLaterCutover);
 	const dialog = new DialogSession<Opening, 'move' | 'apply'>();
+	const moving = $derived(dialog.pending('move') || dialog.pending('apply'));
 	let error = $state('');
 
 	export function isOpen() {
@@ -64,10 +65,16 @@
 <Dialog.Root
 	open={dialog.current !== null}
 	onOpenChange={(next) => {
-		if (!next) dialog.dismiss();
+		if (!next && !moving) dialog.dismiss();
 	}}
 >
-	<Dialog.Content size="wide" {returnFocus}>
+	<Dialog.Content
+		size="wide"
+		{returnFocus}
+		showCloseButton={!moving}
+		escapeKeydownBehavior={moving ? 'ignore' : 'close'}
+		interactOutsideBehavior={moving ? 'ignore' : 'close'}
+	>
 		{#if dialog.current !== null}
 			{@const session = dialog.current}
 			{#key session}
@@ -76,7 +83,7 @@
 					to={session.to}
 					today={session.today}
 					{error}
-					moving={dialog.pending('move') || dialog.pending('apply')}
+					{moving}
 					onmove={() => void move(session)}
 					onconfirm={(fingerprint: string, unlock: boolean) =>
 						void confirm(session, fingerprint, unlock)}

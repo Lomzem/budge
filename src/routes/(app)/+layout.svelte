@@ -12,6 +12,8 @@
 	import BrandMark from '$lib/components/shell/brand-mark.svelte';
 	import SignOutButton from '$lib/components/shell/sign-out-button.svelte';
 	import TabBar from '$lib/components/shell/tab-bar.svelte';
+	import { buttonVariants } from '$lib/components/ui/button';
+	import { signInQuery } from '$lib/signIn';
 	import { setupConvexWithClerk } from '$lib/convex.svelte';
 	import { isIsoMonth } from '$lib/domain/dates';
 	import { readPublicError } from '$lib/publicError';
@@ -45,7 +47,7 @@
 
 	const access = $derived.by(() => {
 		if (auth.isLoading) return 'loading';
-		if (!auth.isAuthenticated) return 'forbidden';
+		if (!auth.isAuthenticated) return 'signed-out';
 		if (failure) return explained?.code === 'FORBIDDEN' ? 'forbidden' : 'failed';
 		const settled =
 			!whoami.isLoading &&
@@ -94,7 +96,16 @@
 		<BrandMark class="size-12" />
 		<h1 class="text-2xl font-bold tracking-tight">Budge</h1>
 		<div class="flex min-h-24 flex-col items-center gap-3">
-			{#if access === 'forbidden'}
+			{#if access === 'signed-out'}
+				<p role="alert">Your session ended.</p>
+				<a
+					href={resolve('/sign-in') + signInQuery(page.url)}
+					data-sveltekit-reload
+					class={buttonVariants()}
+				>
+					Sign in
+				</a>
+			{:else if access === 'forbidden'}
 				<p role="alert">This account can't open Budge.</p>
 				<SignOutButton />
 			{:else}

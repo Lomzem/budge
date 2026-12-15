@@ -90,6 +90,7 @@ const mustResolve = v.union(
 	v.object({
 		kind: v.literal('bankChange'),
 		transactionId: v.id('transactions'),
+		accountId: v.id('accounts'),
 		accountName: v.string(),
 		date: v.string(),
 		amount: v.number(),
@@ -98,6 +99,7 @@ const mustResolve = v.union(
 	v.object({
 		kind: v.literal('transferAcrossDate'),
 		transactionId: v.id('transactions'),
+		accountId: v.id('accounts'),
 		accountName: v.string(),
 		date: v.string(),
 		amount: v.number(),
@@ -106,6 +108,7 @@ const mustResolve = v.union(
 	}),
 	v.object({
 		kind: v.literal('startingBalanceLater'),
+		accountId: v.id('accounts'),
 		accountName: v.string(),
 		date: v.string()
 	})
@@ -743,6 +746,7 @@ async function foldEarlier(
 		fold.blocked = true;
 		blockers.push({
 			kind: 'startingBalanceLater',
+			accountId: fold.account._id,
 			accountName: fold.account.name,
 			date: existing.date
 		});
@@ -804,6 +808,7 @@ async function foldTransaction(
 	});
 
 	const where = {
+		accountId: fold.account._id,
 		transactionId: transaction._id,
 		accountName: fold.account.name,
 		date: transaction.date,

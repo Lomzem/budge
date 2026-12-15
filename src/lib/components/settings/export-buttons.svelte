@@ -11,14 +11,15 @@
 	let downloading = $state(false);
 	let outcome: { ok: boolean; text: string } | null = $state(null);
 
-	async function exportAs(save: (data: BudgetExport, date: string) => string | Promise<string>) {
+	async function exportAs(save: (data: BudgetExport, date: string) => boolean) {
 		downloading = true;
 		outcome = null;
 		const exported = await attempt(async () => save(await fetchExport(client), localToday()));
 		downloading = false;
-		outcome = exported.ok
-			? { ok: true, text: exported.value }
-			: { ok: false, text: "Budge couldn't export. Try again." };
+		outcome =
+			exported.ok && exported.value
+				? { ok: true, text: 'Download started' }
+				: { ok: false, text: "Budge couldn't export. Try again." };
 	}
 </script>
 

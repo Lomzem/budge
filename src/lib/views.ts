@@ -19,3 +19,8 @@ export function sectionOf(pathname: string): Section | undefined {
 			: pathname === section.href || pathname.startsWith(`${section.href}/`)
 	);
 }
+
+export function sectionCurrent(section: Section, pathname: string): 'page' | 'true' | undefined {
+	if (sectionOf(pathname)?.href !== section.href) return undefined;
+	return section.href === pathname ? 'page' : 'true';
+}

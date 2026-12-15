@@ -3,20 +3,16 @@
 	import { page } from '$app/state';
 	import { getShellQueries } from '$lib/shellQueries.svelte';
 	import { getBankConnections } from '$lib/bankConnections.svelte';
+	import { formatBankChangeCount } from '$lib/domain/bankChanges';
 	import { formatUnapprovedCount } from '$lib/domain/unapproved';
-	import { SECTIONS, sectionOf } from '$lib/views';
+	import { SECTIONS, sectionCurrent } from '$lib/views';
 
 	const bank = getBankConnections();
 	let { ready }: { ready: boolean } = $props();
 
-	const unapproved = getShellQueries().unapprovedCount;
+	const { unapprovedCount: unapproved, bankChangeCount } = getShellQueries();
+	const changes = $derived(ready ? bankChangeCount.data : undefined);
 	const unapprovedCount = $derived(ready ? (unapproved.data ?? 0) : 0);
-	const current = $derived(sectionOf(page.url.pathname));
-
-	function currentness(href: string): 'page' | 'true' | undefined {
-		if (current?.href !== href) return undefined;
-		return href === page.url.pathname ? 'page' : 'true';
-	}
 </script>
 
 {#snippet navCount(count: number, formatted: string, label: string, tone = '')}
@@ -40,7 +36,7 @@
 			<li>
 				<a
 					href={resolve(section.href)}
-					aria-current={currentness(section.href)}
+					aria-current={sectionCurrent(section, page.url.pathname)}
 					class="group flex h-16 flex-col items-center justify-center gap-1 text-xs text-muted-foreground aria-[current]:text-sidebar-accent-foreground"
 				>
 					<span class="grid text-center">
@@ -55,6 +51,15 @@
 					</span>
 					<span class="relative order-first flex h-7 w-full items-center justify-center">
 						<Icon aria-hidden="true" class="size-5" />
+						{#if section.href === '/transactions' && changes && changes.count > 0}
+							<span
+								aria-hidden="true"
+								class="absolute right-1/2 left-0 mr-3 text-center text-xs font-semibold text-warning tabular-nums"
+							>
+								{changes.count > 99 ? '99+' : changes.count}
+							</span>
+							<span class="sr-only">{formatBankChangeCount(changes)}</span>
+						{/if}
 						{#if section.href === '/transactions' && unapprovedCount > 0}
 							{@render navCount(
 								unapprovedCount,

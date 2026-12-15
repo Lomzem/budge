@@ -276,6 +276,7 @@ describe('previewing a later cutover date', () => {
 		expect(preview.mustResolve).toEqual([
 			{
 				kind: 'bankChange',
+				accountId: accounts.Checking,
 				transactionId: changed,
 				accountName: 'Checking',
 				date: '2026-10-02',
@@ -284,6 +285,7 @@ describe('previewing a later cutover date', () => {
 			},
 			{
 				kind: 'transferAcrossDate',
+				accountId: accounts.Savings,
 				transactionId: early,
 				accountName: 'Savings',
 				date: '2026-10-31',
@@ -325,7 +327,12 @@ describe('previewing a later cutover date', () => {
 
 		assert(preview.kind === 'blocked', `expected a blocked preview, got ${preview.kind}`);
 		expect(preview.mustResolve).toEqual([
-			{ kind: 'startingBalanceLater', accountName: 'Checking', date: '2026-09-01' }
+			{
+				kind: 'startingBalanceLater',
+				accountId: accounts.Checking,
+				accountName: 'Checking',
+				date: '2026-09-01'
+			}
 		]);
 		expect(preview.accounts).toMatchObject([
 			{ name: 'Checking', startingBalance: null, proposedStartingBalance: null }

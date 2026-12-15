@@ -121,6 +121,9 @@
 }
 
 @theme inline {
+	--color-pressed: color-mix(in oklch, var(--muted), var(--foreground) 12%);
+	--color-primary-pressed: color-mix(in oklch, var(--primary), var(--foreground) 20%);
+	--color-destructive-pressed: color-mix(in oklch, var(--destructive), var(--foreground) 20%);
 	--color-secondary-hover: color-mix(in oklch, var(--secondary), var(--foreground) 5%);
 	--radius-button-xs: min(var(--radius-md), 10px);
 	--radius-button-sm: min(var(--radius-md), 12px);

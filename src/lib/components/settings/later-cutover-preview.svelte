@@ -3,6 +3,7 @@
 	import { useQuery } from 'convex-svelte';
 	import type { FunctionReturnType } from 'convex/server';
 
+	import { resolve } from '$app/paths';
 	import { api } from '$convex/_generated/api';
 	import { Button } from '$lib/components/ui/button';
 	import { Checkbox } from '$lib/components/ui/checkbox';
@@ -85,11 +86,11 @@
 
 	function mustResolveText(item: MustResolve) {
 		if (item.kind === 'startingBalanceLater') {
-			return `${item.accountName}: its Starting Balance is dated ${formatDate(item.date)}, after ${newDate}. Move the cutover date to ${formatDate(item.date)} or later.`;
+			return `Starting Balance is dated ${formatDate(item.date)}, after ${newDate}. Move the cutover date to ${formatDate(item.date)} or later.`;
 		}
-		const what = `${item.accountName}: ${formatCents(item.amount)} on ${formatDate(item.date)}`;
+		const what = `${formatCents(item.amount)} on ${formatDate(item.date)}`;
 		if (item.kind === 'bankChange') {
-			return `${what}${item.payeeName === null ? '' : ` (${item.payeeName})`} has a bank change waiting. Accept it or keep yours on the Account page.`;
+			return `${what}${item.payeeName === null ? '' : ` (${item.payeeName})`} has a bank change waiting. Accept it or keep yours.`;
 		}
 		if (item.otherDate === null) {
 			return `${what} is a Transfer whose other side is missing.`;
@@ -149,7 +150,15 @@
 			<h3 id="must-resolve-heading" class="font-bold">Resolve these first</h3>
 			<ul class="flex list-disc flex-col gap-1 pl-5">
 				{#each shown.mustResolve as item (item)}
-					<li>{mustResolveText(item)}</li>
+					<li>
+						<a
+							href={resolve('/(app)/transactions/[accountId]', { accountId: item.accountId })}
+							class="inline-flex min-h-11 max-w-full items-center font-bold break-all text-primary underline underline-offset-4"
+						>
+							{item.accountName}
+						</a>
+						{mustResolveText(item)}
+					</li>
 				{/each}
 			</ul>
 		</section>
@@ -270,6 +279,7 @@
 					<Checkbox
 						id="unlock-reconciled"
 						aria-describedby="unlock-reconciled-detail"
+						disabled={moving}
 						bind:checked={unlocked}
 					/>
 				</div>
@@ -285,7 +295,7 @@
 {/if}
 
 <Dialog.Footer {error}>
-	<Button variant="outline" type="button" onclick={oncancel}>Cancel</Button>
+	<Button variant="outline" type="button" disabled={moving} onclick={oncancel}>Cancel</Button>
 	{#if shown?.kind === 'nothingBefore'}
 		<Button type="button" disabled={moving} onclick={onmove}>Move cutover date</Button>
 	{:else if shown?.kind === 'ready'}

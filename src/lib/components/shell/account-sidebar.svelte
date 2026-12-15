@@ -10,8 +10,9 @@
 	import { Button } from '$lib/components/ui/button';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import { formatCents } from '$lib/domain/money';
+	import { formatBankChangeCount } from '$lib/domain/bankChanges';
 	import { formatUnapprovedCount } from '$lib/domain/unapproved';
-	import { SECTIONS } from '$lib/views';
+	import { SECTIONS, sectionCurrent } from '$lib/views';
 
 	import BrandMark from './brand-mark.svelte';
 
@@ -19,13 +20,14 @@
 	const bank = getBankConnections();
 	let { ready }: { ready: boolean } = $props();
 
-	const unapproved = getShellQueries().unapprovedCount;
+	const { unapprovedCount: unapproved, bankChangeCount } = getShellQueries();
+	const changes = $derived(ready ? bankChangeCount.data : undefined);
 	const unapprovedCount = $derived(ready ? (unapproved.data ?? 0) : 0);
 	let addOpen = $state(false);
 
 	const total = (list: Account[]) => list.reduce((sum, account) => sum + account.balance, 0);
 	const linkClass =
-		'flex min-h-9 items-center gap-3 rounded-md px-2.5 py-1.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-bold aria-[current=page]:text-sidebar-accent-foreground';
+		'flex min-h-9 items-center gap-3 rounded-md px-2.5 py-1.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current]:bg-sidebar-accent aria-[current]:font-bold aria-[current]:text-sidebar-accent-foreground';
 </script>
 
 <a
@@ -43,11 +45,18 @@
 				<li>
 					<a
 						href={resolve(section.href)}
-						aria-current={section.href === page.url.pathname ? 'page' : undefined}
+						aria-current={sectionCurrent(section, page.url.pathname)}
 						class={linkClass}
 					>
 						<Icon aria-hidden="true" class="size-5 shrink-0 text-muted-foreground" />
-						<span class="flex-1">{section.label}</span>
+						<span class="flex-1">
+							{section.label}
+							{#if section.href === '/transactions' && changes && changes.count > 0}
+								<span class="block text-xs font-semibold text-warning tabular-nums">
+									{formatBankChangeCount(changes)}
+								</span>
+							{/if}
+						</span>
 						{#if section.href === '/transactions' && unapprovedCount > 0}
 							<span class="text-xs font-semibold tabular-nums">
 								{formatUnapprovedCount(unapprovedCount)}<span class="sr-only"> Unapproved</span>
