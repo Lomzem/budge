@@ -380,9 +380,14 @@
 			undo.kind !== 'undone' &&
 			touchedBy(undo).some((id) => picked.has(id) || clearing.has(id))
 	);
+	const secondShown = $derived(first.status === 'Exhausted' && hasSecond);
+	const loading = $derived(
+		offered === undefined || first.isLoading || (secondShown && second.isLoading)
+	);
+	const rowsReady = $derived(!loading && !first.error && !second.error);
 	const selection = new SelectionPerScope(
 		() => scopeKey,
-		() => (loading || first.error || second.error ? undefined : rows.map((row) => row._id))
+		() => (rowsReady ? rows.map((row) => row._id) : undefined)
 	);
 
 	const approveAllLabel = $derived.by(() => {
@@ -410,8 +415,6 @@
 			return "Budge couldn't load Transactions. Try reloading the page.";
 		return '';
 	});
-
-	const secondShown = $derived(first.status === 'Exhausted' && hasSecond);
 
 	const rows = $derived(
 		[...first.results, ...(secondShown ? second.results : [])].filter(
@@ -445,8 +448,32 @@
 	const NOTHING_PICKED = 'nothing-picked';
 	let bulkPick = $state(NOTHING_PICKED);
 	const filtersPending = $derived(offered === undefined || filterValues.search.trim() !== search);
+	const bulkBlocked = $derived(filtersPending || !rowsReady);
+	let press: { control: EventTarget | null; rows: Row[]; selected: Row[] } | undefined;
+	const bulkPress = {
+		onpointerdowncapture(event: PointerEvent) {
+			press = bulkBlocked ? undefined : { control: event.currentTarget, rows, selected };
+		},
+		onpointercancel() {
+			press = undefined;
+		},
+		onclickcapture(event: MouseEvent) {
+			if (event.detail === 0) return;
+			const start = press;
+			press = undefined;
+			if (
+				start &&
+				start.control === event.currentTarget &&
+				start.rows === rows &&
+				start.selected === selected
+			)
+				return;
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	};
 	const bulkCategoryBlocked = $derived(
-		filtersPending ||
+		bulkBlocked ||
 			categorizable.length === 0 ||
 			tooManyToCategorize ||
 			categorizingMany ||
@@ -483,9 +510,6 @@
 		sections.flatMap((section) =>
 			byPayee ? section.payees.flatMap((group) => group.rows) : section.rows
 		)
-	);
-	const loading = $derived(
-		offered === undefined || first.isLoading || (secondShown && second.isLoading)
 	);
 	const more = $derived(secondShown ? second : first);
 	let requested: {
@@ -616,7 +640,7 @@
 		return [...picked.values()].some((target) => !target.approved && inScope(target.accountId));
 	}
 	const approveAllBlocked = $derived(
-		filtersPending ||
+		bulkBlocked ||
 			approvingAll ||
 			(approving?.length ?? unapprovedCount.data ?? 0) === 0 ||
 			bulkApproveOverlapsBusy()
@@ -1366,6 +1390,8 @@
 					}
 				}
 				indeterminate={chosen > 0 && chosen < ids.length}
+				disabled={bulkBlocked}
+				{...bulkPress}
 				aria-label="Select the {shown} from {group.label}"
 			/>
 		</Table.Cell>
@@ -1464,7 +1490,8 @@
 			}
 		}
 		indeterminate={selecting && selected.length < rows.length}
-		disabled={rows.length === 0}
+		disabled={bulkBlocked || rows.length === 0}
+		{...bulkPress}
 		id="transaction-select-all"
 		aria-label="Select all {String(rows.length)} shown"
 	/>
@@ -1592,6 +1619,7 @@
 						variant="outline"
 						size={compactActions.current ? 'sm' : 'default'}
 						aria-disabled={approveAllBlocked}
+						{...bulkPress}
 						onclick={approveEvery}
 					>
 						<CheckCheckIcon aria-hidden="true" class="max-sm:hidden" />
@@ -1654,6 +1682,7 @@
 							for="transaction-select-all"
 							aria-hidden="true"
 							class="cursor-pointer @lg:hidden"
+							{...bulkPress}
 						>
 							All {rows.length} shown
 						</label>

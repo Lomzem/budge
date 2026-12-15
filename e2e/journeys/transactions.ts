@@ -9,6 +9,7 @@ import {
 	withholdQueryResult
 } from '../heldResponse';
 import {
+	centerOf,
 	centsIn,
 	choicesOf,
 	choose,
@@ -17,6 +18,7 @@ import {
 	expectNothingPastTheRightEdge,
 	openAccount,
 	reloadOnceSaved,
+	tap,
 	touchscreen,
 	useATouchScreen,
 	waitUntilSaved,
@@ -1207,13 +1209,55 @@ export const transactions = {
 				}
 			);
 
+			const selectAll = page.getByRole('checkbox', { name: /^Select all \d+ shown$/ });
+			await step(
+				'at 320 px a tap that starts while the Approved rows load cannot select them when they arrive',
+				async () => {
+					await page.setViewportSize({ width: 320, height: 640 });
+					const list = await withholdQueryResult(page, 'transactions:list');
+					await reloadOnceSaved(page);
+					await list.received(0);
+					list.releaseOne(0);
+					await expect(
+						page.getByRole('checkbox', { name: /^Select Sample Warehouse Club,/ })
+					).toBeVisible();
+					await page.getByRole('button', { name: 'Clear search and filters' }).click();
+					await list.received(1);
+					list.releaseOne(1);
+					await list.received(2);
+					await expect(selectBoxes.first()).toBeVisible();
+					await expect(selectAll).toHaveAccessibleName('Select all 2 shown');
+					await expect(selectAll).toBeDisabled();
+					await coffee.first().check();
+					await expect(bulk).toBeDisabled();
+					await expect(
+						page.getByRole('button', { name: 'Approve 1 selected', exact: true })
+					).toBeDisabled();
+					await coffee.first().uncheck();
+					const stopTouch = await useATouchScreen(page);
+					const screen = await touchscreen(page);
+					try {
+						await selectAll.scrollIntoViewIfNeeded();
+						const { x, y } = await centerOf(selectAll);
+						await screen.touch('touchStart', [{ id: 1, x, y }]);
+						list.release();
+						await expect(selectAll).toHaveAccessibleName('Select all 52 shown');
+						await screen.touch('touchEnd', []);
+						await expect(picked).toHaveCount(0);
+						await tap(page, selectAll);
+						await expect(picked).toHaveCount(52);
+						await selectAll.uncheck();
+					} finally {
+						await screen.detach();
+						await stopTouch();
+					}
+				}
+			);
+
 			await step(
 				'at 320 px the selection bar stays on screen while scrolling, clear of the tab bar and the right edge, and its picker saves',
 				async () => {
-					await page.setViewportSize({ width: 320, height: 640 });
-					await page.getByRole('button', { name: 'Clear search and filters' }).click();
-					await expect(selectBoxes.first()).toBeVisible();
-					const selectAll = page.getByRole('checkbox', { name: /^Select all \d+ shown$/ });
+					await expect(selectBoxes).toHaveCount(52);
 					await selectAll.scrollIntoViewIfNeeded();
 					await expectClearOf(
 						selectAll,
