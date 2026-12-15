@@ -8,7 +8,7 @@ import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/l
 import { exitCode } from '../scripts/local/processes';
 import { redact, redactInto } from '../scripts/local/redaction';
 import { withTestBackend } from '../scripts/local/test-backend';
-import { partition } from './shards';
+import { partition, readPassed } from './shards';
 
 async function main() {
 	const { checkout, mainCheckout } = findCheckout();
@@ -64,12 +64,9 @@ async function main() {
 		};
 		if (!shard) return run([...playwright, ...args], testEnv);
 		const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
-		const times = JSON.parse(process.env.E2E_TIMINGS ?? '{}') as Record<string, number>;
-		const selected = partition(all, times, Number(shard));
+		const selected = partition(all, Number(shard));
 		await run([...playwright, reporter, '--grep', ' (?:' + selected.join('|') + ') '], testEnv);
-		const passed = JSON.parse(readFileSync(join(dir, 'passed.json'), 'utf8')) as [string, number][];
-		if (JSON.stringify(passed.map(([name]) => name).sort()) !== JSON.stringify(selected.sort()))
-			throw new Error('Incomplete journey results.');
+		const passed = readPassed(selected, readFileSync(join(dir, 'passed.json'), 'utf8'));
 		if (process.env.GITHUB_OUTPUT)
 			appendFileSync(
 				process.env.GITHUB_OUTPUT,

@@ -84,8 +84,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-    outputs:
-      timings: ${{ steps.timings.outputs.times }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,18 +93,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_ENABLE_COMMENTS: false
-      - id: timings
-        name: Load one timing snapshot for all journey shards
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=journey-times" --jq '[.artifacts[] | select(.expired == false and .size_in_bytes < 65536)][0].id // empty') || exit 0
-          [[ "$id" =~ ^[0-9]+$ ]] || exit 0
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/times.zip" || exit 0
-          times=$(unzip -p "$RUNNER_TEMP/times.zip" journey-times.json | jq -aces 'select(length == 1) | .[0] | select(type == "object" and all(.[]; type == "number"))') || exit 0
-          (( ${#times} < 65536 )) || exit 0
-          echo "times=$times" >> "$GITHUB_OUTPUT"
 
   capacity:
     name: capacity (${{ matrix.lane }})
@@ -138,7 +124,6 @@ jobs:
     name: e2e (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 6
-    needs: gitleaks
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
@@ -174,7 +159,6 @@ jobs:
           E2E_CLERK_USER_ID: ${{ secrets.E2E_CLERK_USER_ID }}
           E2E_CLERK_USER_EMAIL: ${{ secrets.E2E_CLERK_USER_EMAIL }}
           E2E_SHARD: ${{ matrix.shard }}
-          E2E_TIMINGS: ${{ needs.gitleaks.outputs.timings || '{}' }}
         run: bun run test:e2e:local
 
   budget:
