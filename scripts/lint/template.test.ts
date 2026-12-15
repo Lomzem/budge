@@ -291,6 +291,16 @@ test.each([
 		'<!-- svelte-ignore a11y_autofocus --><input autofocus/>'
 	],
 	[
+		'no-unused-svelte-ignore',
+		'<!-- svelte-ignore a11y_autofocus -->\n<div/>\n<input autofocus/>',
+		'<!-- svelte-ignore a11y_autofocus -->\n<input autofocus/>\n<input autofocus/>'
+	],
+	[
+		'no-unused-svelte-ignore',
+		'<!-- svelte-ignore a11y_autofocus --><input/><!-- svelte-ignore a11y_autofocus --><input autofocus/>',
+		'<!-- svelte-ignore a11y_autofocus --><div><input autofocus/><!-- svelte-ignore a11y_autofocus --><input autofocus/></div>'
+	],
+	[
 		'no-export-load-in-svelte-module-in-kit-pages',
 		'<script module>export const load=()=>1</script>',
 		'<script module>export const value=1</script>'

@@ -30,24 +30,25 @@ export function styleDirectives(node, warn) {
 export function unusedIgnores(source, file, comments, warn) {
 	const ignores = comments.filter((c) => /^\s*svelte-ignore\b/.test(c.value ?? c.data));
 	if (!ignores.length) return;
-	const { warnings } = compile(source.replaceAll('svelte-ignore', 'unused-ignore'), {
-		filename: file,
-		generate: false,
-		runes: true
-	});
-	for (const c of ignores) {
+	const warnings = (text) =>
+		compile(text, { filename: file, generate: false, runes: true }).warnings;
+	const key = (w) => w.code + ':' + w.start?.character + ':' + w.end?.character;
+	let active = new Set(warnings(source).map(key));
+	for (const c of ignores.sort((a, b) => a.start - b.start)) {
+		const disabled = source.slice(c.start, c.end).replace('svelte-ignore', 'unused-ignore');
+		source = source.slice(0, c.start) + disabled + source.slice(c.end);
+		const revealed = warnings(source);
+		const suppressed = new Set(revealed.filter((w) => !active.has(key(w))).map((w) => w.code));
+		active = new Set(revealed.map(key));
 		const codes = (c.value ?? c.data)
 			.trim()
 			.slice('svelte-ignore'.length)
 			.split('(')[0]
 			.trim()
 			.split(/,\s*/);
-		for (const code of codes) {
-			const index = warnings.findIndex((w) => w.code === code && w.start?.character >= c.end);
-			if (index < 0)
+		for (const code of codes)
+			if (!suppressed.delete(code))
 				warn('svelte/no-unused-svelte-ignore', c.start, 'Remove the unused svelte-ignore ' + code);
-			else warnings.splice(index, 1);
-		}
 	}
 }
 function props(node, file, warn) {
