@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { freePort, stopProcessGroup } from './processes';
+import { freePort, processGroupAlive, stopProcessGroup } from './processes';
 
 test.each(['ESRCH', 'EPERM'])(
 	'stopping a process group accepts only a vanished group on %s',
@@ -16,6 +16,13 @@ test.each(['ESRCH', 'EPERM'])(
 		else await expect(stopped).rejects.toMatchObject({ code });
 	}
 );
+
+test('a process group that denies a liveness probe still exists', () => {
+	using _kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+		throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
+	});
+	expect(processGroupAlive(12345)).toBe(true);
+});
 
 const servers: Server[] = [];
 

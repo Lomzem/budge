@@ -53,8 +53,12 @@ export function processGroupAlive(leader: number) {
 	try {
 		process.kill(-leader, 0);
 		return true;
-	} catch {
-		return false;
+	} catch (error) {
+		if (error instanceof Error && 'code' in error) {
+			if (error.code === 'ESRCH') return false;
+			if (error.code === 'EPERM') return true;
+		}
+		throw error;
 	}
 }
 

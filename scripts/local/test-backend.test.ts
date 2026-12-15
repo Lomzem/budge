@@ -7,14 +7,16 @@ import { processGroupAlive } from './processes';
 
 afterEach(removeFakeCheckouts);
 
-test.each(['build', 'install'])(
+const setupSteps = ['build', 'install'] as const;
+
+test.each(setupSteps)(
 	'an early %s failure stops the primary without booting another backend, testing or publishing',
 	(step) => {
 		checkFailure(step, 'exit 7', 1);
 	}
 );
 
-test.each(['build', 'install'])(
+test.each(setupSteps)(
 	'if %s fails during secondary startup, both backends stop without testing or publishing',
 	(step) => {
 		checkFailure(step, 'bun fail.js', 2);
@@ -30,7 +32,7 @@ test('a wrong secondary identity fails a shard even when the primary succeeds', 
 });
 
 function checkFailure(
-	step: 'build' | 'install' | 'identity',
+	step: (typeof setupSteps)[number] | 'identity',
 	failure: string,
 	expectedStarts: number,
 	identity: 'match' | 'wrong' = 'match'
@@ -71,6 +73,7 @@ function checkFailure(
 				passed.push([name, Math.ceil(performance.now() - start)]);
 			}
 			await Bun.write('passed.json', JSON.stringify(passed));
+			appendFileSync(process.env.REQUESTS, process.cwd() + ' passed\\n');
 		`,
 		'node_modules/convex/package.json': '{}',
 		'node_modules/convex/bin/main.js': `
@@ -204,6 +207,8 @@ function checkFailure(
 			.filter((line) => line.endsWith(' tests'))
 			.map((line) => line.replace(/ tests$/, ''));
 		expect(tested).toEqual(step === 'identity' ? [starts[0]?.dir] : []);
+		const primary = starts[0]?.dir;
+		if (step === 'identity' && primary) expect(requests).toContain(primary + ' passed');
 		expect(requests).toContain(secondaryDir + ' identity');
 		for (const action of ['environment', 'functions'])
 			expect(requests.includes(secondaryDir + ' ' + action), action).toBe(identity === 'match');
