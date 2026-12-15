@@ -314,22 +314,45 @@
 			event.preventDefault();
 	}
 
+	let focusAfterClose = $state<{ month: string; opening: NonNullable<typeof selection> }>();
+
 	async function closeInspector() {
-		const id = selectedId;
-		const openedFrom = selection?.source;
+		if (!selection) return;
+		const request = { month: budget.month, opening: selection };
 		selection = null;
 		await tick();
-		if (id === null) return;
-		const row = [...document.querySelectorAll<HTMLElement>(`[data-category-id="${id}"]`)].find(
-			(button) => button.checkVisibility()
-		);
-		const source = firstVisible([
-			...(openedFrom === 'upcoming' ? [`[data-upcoming-category-id="${id}"]`] : []),
-			...(openedFrom === 'overspent' ? ['[data-overspent-action]'] : []),
-			`[data-hidden-category-id="${id}"]`
-		]);
-		(source ?? row ?? mainRegion())?.focus();
+		focusAfterClose = request;
 	}
+
+	$effect(() => {
+		const request = focusAfterClose;
+		if (!request) return;
+		function cancel() {
+			focusAfterClose = undefined;
+		}
+		if (selection || budget.month !== request.month || budget.error) {
+			cancel();
+			return;
+		}
+		if (budget.stale) {
+			const listeners = new AbortController();
+			for (const type of ['pointerdown', 'keydown', 'focusin'] as const) {
+				on(window, type, cancel, { capture: true, signal: listeners.signal });
+			}
+			return () => {
+				listeners.abort();
+			};
+		}
+		cancel();
+		const { id, source } = request.opening;
+		const origin = firstVisible([
+			...(source === 'upcoming' ? [`[data-upcoming-category-id="${id}"]`] : []),
+			...(source === 'overspent' ? ['[data-overspent-action]'] : []),
+			`[data-hidden-category-id="${id}"]`,
+			`[data-category-id="${id}"]`
+		]);
+		(origin ?? mainRegion())?.focus();
+	});
 
 	$effect(() => {
 		if (selectedId === null || view === undefined || budget.stale || selected !== undefined) return;

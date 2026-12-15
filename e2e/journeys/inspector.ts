@@ -27,6 +27,7 @@ export const inspector = {
 			const assigned = async (name: string) =>
 				cents(await page.getByRole('textbox', { name: `Assigned for ${name}` }).inputValue());
 			const groceries = page.getByRole('button', { name: 'Groceries', exact: true });
+			const table = page.locator('[aria-busy]').filter({ has: groceries });
 			const region = page.getByRole('region', { name: 'Groceries' });
 			const sync = await pausableSync(page);
 
@@ -204,17 +205,20 @@ export const inspector = {
 						await amount.focus();
 						await expect(amount).toBeFocused({ timeout: 100 });
 					}).toPass();
+					sync.pause();
 					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
 				}
 			);
 
-			await step('on a phone the same inspector opens as a dialog over the Budget', async () => {
+			await step('on a phone the dialog returns focus when the month loads', async () => {
 				await page.setViewportSize({ width: 320, height: 640 });
 				const dialog = page.getByRole('dialog', { name: 'Groceries' });
 				await expect(dialog).toBeVisible();
 				await expect(dialog.getByRole('region', { name: 'Groceries' })).toBeVisible();
 				await dialog.getByRole('button', { name: 'Close Groceries' }).click();
 				await expect(dialog).toBeHidden();
+				await expect(table).toHaveAttribute('aria-busy', 'true');
+				sync.resume();
 				await expect(groceries).toBeFocused();
 			});
 
@@ -348,6 +352,27 @@ export const inspector = {
 					await expect(
 						page.getByRole('dialog', { name: 'Groceries' }).getByLabel('Assigned this month')
 					).toBeFocused();
+				}
+			);
+
+			await step(
+				'a month that loads after Close leaves focus where the user moved it',
+				async () => {
+					await page.setViewportSize({ width: 1280, height: 800 });
+					await expect(page.getByRole('dialog')).toHaveCount(0);
+					sync.pause();
+					await page.getByRole('button', { name: 'Next month', exact: true }).click();
+					await page.setViewportSize({ width: 320, height: 640 });
+					const dialog = page.getByRole('dialog');
+					await dialog.getByRole('button', { name: 'Close Groceries' }).click();
+					await expect(dialog).toHaveCount(0);
+					await page.getByRole('button', { name: 'Previous month', exact: true }).press('Tab');
+					const picker = page.getByRole('button', { name: /choose a month/ });
+					await expect(picker).toBeFocused();
+					await expect(table).toHaveAttribute('aria-busy', 'true');
+					sync.resume();
+					await expect(table).toHaveAttribute('aria-busy', 'false');
+					await expect(picker).toBeFocused();
 				}
 			);
 		}
