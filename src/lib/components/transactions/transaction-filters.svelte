@@ -97,16 +97,12 @@
 	}
 
 	const activeFilters: ActiveFilter[] = $derived.by(() => {
-		const named = (key: keyof TransactionFilterValues, label: string, choices: Choices) =>
-			values[key] === ''
-				? []
-				: [
-						{
-							key,
-							label: `${label}: ${labelOf(choices, values[key]) ?? '…'}`,
-							cleared: { [key]: '' }
-						}
-					];
+		const named = (key: keyof TransactionFilterValues, label: string, choices: Choices) => {
+			if (values[key] === '') return [];
+			const name = labelOf(choices, values[key]);
+			if (name === undefined) return [];
+			return [{ key, label: `${label}: ${name}`, cleared: { [key]: '' } }];
+		};
 		return [
 			...(showAccount
 				? named(

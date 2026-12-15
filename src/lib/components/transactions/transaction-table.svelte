@@ -512,7 +512,7 @@
 	const incomplete = $derived.by(() => {
 		if (first.error || second.error || savedPayee.error) return '';
 		if (loading || paging === 'loading' || paging === 'advance' || filtersPending)
-			return 'Loading Transactions…';
+			return compactActions.current ? 'Loading…' : 'Loading Transactions…';
 		return paging === 'done' ? undefined : '';
 	});
 	const result = $derived.by(() => {
@@ -524,8 +524,8 @@
 			return `${countedTransactions(rows.length, filterValues)}, from ${newest}. ${rest}`;
 		}
 		if (rows.length === 0 && filters.bankChanges) return 'No bank changes.';
-		if (rows.length === 0) return filtering ? '0 matches' : '0 Transactions';
-		if (compactActions.current && canShowMore) return `${String(rows.length)} shown`;
+		if (rows.length === 0 && filtering) return '0 matches';
+		if (compactActions.current) return `${String(rows.length)} shown`;
 		const counted = countedTransactions(rows.length, filterValues);
 		return canShowMore ? `${counted} shown, more below` : counted;
 	});
@@ -1526,17 +1526,17 @@
 	>
 		<div
 			class={[
-				'flex items-center justify-between gap-2 sm:gap-3',
+				'flex items-center gap-2 sm:gap-3',
 				selecting && 'max-sm:flex-col max-sm:items-start'
 			]}
 		>
-			<div class="flex min-w-0 items-center">
-				{#if compactActions.current && rows.length}
+			<div class="mr-auto flex min-w-0 items-center">
+				{#if compactActions.current}
 					<span class="flex size-11 shrink-0 items-center pl-2">{@render selectAll()}</span>
 				{/if}
 				<p
 					aria-live="polite"
-					class="flex min-h-6 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
+					class="flex min-h-6 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground max-sm:leading-5"
 				>
 					{#if selecting}
 						<span class="truncate font-medium text-foreground">{selected.length} selected</span>
@@ -1566,7 +1566,7 @@
 					{/if}
 				</p>
 			</div>
-			<div class="flex max-w-full flex-wrap items-center gap-2">
+			<div class={selecting ? 'flex max-w-full flex-wrap items-center gap-2' : 'contents'}>
 				{#if selecting}
 					<div class="w-32 sm:w-40">
 						<CategoryPicker
@@ -1586,20 +1586,11 @@
 						/>
 					</div>
 				{/if}
-				{#if !compactActions.current}
-					<Button
-						variant={byPayee ? 'secondary' : 'outline'}
-						aria-pressed={byPayee}
-						onclick={() => (byPayee = !byPayee)}
-					>
-						<ListTreeIcon aria-hidden="true" />
-						<span class="max-sm:sr-only">Group by Payee</span>
-					</Button>
-				{/if}
 				{#if approvingAll || approving !== null || (unapprovedCount.data ?? 0) > 0}
 					<Button
 						bind:ref={approveAllButton}
 						variant="outline"
+						size={compactActions.current ? 'sm' : 'default'}
 						aria-disabled={approveAllBlocked}
 						onclick={approveEvery}
 					>
@@ -1615,6 +1606,16 @@
 						{:else}
 							<span class={['text-left', !selecting && 'sm:min-w-36']}>{approveAllLabel}</span>
 						{/if}
+					</Button>
+				{/if}
+				{#if !compactActions.current}
+					<Button
+						variant={byPayee ? 'secondary' : 'outline'}
+						aria-pressed={byPayee}
+						onclick={() => (byPayee = !byPayee)}
+					>
+						<ListTreeIcon aria-hidden="true" />
+						<span class="max-sm:sr-only">Group by Payee</span>
 					</Button>
 				{/if}
 			</div>
