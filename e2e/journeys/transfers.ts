@@ -28,6 +28,25 @@ async function importRow(page: Page, bankText: string, type: 'Debit' | 'Credit')
 	await expect(dialog).toBeHidden();
 }
 
+async function editChecking(page: Page, memo: string, change: (editor: Locator) => Promise<void>) {
+	const other = await page.context().newPage();
+	try {
+		await other.goto('/');
+		await openAccount(other, 'Checking');
+		await other
+			.getByRole('row')
+			.filter({ hasText: memo })
+			.getByRole('button', { name: /^Transfer/ })
+			.click();
+		const editor = other.getByRole('dialog');
+		await change(editor);
+		await editor.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(editor).toBeHidden();
+	} finally {
+		await other.close();
+	}
+}
+
 export const transfers = {
 	pair: {
 		title: 'a Transfer appears in both Accounts, and deleting one side deletes both',
@@ -102,15 +121,64 @@ export const transfers = {
 				}
 			);
 
+			const locked = row.getByRole('button', { name: /^Reconciled: Transfer/ });
+			const amount = dialog.getByLabel('Amount', { exact: true });
+			const revised = memo + ' verified';
+			async function unlock() {
+				await dialog.getByRole('button', { name: 'Unlock', exact: true }).click();
+				await page.getByRole('alertdialog').getByRole('button', { name: 'Unlock now' }).click();
+			}
+
+			await step(
+				'a memo changed in another tab keeps the Transfer locked until reviewed',
+				async () => {
+					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await choose(dialog.getByLabel('Category or Transfer'), 'Transfer: Savings');
+					await dialog.getByLabel('Amount').fill('9');
+					await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
+					await dialog.getByLabel('Memo').fill(memo);
+					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					await save.click();
+					await expect(dialog).toBeHidden();
+					const cleared = row.getByRole('checkbox', { name: /^Cleared: Transfer/ });
+					await cleared.check();
+					await expect(cleared).toBeEnabled();
+					await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+					await dialog
+						.getByRole('button', { name: /^The bank shows the same: reconcile at/ })
+						.click();
+					await locked.click();
+					await expect(amount).toBeDisabled();
+					await editChecking(page, memo, (editor) =>
+						editor.getByLabel('Memo', { exact: true }).fill(revised)
+					);
+					await expect(page.locator('tr').filter({ hasText: revised })).toHaveCount(1);
+					await unlock();
+					await expect(dialog.getByRole('alert')).toContainText('Transfer changed');
+					await expect(amount).toBeDisabled();
+					await expect(dialog.getByLabel('Memo', { exact: true })).toHaveValue(memo);
+					await page.keyboard.press('Escape');
+					await expect(dialog).toBeHidden();
+				}
+			);
+
+			await step(
+				'unlock the reviewed Transfer and edit its amount in the same dialog',
+				async () => {
+					await locked.click();
+					await expect(dialog.getByLabel('Memo', { exact: true })).toHaveValue(revised);
+					await expect(amount).toBeDisabled();
+					await unlock();
+					await amount.fill('10');
+					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					await save.click();
+					await expect(dialog).toBeHidden();
+					await expect.poll(balance(page)).toBe(before.checking - 1000);
+				}
+			);
+
 			await step('moving the expense into Savings also removes its deposit', async () => {
-				await page.getByRole('button', { name: 'Add Transaction' }).click();
-				await choose(dialog.getByLabel('Category or Transfer'), 'Transfer: Savings');
-				await dialog.getByLabel('Amount').fill('10');
-				await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
-				await dialog.getByLabel('Memo').fill(memo);
 				const save = dialog.getByRole('button', { name: 'Save', exact: true });
-				await save.click();
-				await expect(dialog).toBeHidden();
 				await openAccount(page, 'Savings');
 				await expect.poll(balance(page)).toBe(before.savings + 1000);
 				await openAccount(page, 'Checking');
@@ -295,25 +363,6 @@ export const transfers = {
 				}
 			);
 
-			async function editChecking(change: (editor: Locator) => Promise<void>) {
-				const other = await page.context().newPage();
-				try {
-					await other.goto('/');
-					await openAccount(other, 'Checking');
-					await other
-						.getByRole('row')
-						.filter({ hasText: memo })
-						.getByRole('button', { name: /^Transfer/ })
-						.click();
-					const editor = other.getByRole('dialog');
-					await change(editor);
-					await editor.getByRole('button', { name: 'Save', exact: true }).click();
-					await expect(editor).toBeHidden();
-				} finally {
-					await other.close();
-				}
-			}
-
 			const revised = memo + ' revised';
 			await step(
 				'a new memo on the Checking side survives both the open confirmation and a second save',
@@ -324,7 +373,9 @@ export const transfers = {
 					await save.click();
 					const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
 					await expect(confirm).toContainText('Checking balance change: +$31.17');
-					await editChecking((editor) => editor.getByLabel('Memo', { exact: true }).fill(revised));
+					await editChecking(page, memo, (editor) =>
+						editor.getByLabel('Memo', { exact: true }).fill(revised)
+					);
 
 					await expect(page.locator('tr').filter({ hasText: revised })).toHaveCount(1);
 					for (const attempt of [1, 2]) {
@@ -356,7 +407,7 @@ export const transfers = {
 					const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
 					await expect(confirm).toContainText('Checking balance change: +$31.17');
 
-					await editChecking(async (editor) => {
+					await editChecking(page, memo, async (editor) => {
 						await editor.getByLabel('Amount', { exact: true }).fill('41.17');
 						await expect(editor).toContainText('Savings balance change: +$10.00');
 					});

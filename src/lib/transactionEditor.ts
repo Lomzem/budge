@@ -301,6 +301,13 @@ export function followSaved(draft: Draft, live: SavedSize): Draft {
 	};
 }
 
+export function transactionUnlock(saved: Original): FunctionArgs<typeof api.transactions.unlock> {
+	return {
+		transactionId: saved._id,
+		...(saved.transfer && { expectedTransfer: transferSnapshot(saved, saved.transfer) })
+	};
+}
+
 export function transactionEdit(saved: Original, fields: Fields) {
 	const other = transferToReplace(saved, fields);
 	const transfer = other?.expected ?? (saved.transfer && transferSnapshot(saved, saved.transfer));

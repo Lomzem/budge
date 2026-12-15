@@ -49,6 +49,7 @@
 		savedCategoryOf,
 		transferBalanceChange,
 		transactionEdit,
+		transactionUnlock,
 		view,
 		type World
 	} from '$lib/transactionEditor';
@@ -313,11 +314,11 @@
 		ondone?.('Payee renamed');
 	}
 
-	async function write(
-		work: () => PromiseLike<unknown>,
+	async function write<A>(
+		work: () => PromiseLike<A>,
 		failure: string,
 		done: string,
-		succeeded: () => unknown = () => {
+		succeeded: (value: A) => unknown = () => {
 			open = false;
 		}
 	) {
@@ -328,7 +329,7 @@
 		confirmUnlock = false;
 		confirmBankRemoval = null;
 		if (result.ok) {
-			succeeded();
+			succeeded(result.value);
 			ondone?.(done);
 		} else {
 			error = result.error?.message ?? failure;
@@ -425,13 +426,21 @@
 	}
 
 	async function unlockTransaction() {
-		if (!transaction) return;
-		const transactionId = transaction._id;
+		const saved = draft.filledFrom;
+		if (!saved || saving) return;
 		await write(
-			() => unlock({ transactionId }),
+			() => unlock(transactionUnlock(saved)),
 			"Budge couldn't unlock the Transaction. Try again.",
 			'Transaction unlocked',
-			() => {
+			(result) => {
+				if (result && draft.filledFrom?.transfer) {
+					const untouched = !changed();
+					draft.filledFrom.transfer = {
+						...draft.filledFrom.transfer,
+						pairRevision: result.pairRevision
+					};
+					if (untouched) pristine = JSON.stringify(draft);
+				}
 				unlocked = true;
 				error = '';
 			}

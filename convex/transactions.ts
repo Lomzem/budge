@@ -27,12 +27,14 @@ import {
 	markUnapproved,
 	payeeNameOf,
 	requireUnlocked,
+	reviewedCounterpart,
 	saveTransaction,
 	splitLinesOf,
 	transactionRevisionOf,
 	transferCandidatesOf,
 	transferEdit,
-	transferReplacement
+	transferRevisionOf,
+	transferSnapshot
 } from './lib/transactions';
 
 export const transactionRow = v.object({
@@ -521,7 +523,7 @@ export const update = mutation({
 export const categorize = mutation({
 	args: {
 		transactionId: v.id('transactions'),
-		replaceTransfer: v.optional(transferReplacement),
+		replaceTransfer: v.optional(transferSnapshot),
 		choice: v.union(
 			v.object({ kind: v.literal('uncategorized') }),
 			v.object({
@@ -712,16 +714,19 @@ export const setCleared = mutation({
 });
 
 export const unlock = mutation({
-	args: { transactionId: v.id('transactions') },
-	returns: v.null(),
-	handler: async (ctx, { transactionId }) => {
+	args: { transactionId: v.id('transactions'), expectedTransfer: v.optional(transferSnapshot) },
+	returns: v.union(v.null(), v.object({ pairRevision: v.string() })),
+	handler: async (ctx, { transactionId, expectedTransfer }) => {
 		await requireOwner(ctx);
 		const transaction = await requireTransaction(ctx, transactionId);
 		if (transaction.cleared !== 'reconciled') {
 			throw publicError('INVALID_INPUT', 'This Transaction is not Reconciled.');
 		}
+		const other = await reviewedCounterpart(ctx, transaction, expectedTransfer ?? 'unlinked');
 		await markCleared(ctx, transactionId, 'cleared');
-		return null;
+		if (!other) return null;
+		const unlocked = await requireTransaction(ctx, transactionId);
+		return { pairRevision: await transferRevisionOf(ctx, unlocked, other) };
 	}
 });
 

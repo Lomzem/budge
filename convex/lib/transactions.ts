@@ -195,7 +195,7 @@ function editableInput(
 	return { ...given, payee: '' };
 }
 
-export const transferReplacement = v.object({
+export const transferSnapshot = v.object({
 	pairRevision: v.string(),
 	transactionId: v.id('transactions'),
 	accountId: v.id('accounts'),
@@ -205,7 +205,7 @@ export const transferReplacement = v.object({
 	memo: v.string()
 });
 
-export const transferEdit = transferReplacement.extend({
+export const transferEdit = transferSnapshot.extend({
 	intent: v.union(v.literal('keep'), v.literal('replace'))
 });
 
@@ -215,7 +215,7 @@ async function matchesTransfer(
 	ctx: QueryCtx,
 	existing: Doc<'transactions'>,
 	other: Doc<'transactions'>,
-	expected: Infer<typeof transferEdit>
+	expected: Infer<typeof transferSnapshot>
 ) {
 	return (
 		expected.transactionId === other._id &&
@@ -228,32 +228,49 @@ async function matchesTransfer(
 	);
 }
 
-async function canSaveTransfer(
+function transferChanged(): never {
+	throw publicError(
+		'INVALID_INPUT',
+		'The Transfer changed. Close and reopen this Transaction to review it before saving.'
+	);
+}
+
+export async function reviewedCounterpart(
 	ctx: QueryCtx,
 	existing: Doc<'transactions'> | null,
-	other: Doc<'transactions'> | null,
-	{ transferAccountId, transferTransactionId }: TransactionInput,
-	expected: ExpectedTransfer | undefined
+	expected: Infer<typeof transferSnapshot> | 'unlinked' | undefined
 ) {
-	if (expected === 'unlinked') return existing?.transferTransactionId === undefined;
-	if (existing?.transferTransactionId === undefined) return !expected;
+	if (existing?.transferTransactionId === undefined) {
+		if (expected && expected !== 'unlinked') transferChanged();
+		return null;
+	}
+	if (expected === 'unlinked') transferChanged();
+	const other = await ctx.db.get('transactions', existing.transferTransactionId);
 	if (
 		other === null ||
 		other.transferTransactionId !== existing._id ||
 		other.amount !== -existing.amount ||
 		other.date !== existing.date ||
-		other.memo !== existing.memo
+		other.memo !== existing.memo ||
+		(expected && !(await matchesTransfer(ctx, existing, other, expected)))
 	) {
-		return false;
+		transferChanged();
 	}
-	if (expected) {
-		if (!(await matchesTransfer(ctx, existing, other, expected))) return false;
-		if (expected.intent === 'replace') return true;
+	return other;
+}
+
+function requireSameTarget(
+	other: Doc<'transactions'>,
+	{ transferAccountId, transferTransactionId }: TransactionInput,
+	expected: ExpectedTransfer | undefined
+) {
+	if (expected !== 'unlinked' && expected?.intent === 'replace') return;
+	if (
+		transferAccountId !== other.accountId ||
+		(transferTransactionId !== undefined && transferTransactionId !== other._id)
+	) {
+		transferChanged();
 	}
-	return (
-		transferAccountId === other.accountId &&
-		(transferTransactionId === undefined || transferTransactionId === other._id)
-	);
 }
 
 export interface SaveOptions {
@@ -270,16 +287,8 @@ export async function saveTransaction(
 	{ approve = true, rememberCategory, expectedTransfer }: SaveOptions
 ): Promise<Id<'transactions'>> {
 	const { transferAccountId, transferTransactionId, expectedCandidateRevision, ...given } = change;
-	const counterpart =
-		existing?.transferTransactionId === undefined
-			? null
-			: await ctx.db.get('transactions', existing.transferTransactionId);
-	if (!(await canSaveTransfer(ctx, existing, counterpart, change, expectedTransfer))) {
-		throw publicError(
-			'INVALID_INPUT',
-			'The Transfer changed. Close and reopen this Transaction to review it before saving.'
-		);
-	}
+	const counterpart = await reviewedCounterpart(ctx, existing, expectedTransfer);
+	if (counterpart) requireSameTarget(counterpart, change, expectedTransfer);
 	const input = editableInput(existing, given, transferAccountId);
 	const lines = await splitLines(ctx, input);
 	const fields: TransactionFields = {
@@ -331,7 +340,7 @@ export async function categorizeTransaction(
 	existing: Doc<'transactions'>,
 	choice: CategoryChoice,
 	approve = false,
-	replaceTransfer?: Infer<typeof transferReplacement>
+	replaceTransfer?: Infer<typeof transferSnapshot>
 ) {
 	if (existing.split === true) {
 		throw publicError('INVALID_INPUT', 'A split Transaction takes its Categories on its lines.');

@@ -56,6 +56,98 @@ const asTransfer = (
 	transferAccountId
 });
 
+describe('unlocking a Reconciled Transfer', () => {
+	async function reconciledTransfer() {
+		const b = await budgetWithTwoCashAccounts();
+		const { owner, checking, savings, rows } = b;
+		const fields = { accountId: checking, date: outOfChecking.date, payee: '', memo: '' };
+		const transactionId = await owner.mutation(api.transactions.create, {
+			...fields,
+			transferAccountId: savings,
+			amount: outOfChecking.amount
+		});
+		await owner.mutation(api.transactions.setCleared, { transactionId, cleared: true });
+		await owner.mutation(api.reconciliation.reconcile, {
+			accountId: checking,
+			balance: 75_000,
+			date: '2026-08-31'
+		});
+		const [payment] = await rows(checking);
+		assert(payment?.reconciled);
+		const expectedTransfer = reviewedTransfer(payment);
+		const unlock = () =>
+			owner.mutation(api.transactions.unlock, { transactionId, expectedTransfer });
+		const save = (pairRevision: string, intent: 'keep' | 'replace') =>
+			owner.mutation(api.transactions.update, {
+				...fields,
+				transactionId,
+				amount: -26_000,
+				...(intent === 'keep' && { transferAccountId: savings }),
+				expectedTransfer: { ...expectedTransfer, pairRevision, intent }
+			});
+		return { ...b, transactionId, expectedTransfer, unlock, save };
+	}
+
+	test('only the revision returned by Unlock permits the reviewed edit', async () => {
+		const b = await reconciledTransfer();
+		const { transactionId, expectedTransfer } = b;
+		for (const review of [undefined, { ...expectedTransfer, amount: 26_000 }]) {
+			expect(
+				await publicErrorCode(
+					b.owner.mutation(api.transactions.unlock, {
+						transactionId,
+						...(review && { expectedTransfer: review })
+					})
+				)
+			).toBe('INVALID_INPUT');
+		}
+		const unlocked = await b.unlock();
+		assert(unlocked);
+		expect(await publicErrorCode(b.unlock())).toBe('INVALID_INPUT');
+		expect(await publicErrorCode(b.save(expectedTransfer.pairRevision, 'keep'))).toBe(
+			'INVALID_INPUT'
+		);
+		await b.save(unlocked.pairRevision, 'keep');
+		expect(await b.rows(b.checking)).toMatchObject([
+			{ amount: -26_000, cleared: true, reconciled: false }
+		]);
+		expect(await b.rows(b.savings)).toMatchObject([{ amount: 26_000, cleared: false }]);
+	});
+
+	test.each(['before', 'after'])(
+		'a bank match %s Unlock still requires a fresh review',
+		async (when) => {
+			const b = await reconciledTransfer();
+			const unlocked = when === 'after' ? await b.unlock() : null;
+			expect(await b.importCsv(b.savings, intoSavings)).toEqual({
+				added: 0,
+				matched: 1,
+				skipped: 0
+			});
+			const transactionId = b.expectedTransfer.transactionId;
+			await b.owner.mutation(api.transactions.approve, { transactionId });
+			await b.owner.mutation(api.transactions.setCleared, { transactionId, cleared: false });
+			const state = () => Promise.all([b.rows(b.checking), b.rows(b.savings)]);
+			const before = await state();
+			expect(before[1]).toMatchObject([{ _id: transactionId, bankRows: [{ matched: true }] }]);
+			for (let attempt = 0; attempt < 2; attempt++) {
+				if (when === 'before') {
+					expect(await publicErrorCode(b.unlock())).toBe('INVALID_INPUT');
+				} else {
+					assert(unlocked);
+					expect(await publicErrorCode(b.save(unlocked.pairRevision, 'keep'))).toBe(
+						'INVALID_INPUT'
+					);
+					expect(await publicErrorCode(b.save(unlocked.pairRevision, 'replace'))).toBe(
+						'INVALID_INPUT'
+					);
+				}
+				expect(await state()).toEqual(before);
+			}
+		}
+	);
+});
+
 describe('a Transfer from an imported Transaction', () => {
 	test("creates the other side uncleared, which that Account's import Matches", async () => {
 		const { owner, checking, savings, rows, importCsv, balances } =
