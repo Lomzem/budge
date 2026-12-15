@@ -329,7 +329,8 @@ describe('splitting across Categories', () => {
 
 	test.each([
 		{ blank: 'second', amounts: ['10.00', ''], signed: [-1000, -250] },
-		{ blank: 'first', amounts: ['', '2.50'], signed: [-1000, -250] }
+		{ blank: 'first', amounts: ['', '2.50'], signed: [-1000, -250] },
+		{ blank: 'refund', amounts: ['15.00', ''], signed: [-1500, 250] }
 	] satisfies { blank: string; amounts: [string, string]; signed: [number, number] }[])(
 		'saves the $blank line left blank as what is still left to split',
 		({ amounts, signed }) => {
@@ -361,7 +362,7 @@ describe('splitting across Categories', () => {
 		{ amounts: ['10.00', ''], line: 1, filled: ['10.00', '2.50'] },
 		{ amounts: ['', ''], line: 0, filled: ['12.50', ''] },
 		{ amounts: ['10.00', '1.00'], line: 1, filled: ['10.00', '1.00'] },
-		{ amounts: ['15.00', ''], line: 1, filled: ['15.00', ''] },
+		{ amounts: ['15.00', ''], line: 1, filled: ['15.00', '−2.50'] },
 		{ amounts: ['lots', ''], line: 1, filled: ['lots', ''] }
 	] satisfies { amounts: [string, string]; line: number; filled: [string, string] }[])(
 		'filling line $line of $amounts gives $filled',
@@ -372,6 +373,14 @@ describe('splitting across Categories', () => {
 			expect(fillRemainder(draft, key).lines.map((each) => each.amount)).toEqual(expected);
 		}
 	);
+
+	test('keeps work on all lines when selecting Split again or returning from a Category', () => {
+		const draft = addLine(filled('outflow', ['15.00', '−2.50']));
+		const noted = { ...draft, lines: draft.lines.map((line) => ({ ...line, memo: 'Receipt' })) };
+		const expected = structuredClone(noted.lines);
+		expect(choose(noted, split, remembering).lines).toEqual(expected);
+		expect(choose(choose(noted, rent, remembering), split, remembering).lines).toEqual(expected);
+	});
 
 	test('keeps between two lines and the line limit', () => {
 		let draft = choose(typed, split, remembering);
@@ -400,7 +409,9 @@ describe('splitting across Categories', () => {
 			{ amount: '15.00', memo: 'food' },
 			{ amount: '−2.50', memo: '' }
 		]);
-		expect(payloadOf(draft, worldWith({ saved, categories: loading }))).toMatchObject({
+		const world = worldWith({ saved, categories: loading });
+		expect(view(draft, world, noCandidates).transferAccounts).toEqual([]);
+		expect(payloadOf(choose(draft, split, world), world)).toMatchObject({
 			kind: 'ready',
 			fields: {
 				amount: -1250,
@@ -544,17 +555,36 @@ describe('transferring between Accounts', () => {
 			expect(payloadOf(toSavings, world, loading)).toEqual({ kind: 'waiting' });
 		});
 
-		test('links the first side found unless a new side is chosen', () => {
-			const found = loaded([pending, other]);
-
-			expect(view(toSavings, world, found).link).toBe(pending._id);
-			expect(payloadOf(toSavings, world, found)).toMatchObject({
+		test('requires a successful current lookup before creating or linking a side', () => {
+			expect(payloadOf(toSavings, world, failed)).toEqual({ kind: 'waiting' });
+			expect(payloadOf(toSavings, world, { kind: 'loaded', data: [pending], stale: true })).toEqual(
+				{ kind: 'waiting' }
+			);
+			const empty = payloadOf(toSavings, world);
+			expect(empty.kind).toBe('ready');
+			expect(empty.kind === 'ready' && empty.fields).not.toHaveProperty('transferTransactionId');
+			expect(payloadOf(toSavings, world, loaded([pending]))).toMatchObject({
 				fields: { transferTransactionId: pending._id }
 			});
+		});
+
+		test('requires a choice among several matches and never substitutes a different match', () => {
+			const found = loaded([pending, other]);
+			expect(payloadOf(toSavings, world, found)).toEqual({ kind: 'waiting' });
+			expect(payloadOf(chooseLink(toSavings, pending._id), world, found)).toMatchObject({
+				fields: { transferTransactionId: pending._id }
+			});
+			expect(payloadOf(chooseLink(toSavings, other._id), world, loaded([pending]))).toEqual({
+				kind: 'waiting'
+			});
+			const changedDate = { ...chooseLink(toSavings, NEW_SIDE), date: '2026-10-31' };
+			expect(payloadOf(changedDate, world, found)).toEqual({ kind: 'waiting' });
 			expect(payloadOf(chooseLink(toSavings, other._id), world, found)).toMatchObject({
 				fields: { transferTransactionId: other._id }
 			});
-			const fresh = payloadOf(chooseLink(toSavings, NEW_SIDE), world, found);
+			const newSide = chooseLink(toSavings, NEW_SIDE);
+			const fresh = payloadOf(choose(newSide, optionOf(toSavings.choice), world), world, found);
+			expect(fresh.kind).toBe('ready');
 			expect(fresh.kind === 'ready' && 'transferTransactionId' in fresh.fields).toBe(false);
 		});
 	});
@@ -567,6 +597,18 @@ describe('the Transaction around the Category', () => {
 			changes: { accountId: '' },
 			message: 'Pick an Account.',
 			field: 'account'
+		},
+		{
+			problem: 'a blank date',
+			changes: { date: '' },
+			message: 'Enter a real date.',
+			field: 'date'
+		},
+		{
+			problem: 'an impossible date',
+			changes: { date: '2026-02-29' },
+			message: 'Enter a real date.',
+			field: 'date'
 		},
 		{
 			problem: 'an amount that is not money',

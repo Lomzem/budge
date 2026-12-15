@@ -46,7 +46,19 @@ export const transfers = {
 				await dialog.getByLabel('Amount').fill('12.34');
 				await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
 				await dialog.getByLabel('Memo').fill(memo);
-				await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+				const date = dialog.getByLabel('Date', { exact: true });
+				const save = dialog.getByRole('button', { name: 'Save', exact: true });
+				await date.fill('');
+				await save.click();
+				await expect(date).toBeFocused();
+				await expect(date).toHaveAccessibleDescription('Enter a real date.');
+				await date.fill('2000-01-01');
+				await save.click();
+				await expect(date).toHaveAccessibleDescription(/cutover date/);
+				await expect(date).toBeFocused();
+				await date.fill(localToday());
+				await expect(date).not.toHaveAttribute('aria-invalid');
+				await save.click();
 				await expect(dialog).toBeHidden();
 				const otherAccountInPlaceOfACategory = row.getByText('To Savings');
 				await expect(otherAccountInPlaceOfACategory.filter({ visible: true })).toBeVisible();
@@ -63,8 +75,18 @@ export const transfers = {
 				'deleting from the Savings side takes both sides out and leaves focus on a neighboring row',
 				async () => {
 					await row.getByRole('button', { name: /^Transfer/ }).click();
+					const category = dialog.getByLabel('Category or Transfer');
+					await choose(category, 'Groceries');
+					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+					const replace = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
+					await expect(replace).toContainText('Checking balance change: +$12.34');
+					await replace.getByRole('button', { name: 'Keep editing' }).click();
+					await choose(category, 'Transfer: Checking');
 					await dialog.getByRole('button', { name: 'Delete' }).click();
-					await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+					const remove = page.getByRole('alertdialog');
+					await expect(remove).toContainText('Savings balance change: −$12.34');
+					await expect(remove).toContainText('Checking balance change: +$12.34');
+					await remove.getByRole('button', { name: 'Delete' }).click();
 					await expect(row).toHaveCount(0);
 					await expect(page.locator('[data-edit]:focus')).toBeVisible();
 					await expect.poll(balance(page)).toBe(before.savings);
@@ -90,6 +112,11 @@ export const transfers = {
 				await page.goto('/');
 				await openAccount(page, 'Savings');
 				await importRow(page, 'SAMPLE E2E XFER IN', 'Credit');
+				await page.getByRole('button', { name: /^SAMPLE E2E XFER IN,/ }).click();
+				await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
+				await dialog.getByLabel('Memo').fill('Deposit receipt');
+				await dialog.getByRole('button', { name: 'Save & approve', exact: true }).click();
+				await expect(dialog).toBeHidden();
 				await openAccount(page, 'Checking');
 				await importRow(page, 'SAMPLE E2E XFER OUT', 'Debit');
 			});
@@ -128,7 +155,9 @@ export const transfers = {
 					lookup.release();
 					await expect(dialog.getByLabel('Category or Transfer')).toHaveText('Transfer: Savings');
 					await expect(
-						dialog.getByRole('radio', { name: /^Link the import SAMPLE E2E XFER IN/ })
+						dialog.getByRole('radio', {
+							name: /^Link the import SAMPLE E2E XFER IN.*Deposit receipt/
+						})
 					).toBeChecked();
 					await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
 					await dialog.getByLabel('Memo').fill(memo);

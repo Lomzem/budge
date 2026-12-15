@@ -40,7 +40,9 @@ export interface Draft {
 	readonly choice: Choice;
 	readonly picked: boolean;
 	remember: boolean;
-	readonly link: string | undefined;
+	readonly link:
+		| { readonly value: string; readonly date: string; readonly amount: number | undefined }
+		| undefined;
 	readonly nextLineKey: number;
 	readonly filledFrom: SavedSize | null;
 }
@@ -95,7 +97,7 @@ export interface World {
 }
 
 export type Field =
-	| { readonly kind: 'account' | 'amount' | 'category' }
+	| { readonly kind: 'account' | 'date' | 'amount' | 'category' }
 	| { readonly kind: 'lineCategory' | 'lineAmount'; readonly key: number };
 
 export type Payload =
@@ -114,8 +116,9 @@ export interface View<Candidate> {
 	readonly remembering: Remembering | undefined;
 	readonly transferAccounts: readonly AccountChoice[];
 	readonly remainder: number | undefined;
-	readonly candidates: readonly Candidate[];
-	readonly link: string;
+	readonly transfer:
+		| { readonly kind: 'none' | 'loading' | 'failed' }
+		| { readonly kind: 'loaded'; readonly candidates: readonly Candidate[]; readonly link: string };
 	readonly payload: Payload;
 }
 
@@ -312,6 +315,7 @@ function isCash(accounts: readonly AccountChoice[], accountId: string) {
 
 function transferAccountsOf(draft: Draft, world: World) {
 	const { accounts, saved } = world;
+	if (saved?.splits) return [];
 	if (saved !== undefined) {
 		const amount = signedAmount(draft) ?? saved.amount;
 		return rowTransferAccounts({ accountId: draft.accountId, amount }, accounts);
@@ -356,9 +360,11 @@ export function rowTransferAccounts(
 export function choose(draft: Draft, option: string, world: World): Draft {
 	const choice = choiceFor(option, world);
 	if (choice === undefined) return draft;
+	if ((choice.kind === 'split' || choice.kind === 'transfer') && optionOf(draft.choice) === option)
+		return draft;
 	const previous = selectionOf(draft, world);
-	let chosen: Draft = { ...draft, choice, picked: true };
-	if (choice.kind === 'split') {
+	let chosen: Draft = { ...draft, choice, picked: true, link: undefined };
+	if (choice.kind === 'split' && draft.lines.length === 0) {
 		const key = draft.nextLineKey;
 		chosen = {
 			...chosen,
@@ -398,19 +404,21 @@ export function removeLine(draft: Draft, key: number): Draft {
 export function fillRemainder(draft: Draft, key: number): Draft {
 	const left = remainderOf(draft);
 	const line = draft.lines.find((candidate) => candidate.key === key);
-	if (left === undefined || left <= 0 || line?.amount.trim() !== '') {
+	if (left === undefined || left === 0 || line?.amount.trim() !== '') {
 		return draft;
 	}
 	return {
 		...draft,
 		lines: draft.lines.map((candidate) =>
-			candidate.key === key ? { ...candidate, amount: shownSize(left) } : candidate
+			candidate.key === key
+				? { ...candidate, amount: formatCents(left).replace('$', '') }
+				: candidate
 		)
 	};
 }
 
 export function chooseLink(draft: Draft, link: string): Draft {
-	return { ...draft, link };
+	return { ...draft, link: { value: link, date: draft.date, amount: signedAmount(draft) } };
 }
 
 function signedAmount(draft: Draft) {
@@ -574,6 +582,28 @@ function payloadOf(
 	}
 }
 
+function transferOf<Candidate extends { readonly _id: Id<'transactions'> }>(
+	draft: Draft,
+	world: World,
+	lookup: Lookup<readonly Candidate[]>
+): View<Candidate>['transfer'] {
+	const query = linkQuery(draft, world);
+	if (!query) return { kind: 'none' };
+	if (lookup.kind === 'failed') return { kind: 'failed' };
+	if (lookup.kind === 'loading' || lookup.stale) return { kind: 'loading' };
+	const candidates = lookup.data;
+	const pick = draft.link;
+	const chosen = pick?.date === query.date && pick.amount === query.amount ? pick.value : undefined;
+	let link = '';
+	if (chosen === undefined && candidates.length <= 1) link = candidates[0]?._id ?? NEW_SIDE;
+	if (
+		chosen !== undefined &&
+		(chosen === NEW_SIDE || candidates.some((candidate) => candidate._id === chosen))
+	)
+		link = chosen;
+	return { kind: 'loaded', candidates, link };
+}
+
 export function view<Candidate extends { readonly _id: Id<'transactions'> }>(
 	draft: Draft,
 	world: World,
@@ -581,35 +611,27 @@ export function view<Candidate extends { readonly _id: Id<'transactions'> }>(
 ): View<Candidate> {
 	const selection = selectionOf(draft, world);
 	const transferAccounts = transferAccountsOf(draft, world);
-	const candidates =
-		newTransferSideOfImport(draft, world) !== undefined && linkCandidates.kind === 'loaded'
-			? linkCandidates.data
-			: [];
-	const link =
-		draft.link === NEW_SIDE || candidates.some((candidate) => candidate._id === draft.link)
-			? (draft.link ?? NEW_SIDE)
-			: (candidates[0]?._id ?? NEW_SIDE);
+	const transfer = transferOf(draft, world, linkCandidates);
 	const choice = resolvedChoice(selection);
 	const remembering = rememberingOf(draft, world, choice);
-	const linkLoading = linkQuery(draft, world) !== undefined && linkCandidates.kind === 'loading';
-	const payload: Payload =
-		choice === undefined || linkLoading
-			? { kind: 'waiting' }
-			: payloadOf(
-					draft,
-					world,
-					choice,
-					transferAccounts,
-					candidates.find((candidate) => candidate._id === link),
-					remembering
-				);
+	const waiting =
+		transfer.kind === 'loading' ||
+		transfer.kind === 'failed' ||
+		(transfer.kind === 'loaded' && transfer.link === '');
+	const linked =
+		transfer.kind === 'loaded'
+			? transfer.candidates.find((candidate) => candidate._id === transfer.link)
+			: undefined;
+	let payload: Payload;
+	if (!isIsoDate(draft.date)) payload = invalid('Enter a real date.', { kind: 'date' });
+	else if (choice === undefined || waiting) payload = { kind: 'waiting' };
+	else payload = payloadOf(draft, world, choice, transferAccounts, linked, remembering);
 	return {
 		selection,
 		remembering,
 		transferAccounts,
 		remainder: remainderOf(draft),
-		candidates,
-		link,
+		transfer,
 		payload
 	};
 }

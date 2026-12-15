@@ -42,9 +42,20 @@ export const payees = {
 			});
 
 			await step("a known Payee fills in its remembered Category; a new one doesn't", async () => {
-				const seedsRentPayee = 'Sample Landlord';
-				await payee.fill(seedsRentPayee);
+				await payee.fill('Sample Land');
+				await payee.press('ArrowDown');
+				await expect(dialog.getByRole('option', { name: 'Sample Landlord' })).toHaveAttribute(
+					'aria-selected',
+					'true'
+				);
+				await payee.press('Enter');
+				await expect(payee).toHaveValue('Sample Landlord');
+				await expect(dialog.getByLabel('Amount')).toBeFocused();
 				await expect(category).toHaveText('Rent');
+				await payee.fill('Sample Land');
+				await payee.press('Enter');
+				await expect(payee).toHaveValue('Sample Land');
+				await expect(dialog.getByLabel('Amount')).toBeFocused();
 				await payee.fill('Smoke Test Florist');
 				await expect(category).toHaveText('Uncategorized');
 			});
@@ -57,6 +68,33 @@ export const payees = {
 				await payee.fill('Sample Landlord');
 				await expect(category).toHaveText('Groceries');
 			});
+
+			await step(
+				'Rename refuses duplicates and keeps the remembered Category across Transactions',
+				async () => {
+					await dialog.getByRole('button', { name: 'Rename Payee' }).click();
+					const rename = page.getByRole('dialog', { name: 'Rename Payee' });
+					const name = rename.getByLabel('New name for Sample Landlord on all Transactions');
+					await expect(name).toHaveValue('Sample Landlord');
+					await name.fill('Sample Coffee Shop');
+					await name.press('Enter');
+					await expect(rename.getByRole('alert')).toHaveText(
+						'Another Payee already has this name.'
+					);
+					await name.fill('Sample Rental Office');
+					await name.press('Enter');
+					await expect(rename).toBeHidden();
+					await expect(payee).toHaveValue('Sample Rental Office');
+					await expect(category).toHaveText('Groceries');
+					await page.keyboard.press('Escape');
+					await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+					await expect(dialog).toBeHidden();
+					await expect(
+						page.getByRole('button', { name: /^Sample Rental Office,/ }).first()
+					).toBeVisible();
+					expect(await filledInFor(page, 'Sample Rental Office')).toBe('Rent');
+				}
+			);
 		}
 	},
 	remember: {

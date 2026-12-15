@@ -1,13 +1,42 @@
 import { expect } from '@playwright/test';
 
+import { failQueryResult, withholdQueryResult } from '../heldResponse';
 import { centsIn, openAccount, typed, type Journey } from './journey';
 
 export const reconciliation = {
+	'failed-preview': {
+		title: 'a failed reconciliation preview blocks Save and Retry keeps the bank amount',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			const preview = await failQueryResult(page, 'reconciliation:clearedBalance');
+			await step('retry checks the same Account again before allowing any adjustment', async () => {
+				await page.goto('/');
+				await openAccount(page, 'Checking');
+				await page.getByRole('button', { name: 'Reconcile' }).click();
+				const dialog = page.getByRole('dialog');
+				const bank = dialog.getByLabel('Balance, per the bank');
+				await bank.fill('15.00');
+				await expect(dialog.getByText("Couldn't load the Cleared balance.")).toBeVisible();
+				const submit = dialog.getByRole('button', { name: 'Reconcile', exact: true });
+				await expect(submit).toBeDisabled();
+				await expect(dialog.getByRole('button', { name: /^The bank shows the same/ })).toHaveCount(
+					0
+				);
+				const message = 'This Account is no longer available.';
+				preview.withErrorData({ code: 'NOT_FOUND', message });
+				await dialog.getByRole('button', { name: 'Retry' }).click();
+				await expect(dialog.getByText(message)).toBeVisible();
+				await expect(bank).toHaveValue('15.00');
+				await expect(submit).toBeDisabled();
+			});
+		}
+	},
 	difference: {
 		title: 'reconciling the seeded Card records the difference as a locked adjustment',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
+			const preview = await withholdQueryResult(page, 'reconciliation:clearedBalance');
 			const dialog = page.getByRole('dialog');
 			const adjustment = page.getByRole('row').filter({ hasText: 'Reconciliation Adjustment' });
 
@@ -27,6 +56,21 @@ export const reconciliation = {
 				'a bank balance $1.00 more owed shows the difference; Enter records it',
 				async () => {
 					await page.keyboard.press('Enter');
+					await preview.received(0);
+					const input = dialog.getByLabel('Amount owed, per the bank');
+					await expect(input).toBeFocused();
+					await input.fill('5.00');
+					await expect(
+						dialog.getByRole('button', { name: 'Reconcile', exact: true })
+					).toBeDisabled();
+					await expect(
+						dialog.getByRole('button', { name: /^The bank shows the same/ })
+					).toBeDisabled();
+					await input.press('Enter');
+					await expect(dialog).toBeVisible();
+					await input.clear();
+					preview.release();
+					await expect(dialog.getByLabel('Reconciliation date')).toBeVisible();
 					const clearedText = dialog.getByTestId('cleared-balance');
 					await expect(clearedText).toHaveText(/\$/);
 					const cardsClearedBalanceInTheInputsTerms = 'Cleared amount owed';
@@ -35,10 +79,12 @@ export const reconciliation = {
 					await expect(dialog.getByLabel('Amount owed, per the bank')).toBeFocused();
 					const bankOwedOneDollarMoreThanCleared = owed + 100;
 					await page.keyboard.type(typed(bankOwedOneDollarMoreThanCleared));
-					await expect(dialog.getByRole('status')).toContainText('Off by −$1.00');
+					await expect(dialog.getByRole('status')).toHaveText('Card debt increases by $1.00');
+					await expect(dialog.getByText('Adjustment to Ready to Assign')).toBeVisible();
+					await expect(dialog.getByText('−$1.00', { exact: true })).toBeVisible();
 					await expect(
 						dialog.getByRole('button', { name: 'Reconcile with −$1.00 adjustment' })
-					).toBeVisible();
+					).toHaveAccessibleDescription('Locks all Cleared Transactions');
 					await page.keyboard.press('Enter');
 					await expect(dialog).toBeHidden();
 				}
@@ -72,7 +118,7 @@ export const reconciliation = {
 					await confirm.getByRole('button', { name: 'Keep it locked' }).click();
 					await expect(dialog.getByLabel('Amount')).toBeDisabled();
 					await dialog.getByRole('button', { name: 'Unlock' }).click();
-					await confirm.getByRole('button', { name: 'Unlock' }).click();
+					await confirm.getByRole('button', { name: 'Unlock now', exact: true }).click();
 					await expect(dialog.getByLabel('Amount')).toBeEnabled();
 					await expect(dialog.getByRole('status').filter({ hasText: /^Unlocked/ })).toBeVisible();
 					await expect(dialog.and(page.locator(':focus-within'))).toBeVisible();

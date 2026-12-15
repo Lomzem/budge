@@ -24,8 +24,10 @@
 	import { SPLIT_LINE_LIMIT } from '$lib/domain/splits';
 	import { DialogSession } from '$lib/dialogSession.svelte';
 	import type { FocusReturn } from '$lib/focusReturn';
+	import { readPublicError } from '$lib/publicError';
 	import { getShellQueries } from '$lib/shellQueries.svelte';
 
+	import PayeeEditor from './payee-editor.svelte';
 	import { categoryChoices, labelOf, rememberCopy, transferChoices } from './categoryChoices';
 	import {
 		addLine,
@@ -98,6 +100,7 @@
 	const dialog = new DialogSession<object, 'write'>();
 	const saving = $derived(dialog.pending('write'));
 	let confirmDelete = $state(false);
+	let confirmReplace = $state(false);
 	let confirmBankRemoval = $state<Id<'imports'> | null>(null);
 	let unlocked = $state(false);
 	let confirmUnlock = $state(false);
@@ -132,12 +135,39 @@
 		categories: lookupOf(categories),
 		payeeMemory: lookupOf(payeeMemory)
 	});
+	let retrying = $state(false);
+
+	async function retryTransfer() {
+		retrying = true;
+		await tick();
+		retrying = false;
+	}
+
 	const linkCandidates = useQuery(
 		api.transactions.transferCandidates,
-		() => (open ? linkQuery(draft, world) : undefined) ?? 'skip'
+		() => (open && !retrying ? linkQuery(draft, world) : undefined) ?? 'skip'
 	);
 	const shown = $derived(view(draft, world, lookupOf(linkCandidates)));
-	const blankLine = $derived(draft.lines.some((line) => line.amount.trim() === ''));
+	const transfer = $derived(shown.transfer);
+	const blankLines = $derived(draft.lines.filter((line) => line.amount.trim() === ''));
+	const replacement = $derived.by(() => {
+		if (shown.payload.kind !== 'ready' || !transaction) return;
+		const { fields } = shown.payload;
+		if (transaction.splits && !fields.splits) {
+			return `Saving removes all ${String(transaction.splits.length)} split lines and their memos.`;
+		}
+		const other = transaction.transfer;
+		if (!other || fields.transferAccountId === other.accountId) return;
+		const change =
+			fields.transferAccountId === undefined || fields.transferTransactionId !== undefined
+				? 'deletes the other side'
+				: 'moves the other side';
+		return `Saving ${change} of this Transfer. ${other.accountName} balance change: ${balanceChange(transaction.amount)}.`;
+	});
+
+	function balanceChange(amount: number) {
+		return `${amount > 0 ? '+' : ''}${formatCents(amount)}`;
+	}
 
 	$effect(() => {
 		if (open) untrack(fill);
@@ -212,6 +242,8 @@
 		switch (field.kind) {
 			case 'account':
 				return 'transaction-account';
+			case 'date':
+				return 'transaction-date';
 			case 'amount':
 				return 'transaction-amount';
 			case 'category':
@@ -229,7 +261,24 @@
 			: {};
 	}
 
+	const linePickers: Record<number, { openPicker: () => void } | undefined> = {};
+
+	async function startSplit() {
+		const fresh = draft.lines.length === 0;
+		draft = choose(draft, optionOf({ kind: 'split' }), world);
+		await tick();
+		const first = draft.lines[0];
+		if (!first) return;
+		const pick = fresh && !first.categoryId;
+		const field = pick || !fresh ? 'split-category' : 'split-amount';
+		const control = document.getElementById(`${field}-${String(first.key)}`);
+		control?.scrollIntoView({ block: 'nearest' });
+		control?.focus();
+		if (pick) linePickers[first.key]?.openPicker();
+	}
+
 	async function addSplitLine() {
+		if (draft.lines.length >= SPLIT_LINE_LIMIT) return;
 		draft = addLine(draft);
 		errorChecksDraft = false;
 		error = '';
@@ -261,10 +310,11 @@
 		];
 	}
 
-	function moveToAmount(event: KeyboardEvent) {
-		if (event.key !== 'Enter') return;
-		event.preventDefault();
-		document.getElementById('transaction-amount')?.focus();
+	function renamed(payeeId: Id<'payees'>, name: string) {
+		const untouched = !changed() && transaction?.payeeId === payeeId;
+		draft.payee = name;
+		if (untouched) pristine = JSON.stringify(draft);
+		ondone?.('Payee renamed');
 	}
 
 	async function write(
@@ -284,16 +334,23 @@
 		if (result.ok) {
 			succeeded();
 			ondone?.(done);
-		} else error = result.error?.message ?? failure;
+		} else {
+			error = result.error?.message ?? failure;
+			if (result.error?.code === 'INVALID_INPUT' && /\b(?:real date|cutover date)\b/i.test(error)) {
+				invalidField = 'transaction-date';
+				await tick();
+				document.getElementById(invalidField)?.focus();
+			}
+		}
 	}
 
-	function submit(event: SubmitEvent) {
+	function submit(event: Event) {
 		event.preventDefault();
 		if (approveWithoutEdits) void approveTransaction();
 		else void save('close');
 	}
 
-	async function save(then: 'close' | 'addAnother') {
+	async function save(then: 'close' | 'addAnother', confirmed = false) {
 		const { payload } = shown;
 		if (saving || payload.kind === 'waiting') return;
 		if (payload.kind === 'invalid') {
@@ -303,6 +360,10 @@
 			invalidField = id;
 			await tick();
 			document.getElementById(id)?.focus();
+			return;
+		}
+		if (replacement && !confirmed) {
+			confirmReplace = true;
 			return;
 		}
 		const { fields } = payload;
@@ -335,6 +396,7 @@
 	}
 
 	async function unmatchRow(importId: Id<'imports'>) {
+		if (locked || saving) return;
 		await write(
 			() => unmatch({ importId }),
 			"Budge couldn't Unmatch the row. Try again.",
@@ -410,6 +472,7 @@
 							<Label for={`split-category-${String(line.key)}`}>Line {number} Category</Label>
 							<CategoryPicker
 								id={`split-category-${String(line.key)}`}
+								bind:this={linePickers[line.key]}
 								required
 								bind:value={line.categoryId}
 								{...marked(`split-category-${String(line.key)}`)}
@@ -422,6 +485,12 @@
 							<SignedInput
 								id={`split-amount-${String(line.key)}`}
 								bind:value={line.amount}
+								onkeydown={(event: KeyboardEvent) => {
+									if (event.key !== 'Enter' || event.isComposing || event.ctrlKey || event.metaKey)
+										return;
+									event.preventDefault();
+									void addSplitLine();
+								}}
 								{...marked(`split-amount-${String(line.key)}`)}
 								placeholder="0.00"
 								autocomplete="off"
@@ -472,7 +541,7 @@
 				</li>
 			{/each}
 		</ol>
-		<div class="flex items-center justify-between gap-2">
+		<div class="flex flex-wrap items-center justify-between gap-2">
 			<Button
 				type="button"
 				variant="outline"
@@ -482,9 +551,20 @@
 			>
 				Add line
 			</Button>
-			<p aria-live="polite" class="min-w-0 text-right text-sm font-medium">
+			{#if blankLines.length === 1 && blankLines[0] && shown.remainder !== undefined && shown.remainder !== 0}
+				{@const blank = blankLines[0]}
+				<Button
+					type="button"
+					size="sm"
+					variant="outline"
+					onclick={() => (draft = fillRemainder(draft, blank.key))}
+				>
+					Fill remainder {formatCents(shown.remainder)}
+				</Button>
+			{/if}
+			<p aria-live="polite" class="min-w-0 text-right text-sm font-medium tabular-nums">
 				{#if shown.remainder !== undefined}
-					{#if shown.remainder === 0 && blankLine}
+					{#if shown.remainder === 0 && blankLines.length > 0}
 						$0.00 left to split
 					{:else if shown.remainder === 0}
 						Fully split
@@ -500,6 +580,16 @@
 
 <Dialog.Root bind:open={() => open, requestOpen}>
 	<Dialog.Content
+		onkeydown={(event: KeyboardEvent) => {
+			if (
+				shown.selection.kind !== 'split' ||
+				event.key !== 'Enter' ||
+				event.isComposing ||
+				!(event.ctrlKey || event.metaKey)
+			)
+				return;
+			submit(event);
+		}}
 		onOpenAutoFocus={(event: Event) => {
 			if (bankChange !== null) {
 				event.preventDefault();
@@ -632,27 +722,28 @@
 					id="transaction-date"
 					type="date"
 					bind:value={draft.date}
+					{...marked('transaction-date')}
+					oninput={() => {
+						if (invalidField === 'transaction-date' && !errorChecksDraft) {
+							error = '';
+							invalidField = undefined;
+						}
+					}}
 					disabled={locked}
 					required
 				/>
 			</div>
 			{#if shown.selection.kind !== 'transfer'}
-				<div class="flex flex-col gap-2">
-					<Label for="transaction-payee">Payee</Label>
-					<Input
-						id="transaction-payee"
-						bind:value={draft.payee}
-						autocomplete="off"
-						list="transaction-payees"
-						disabled={startingBalance}
-						onkeydown={moveToAmount}
-					/>
-					<datalist id="transaction-payees">
-						{#each payees.data ?? [] as payee (payee._id)}
-							<option value={payee.name}></option>
-						{/each}
-					</datalist>
-				</div>
+				<PayeeEditor
+					bind:value={draft.payee}
+					choices={payees.data ?? []}
+					saved={transaction?.payeeId && transaction.payeeName
+						? { _id: transaction.payeeId, name: transaction.payeeName }
+						: undefined}
+					disabled={startingBalance}
+					{saving}
+					onrename={renamed}
+				/>
 			{/if}
 			<div class="flex items-start gap-6">
 				<fieldset>
@@ -686,21 +777,26 @@
 				<Label for="transaction-category">
 					{startingBalance ? 'Category' : 'Category or Transfer'}
 				</Label>
-				<CategoryPicker
-					id="transaction-category"
-					searchLabel={startingBalance ? 'Search Categories' : 'Search Categories and Transfers'}
-					bind:value={
-						() => optionOf(shown.selection),
-						(option: string) => {
-							draft = choose(draft, option, world);
+				<div class="flex items-center gap-2">
+					<CategoryPicker
+						id="transaction-category"
+						searchLabel={startingBalance ? 'Search Categories' : 'Search Categories and Transfers'}
+						bind:value={
+							() => optionOf(shown.selection),
+							(option: string) => {
+								draft = choose(draft, option, world);
+							}
 						}
-					}
-					{...marked('transaction-category')}
-					placeholder={shown.selection.kind === 'recalling'
-						? 'Looking up the remembered Category…'
-						: 'Pick a Category'}
-					choices={selectionChoices()}
-				/>
+						{...marked('transaction-category')}
+						placeholder={shown.selection.kind === 'recalling'
+							? 'Looking up the remembered Category…'
+							: 'Pick a Category'}
+						choices={selectionChoices()}
+					/>
+					{#if !startingBalance && shown.selection.kind !== 'split'}
+						<Button type="button" variant="outline" onclick={startSplit}>Split</Button>
+					{/if}
+				</div>
 				{#if shown.selection.kind === 'recallFailed'}
 					<p class="text-sm text-destructive" role="alert">{shown.selection.message}</p>
 				{/if}
@@ -710,33 +806,59 @@
 				{#if shown.selection.kind === 'split'}
 					{@render splitLines()}
 				{/if}
-				{#if shown.selection.kind === 'transfer'}
-					<p class="text-sm text-muted-foreground">Edits and deletions affect both Accounts</p>
+				{#if shown.selection.kind === 'transfer' && shown.payload.kind === 'ready'}
+					{@const fields = shown.payload.fields}
+					{@const other = shown.transferAccounts.find(
+						(account) => account._id === fields.transferAccountId
+					)}
+					<p class="text-sm tabular-nums">
+						{other?.name}, {balanceChange(-fields.amount)} on {formatDate(fields.date)}
+						{#if fields.transferTransactionId}
+							<span class="block">Replaces the import's date and memo</span>
+						{/if}
+					</p>
 				{/if}
 			</div>
-			{#if shown.candidates.length > 0}
+			{#if transfer.kind === 'failed'}
+				<div class="flex items-center justify-between gap-2">
+					<p role="alert" class="text-sm text-destructive">
+						{readPublicError(linkCandidates.error)?.message ??
+							"Couldn't check for matching imports."}
+					</p>
+					<Button type="button" variant="outline" onclick={retryTransfer}>Retry</Button>
+				</div>
+			{:else if transfer.kind === 'loading'}
+				<p role="status" class="text-sm text-muted-foreground">Checking for matching imports…</p>
+			{:else if transfer.kind === 'loaded'}
 				<fieldset>
-					<legend class="mb-2 text-sm font-medium">Other side</legend>
+					<legend class="mb-2 text-sm font-medium">
+						{transfer.link === '' ? 'Choose the other side' : 'Other side'}
+					</legend>
 					<RadioGroup.Root
-						bind:value={
-							() => shown.link,
-							(link: string) => {
-								draft = chooseLink(draft, link);
-							}
-						}
+						value={transfer.link}
+						onValueChange={(link: string) => (draft = chooseLink(draft, link))}
 					>
-						{#each shown.candidates as candidate (candidate._id)}
+						{#each transfer.candidates as candidate (candidate._id)}
 							<div class="flex items-center gap-2">
 								<RadioGroup.Item value={candidate._id} id={`transfer-link-${candidate._id}`} />
 								<Label for={`transfer-link-${candidate._id}`}>
-									Link the import {candidate.payeeName ?? ''} on {formatDate(candidate.date)},
-									{formatCents(candidate.amount)}
+									<span class="min-w-0 break-words">
+										Link the import {candidate.payeeName ?? ''} on {formatDate(candidate.date)},
+										{formatCents(candidate.amount)}
+										{#if candidate.memo}<span class="block text-muted-foreground">
+												{candidate.memo}
+											</span>{/if}
+									</span>
 								</Label>
 							</div>
 						{/each}
 						<div class="flex items-center gap-2">
 							<RadioGroup.Item value={NEW_SIDE} id="transfer-link-new" />
-							<Label for="transfer-link-new">Create a new uncleared side</Label>
+							<Label for="transfer-link-new">
+								{transaction?.transfer
+									? `Move the existing side from ${transaction.transfer.accountName}`
+									: 'Create a new uncleared side'}
+							</Label>
 						</div>
 					</RadioGroup.Root>
 				</fieldset>
@@ -771,10 +893,10 @@
 										type="button"
 										size="sm"
 										variant="outline"
-										disabled={saving}
+										disabled={saving || locked}
 										onclick={() => unmatchRow(bankRow._id)}
 									>
-										Unmatch
+										{locked ? 'Unlock to Unmatch' : 'Unmatch'}
 									</Button>
 								{/if}
 							</li>
@@ -817,6 +939,30 @@
 	</Dialog.Content>
 </Dialog.Root>
 
+<AlertDialog.Root bind:open={confirmReplace}>
+	<AlertDialog.Content returnFocus={confirmFocus}>
+		<AlertDialog.Header>
+			<AlertDialog.Title>
+				{transaction?.transfer ? 'Replace this Transfer?' : 'Remove these split lines?'}
+			</AlertDialog.Title>
+			<AlertDialog.Description>{replacement}</AlertDialog.Description>
+		</AlertDialog.Header>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel>Keep editing</AlertDialog.Cancel>
+			<AlertDialog.Action
+				variant="destructive"
+				disabled={saving || !replacement}
+				onclick={() => {
+					confirmReplace = false;
+					void save('close', true);
+				}}
+			>
+				{submitLabel}
+			</AlertDialog.Action>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
+
 <AlertDialog.Root bind:open={confirmDelete}>
 	<AlertDialog.Content returnFocus={confirmFocus}>
 		<AlertDialog.Header>
@@ -824,12 +970,14 @@
 				{transaction?.transfer ? 'Delete this Transfer?' : 'Delete this Transaction?'}
 			</AlertDialog.Title>
 			<AlertDialog.Description>
-				{#if transaction?.transfer}
-					Both sides are deleted, here and in {transaction.transfer.accountName}. This can't be
-					undone.
-				{:else}
-					Its amount comes out of the Account balance. This can't be undone.
+				{#if transaction}
+					{#if transaction.transfer}Both sides will be deleted.{/if}
+					{transaction.accountName} balance change: {balanceChange(-transaction.amount)}.
+					{#if transaction.transfer}
+						{transaction.transfer.accountName} balance change: {balanceChange(transaction.amount)}.
+					{/if}
 				{/if}
+				This can't be undone.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
@@ -880,12 +1028,14 @@
 		<AlertDialog.Header>
 			<AlertDialog.Title>Unlock this Transaction?</AlertDialog.Title>
 			<AlertDialog.Description>
-				It goes back to Cleared and becomes editable. Reconcile again to relock.
+				Returns to Cleared immediately. Reconcile again to lock it.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Keep it locked</AlertDialog.Cancel>
-			<AlertDialog.Action onclick={unlockTransaction} disabled={saving}>Unlock</AlertDialog.Action>
+			<AlertDialog.Action onclick={unlockTransaction} disabled={saving}>
+				Unlock now
+			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>
