@@ -69,6 +69,21 @@ test.each([
 	['no-redundant-title', '<button title="XML">XML</button>', '<button title="XML">CSV</button>'],
 	[
 		'no-redundant-title',
+		'<button title={on ? "Hide" : "Show"}>{on ? "Hide" : "Show"}</button>',
+		'<button title={on ? "Hide" : "Show"}>{on ? "Show" : "Hide"}</button>'
+	],
+	[
+		'no-redundant-title',
+		'<button title={on ? "Hide" : "Show"} aria-label={!on ? "Show" : "Close"} />',
+		'<button title={on ? "Hide" : "Show"} aria-label={!on ? "Hide" : "Show"} />'
+	],
+	[
+		'no-redundant-title',
+		'<button title={row.on ? "Hide" : "Show"}>{#if row.on}Hide{:else}Open{/if}</button>',
+		'<button title={row.on ? "Hide" : "Show"}>{#if row.on}Show{:else}Hide{/if}</button>'
+	],
+	[
+		'no-redundant-title',
 		'<button title="Export XML" aria-label="Export XML">Go</button>',
 		'<button title="Export" aria-label="Export X">Go</button>'
 	],
@@ -180,6 +195,16 @@ test.each([
 	],
 	[
 		'no-ui-prose',
+		'<p>Choose between {firstAccount} and {secondAccount} to continue.</p>',
+		'<p>Enter an amount between {min} and {max}.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<p>Enter the amount to continue.</p>',
+		'<p>Enter an amount between ${min} and ${max}.</p>'
+	],
+	[
+		'no-ui-prose',
 		'<label>Date</label><p>Enter a date to continue.</p>',
 		'<label>Date</label><p>Enter a date after the cutover date.</p>'
 	],
@@ -188,6 +213,12 @@ test.each([
 		'<p>Pick a date before you start.</p>',
 		'<p>Pick a date before the statement date.</p>'
 	],
+	[
+		'no-ui-prose',
+		'<p>Review categories before changing the date.</p>',
+		'<p>Enter a date after your last payment date.</p>'
+	],
+	['no-ui-prose', '<p>Save after picking a date.</p>', '<button>Save</button>'],
 	[
 		'no-ui-prose',
 		'<span>Tap a row to edit it</span>',

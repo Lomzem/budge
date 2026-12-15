@@ -104,31 +104,32 @@ function condition(node, decide) {
 export function classes(node, bindings) {
 	const directives = node.attributes.filter((a) => a.type === 'ClassDirective');
 	const attribute = attr(node, 'class');
-	const render = (decide) => {
-		const test = (expr) => condition(expr, decide);
+	const values = correlated((test) => {
 		const suffix = directives
 			.filter((a) => test(a.expression) !== false)
 			.map((a) => a.name)
 			.join(' ');
 		const values = attrTexts(attribute, { values: bindings, test });
 		return (values.length ? values : ['']).map((v) => (v + ' ' + suffix).trim());
-	};
+	});
+	return [...new Set(values)].map((v) => v.split(/\s+/).map((c) => c.split(/:(?![^[]*\])/).at(-1)));
+}
+export function correlated(render) {
 	const seen = new Set(),
 		shared = new Set();
-	let values = render((key) => {
+	const evaluate = (decide) => render((expr) => condition(expr, decide));
+	const values = evaluate((key) => {
 		if (seen.has(key)) shared.add(key);
 		seen.add(key);
 	});
-	if (shared.size) {
-		const keys = [...shared].slice(0, Math.log2(maxCombinations));
-		values = Array.from({ length: 2 ** keys.length }, (_, mask) =>
-			render((key) => {
-				const index = keys.indexOf(key);
-				if (index >= 0) return Boolean(mask & (1 << index));
-			})
-		).flat();
-	}
-	return [...new Set(values)].map((v) => v.split(/\s+/).map((c) => c.split(/:(?![^[]*\])/).at(-1)));
+	if (!shared.size) return values;
+	const keys = [...shared].slice(0, Math.log2(maxCombinations));
+	return Array.from({ length: 2 ** keys.length }, (_, mask) =>
+		evaluate((key) => {
+			const index = keys.indexOf(key);
+			if (index >= 0) return Boolean(mask & (1 << index));
+		})
+	).flat();
 }
 export function visibleText(nodes, bindings) {
 	return join(nodes.map((node) => visible(node, bindings)));
@@ -138,8 +139,11 @@ function visible(node, bindings) {
 	if (node.type === 'RegularElement' && inline.has(node.name))
 		return visibleText(node.fragment.nodes, bindings);
 	if (node.type === 'IfBlock')
-		return [node.consequent, node.alternate].flatMap((branch) =>
-			visibleText(branch?.nodes ?? [], bindings)
+		return choices(
+			bindings,
+			node.test,
+			visibleText(node.consequent.nodes, bindings),
+			visibleText(node.alternate?.nodes ?? [], bindings)
 		);
 	if (node.type === 'Comment' || node.type === 'ConstTag') return [''];
 	return [' '];

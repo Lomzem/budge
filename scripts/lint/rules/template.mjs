@@ -1,4 +1,12 @@
-import { attr, attrTexts, classes, visibleText, inlineElement, runs } from './variants.mjs';
+import {
+	attr,
+	attrTexts,
+	classes,
+	correlated,
+	visibleText,
+	inlineElement,
+	runs
+} from './variants.mjs';
 import { BANNED_COPY, POPUP_CONTENT, EMPTY_STATE } from '../policy.ts';
 
 const copyNames = new Set(['aria-label', 'aria-description', 'placeholder', 'title', 'alt']);
@@ -9,18 +17,20 @@ const normalized = (text) => text.trim().replace(/\s+/g, ' ');
 const titleKey = (text) => normalized(text.replace(/[.!?]+\s*$/, '')).toLowerCase();
 
 const instruction = /^(?:Enter .+ to (?:see|show) .+|Here(?: is| are|['’]s) your\b)/i;
-const action = /^(?:Use|Choose|Select|Add|Pick|Enter|View|Manage|See|Set|Track)\b/i;
+const action = /^(?:Use|Choose|Select|Add|Pick|Enter|View|Manage|See|Set|Track|Save)\b/i;
 const interaction = /^(?:Type|Tap|Click|Press|Open|Start|Review|Connect|Create|Drag|Swipe)\b/i;
 const subtitle =
 	/\b(?:your|you|how|where|what|overview of|breakdown of|summary of|at a glance|in one place|over time|shows?|helps?|lets?)\b/i;
 const limit =
 	/\b(?:at most|at least|up to|(?:more|less|greater|fewer) than)\b|^(?:Enter |Type |Choose |Select )?(?:an? )?(?:positive|negative|nonzero) \w+[.!]?$/i;
 const range =
-	/\b(?:between|before|after) (?:[−+-]?[$£€]?\d|(?:X|today|tomorrow|yesterday|(?:the |your )?(?:[\w-]+ ){0,2}date)\b)/i;
+	/\b(?:between|before|after) (?:[−+-]?(?:[$£€](?:\d|X\b)|\d)|(?:today|tomorrow|yesterday|(?:the|your) (?:[\w-]+ ){0,2}date)\b)/i;
+const dynamicRange =
+	/\b(?:amount|date|balance|day|time|number|value|rate|quantity) (?:between|before|after) X\b|\bbetween X and X (?:days?|months?|years?|transactions?|characters?)\b/i;
 const consequence = /^(?:Only some |Not all |(?:You |\w+ )?(?:must|cannot|can't|couldn't) )/i;
 const sentence = /[\p{L}\d][.!?]["”’')\]]?(?=\s|$)/u;
 function constraint(text) {
-	return limit.test(text) || range.test(text);
+	return limit.test(text) || range.test(text) || dynamicRange.test(text);
 }
 function guidance(text, secondary) {
 	if (action.test(text) || interaction.test(text))
@@ -146,21 +156,22 @@ function repeated(node, sets, source) {
 	const title = attr(node, 'title');
 	if (!title) return false;
 	const expressions = new Map();
-	const bindings = {
-		expression(part) {
-			const code = source.slice(part.start, part.end);
-			if (!expressions.has(code)) expressions.set(code, expressions.size);
-			return '\uFFFC' + String(expressions.get(code)) + '\uFFFC';
-		}
-	};
+	function expression(part) {
+		const code = source.slice(part.start, part.end);
+		if (!expressions.has(code)) expressions.set(code, expressions.size);
+		return '\uFFFC' + String(expressions.get(code)) + '\uFFFC';
+	}
 	const clipped = sets.some((tokens) => tokens.some((t) => /^(truncate|line-clamp-)/.test(t)));
-	const labels = attrTexts(attr(node, 'aria-label'), bindings);
-	if (!clipped) labels.push(...visibleText(node.fragment.nodes, bindings));
-	const titles = new Set(attrTexts(title, bindings).map(titleKey).filter(Boolean));
-	return labels.some(
-		(text) =>
-			titles.has(titleKey(text)) || titles.has(titleKey(text.replace(/\uFFFC\d+\uFFFC/g, '')))
-	);
+	return correlated((test) => {
+		const bindings = { expression, test };
+		const labels = attrTexts(attr(node, 'aria-label'), bindings);
+		if (!clipped) labels.push(...visibleText(node.fragment.nodes, bindings));
+		const titles = new Set(attrTexts(title, bindings).map(titleKey).filter(Boolean));
+		return labels.map(
+			(text) =>
+				titles.has(titleKey(text)) || titles.has(titleKey(text.replace(/\uFFFC\d+\uFFFC/g, '')))
+		);
+	}).includes(true);
 }
 function roleOf(node, aliases) {
 	const [root, ...path] = node.name.split('.');
