@@ -44,7 +44,8 @@ export async function runConvex(
 	deployment: LocalDeployment,
 	dir: string,
 	args: string[],
-	stdin?: string
+	stdin?: string,
+	home?: string
 ) {
 	const binding = mkdtempSync(join(tmpdir(), 'budge-convex-'));
 	const envFile = join(binding, 'deployment.env');
@@ -59,7 +60,10 @@ export async function runConvex(
 			[...noAutomaticEnvFile(), convexCli, ...args, '--env-file', envFile],
 			{
 				cwd: dir,
-				env: inheritedEnvWithoutDeploymentSettings(),
+				env: {
+					...inheritedEnvWithoutDeploymentSettings(),
+					...(home ? { HOME: home, TMPDIR: home } : {})
+				},
 				stdio: ['pipe', 'pipe', 'pipe']
 			}
 		);
@@ -118,12 +122,17 @@ function anonymousSelection(dir: string) {
 	return path;
 }
 
-export function spawnAnonymousBackend(dir: string, logPath: string, ports: BackendPorts) {
+export function spawnAnonymousBackend(
+	dir: string,
+	logPath: string,
+	ports: BackendPorts,
+	home?: string
+) {
 	requireNoDeploymentOverrides(dir, 'start the local backend');
 	return spawnLogged({
 		cwd: dir,
 		logPath,
-		env: anonymousConvexEnv(),
+		env: { ...anonymousConvexEnv(), ...(home ? { HOME: home, TMPDIR: home } : {}) },
 		secretConfig: localConfigPath(dir),
 		command: [
 			process.execPath,
@@ -163,7 +172,8 @@ export async function waitForAnonymousBackend(
 	logPath: string,
 	ports: BackendPorts,
 	credentials: Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>,
-	disposable = false
+	disposable = false,
+	home?: string
 ) {
 	let backendExited = false;
 	void exitCode(backend).then(() => {
@@ -191,7 +201,7 @@ export async function waitForAnonymousBackend(
 		`CLERK_JWT_ISSUER_DOMAIN=${credentials.CLERK_JWT_ISSUER_DOMAIN}`,
 		`BUDGE_OWNER_SUBJECT=${credentials.E2E_CLERK_USER_ID}`
 	].join('\n');
-	if ((await runConvex(deployment, dir, ['env', 'set', '--force'], variables)) !== 0) {
+	if ((await runConvex(deployment, dir, ['env', 'set', '--force'], variables, home)) !== 0) {
 		throw new Error('setting the backend env vars failed');
 	}
 	repushAfterEnvVarsChange(dir);
