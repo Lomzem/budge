@@ -110,7 +110,14 @@ export interface Budget<C extends string, G extends string> {
 
 	overspent: { id: C; name: string; available: number }[];
 
-	upcoming: { id: C; name: string; dueDate: string; amount: number; funded: boolean }[];
+	upcoming: {
+		id: C;
+		name: string;
+		dueDate: string;
+		amount: number;
+		overdue?: true;
+		funded: boolean;
+	}[];
 }
 
 const UPCOMING_DAYS = 30;
@@ -168,8 +175,7 @@ function nextDue(target: Target, today: string): string | null {
 		return null;
 	}
 	const every = target.everyMonths;
-	if (target.firstDate >= today) return target.firstDate;
-	if (every === undefined || every < 1) return null;
+	if (target.firstDate >= today || every === undefined || every < 1) return target.firstDate;
 	const behind = monthsBetween(monthOf(target.firstDate), monthOf(today));
 	for (let step = Math.ceil(behind / every); ; step++) {
 		const date = addMonthsToDate(target.firstDate, step * every);
@@ -295,12 +301,15 @@ export function computeBudget<C extends string, G extends string, A extends stri
 		if (c.target === undefined) return undefined;
 		const dueDate = nextDue(c.target, input.today);
 		if (dueDate === null || dueDate >= windowEnd) return undefined;
-		const due = budgetOf(c, monthOf(dueDate));
+		const overdue = dueDate < input.today;
+		const due = budgetOf(c, monthOf(overdue ? input.today : dueDate));
+		if (overdue && due.target?.needed === 0) return undefined;
 		return {
 			id: c.id,
 			name: c.name,
 			dueDate,
 			amount: c.target.amount,
+			...(overdue ? { overdue: true as const } : {}),
 			funded: due.available >= 0 && due.target?.needed === 0
 		};
 	};

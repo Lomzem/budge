@@ -105,6 +105,7 @@ function sampleArgs(ids: {
 		'heldAccounts:startingBalanceEvidence': { accountId },
 		'payees:lastCategory': { name: 'Corner Grocer' },
 		'payees:list': {},
+		'payees:get': { payeeId },
 		'payees:rename': { payeeId, name: 'Corner Market' },
 		'categories:list': {},
 		'categories:createGroup': { name: 'Bills' },
@@ -118,6 +119,7 @@ function sampleArgs(ids: {
 		'categories:remove': { categoryId, destinationId: categoryId },
 		'categories:removeGroup': { groupId },
 		'categories:setTarget': { categoryId, target: null },
+		'budget:fundTargets': { month: '2026-08', groupId },
 		'budget:month': { month: '2026-08', today: '2026-08-14' },
 		'budget:setAssigned': { month: '2026-08', categoryId, amount: 500 },
 		'budget:moveMoney': {

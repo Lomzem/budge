@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { startBudget, useOwnerEnv } from './test.helper';
+import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
 
@@ -95,10 +95,28 @@ test.each([1, 2, 3, 4, 5])(
 			if (action <= 1) {
 				live.push(await owner.mutation(api.transactions.create, entry()));
 			} else if (action === 2) {
-				await owner.mutation(api.transactions.update, {
-					transactionId: rand.pick(live),
-					...entry()
-				});
+				const transactionId = rand.pick(live);
+				const change = entry();
+				if (
+					'transferAccountId' in change &&
+					(await t.run((ctx) => ctx.db.get('transactions', transactionId)))?.split
+				) {
+					expect(
+						await publicErrorCode(
+							owner.mutation(api.transactions.update, { transactionId, ...change })
+						)
+					).toBe('INVALID_INPUT');
+					const { accountId, date, amount, payee, memo } = change;
+					await owner.mutation(api.transactions.update, {
+						transactionId,
+						accountId,
+						date,
+						amount,
+						payee,
+						memo
+					});
+				}
+				await owner.mutation(api.transactions.update, { transactionId, ...change });
 			} else {
 				const [transactionId] = live.splice(rand.int(live.length), 1);
 				if (transactionId) await owner.mutation(api.transactions.remove, { transactionId });

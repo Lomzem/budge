@@ -455,6 +455,8 @@ export const update = mutation({
 export const categorize = mutation({
 	args: {
 		transactionId: v.id('transactions'),
+		replaceTransfer: v.optional(v.boolean()),
+		expectedTransferAccountId: v.optional(v.id('accounts')),
 		choice: v.union(
 			v.object({ kind: v.literal('uncategorized') }),
 			v.object({
@@ -466,10 +468,22 @@ export const categorize = mutation({
 		)
 	},
 	returns: v.null(),
-	handler: async (ctx, { transactionId, choice }) => {
+	handler: async (ctx, { transactionId, choice, replaceTransfer, expectedTransferAccountId }) => {
 		await requireOwner(ctx);
-		const approve = choice.kind !== 'uncategorized';
-		await categorizeTransaction(ctx, await requireTransaction(ctx, transactionId), choice, approve);
+		const transaction = await requireTransaction(ctx, transactionId);
+		if (transaction.transferTransactionId !== undefined) {
+			const other = await requireTransaction(ctx, transaction.transferTransactionId);
+			const keeping = choice.kind === 'transfer' && choice.accountId === other.accountId;
+			if (
+				!keeping &&
+				(replaceTransfer !== true ||
+					(expectedTransferAccountId !== undefined &&
+						expectedTransferAccountId !== other.accountId))
+			) {
+				throw publicError('INVALID_INPUT', 'Confirm replacing the Transfer in the other Account.');
+			}
+		}
+		await categorizeTransaction(ctx, transaction, choice, choice.kind !== 'uncategorized');
 		return null;
 	}
 });

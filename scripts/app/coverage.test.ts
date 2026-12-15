@@ -75,7 +75,9 @@ const covers: Coverage = {
 const tests: Coverage = {
 	'accounts.test.ts': [accounts.rename, accounts.reorder],
 	'bankChanges.test.ts': [transactions.bankChangeCount],
+	'budget.test.ts': [budget.fundTargets],
 	'imports.test.ts': [imports.unmatch],
+	'payees.test.ts': [payees.get],
 	'plaidWebhook.test.ts': [bankConnections.connect, bankConnections.finishConnect],
 	'search.test.ts': [payees.rename],
 	'settings.test.ts': [settings.undoLaterCutover],

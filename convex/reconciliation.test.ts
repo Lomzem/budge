@@ -83,6 +83,27 @@ async function budgetToReconcile() {
 }
 
 describe('reconciling a Cash Account', () => {
+	test('a stale preview cannot create an adjustment or lock new spending', async () => {
+		const b = await budgetToReconcile();
+		const args = { accountId: b.checking, balance: 300000, date: '2026-08-31' };
+		await b.buy(b.checking, -1000);
+		expect(
+			await publicErrorCode(
+				b.owner.mutation(api.reconciliation.reconcile, { ...args, expectedClearedBalance: 300000 })
+			)
+		).toBe('INVALID_INPUT');
+		expect(await b.rows(b.checking)).toMatchObject([
+			{ amount: -1000, reconciled: false },
+			{ amount: 300000, reconciled: false }
+		]);
+		expect(
+			await b.owner.mutation(api.reconciliation.reconcile, {
+				...args,
+				expectedClearedBalance: 299000
+			})
+		).toBe(1000);
+	});
+
 	test('a matching balance locks the Cleared Transactions as Reconciled', async () => {
 		const b = await budgetToReconcile();
 		await b.buy(b.checking, -4_250);

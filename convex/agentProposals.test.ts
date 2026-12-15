@@ -1576,6 +1576,7 @@ describe('linking imported Transactions as a Transfer', () => {
 		};
 		const firstResult = await apply(t, proposal);
 		await owner.mutation(api.transactions.categorize, {
+			replaceTransfer: true,
 			transactionId: fromChecking,
 			choice: { kind: 'category', categoryId: categories.Groceries }
 		});
@@ -1812,6 +1813,7 @@ describe('linking imported Transactions as a Transfer', () => {
 			'recategorizes the Transfer',
 			({ owner, categories, fromChecking }) =>
 				owner.mutation(api.transactions.categorize, {
+					replaceTransfer: true,
 					transactionId: fromChecking,
 					choice: { kind: 'category', categoryId: categories.Groceries }
 				}),

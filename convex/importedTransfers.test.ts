@@ -264,7 +264,7 @@ test.each(['create-then-import', 'link-existing'] as const)(
 	}
 );
 
-test('linking a split import as the other side leaves no split lines behind', async () => {
+test('linking requires the owner to remove the imported split first and leaves no orphan lines', async () => {
 	const { owner, t, checking, savings, rows, importCsv } = await budgetWithTwoCashAccounts();
 	const everyday = await owner.mutation(api.categories.createGroup, { name: 'Everyday' });
 	const category = (name: string) =>
@@ -275,23 +275,30 @@ test('linking a split import as the other side leaves no split lines behind', as
 	const [fromChecking] = await rows(checking);
 	const [toSavings] = await rows(savings);
 	assert(fromChecking !== undefined && toSavings !== undefined, 'No import');
-	await owner.mutation(api.transactions.update, {
+	const edit = {
 		transactionId: toSavings._id,
 		accountId: savings,
 		date: toSavings.date,
 		amount: toSavings.amount,
 		payee: 'Sample Payee',
-		memo: '',
-		splits: [
-			{ categoryId: groceries, amount: 20_000, memo: '' },
-			{ categoryId: household, amount: 5_000, memo: '' }
-		]
-	});
+		memo: ''
+	};
+	const splits = [
+		{ categoryId: groceries, amount: 20_000, memo: 'Food' },
+		{ categoryId: household, amount: 5_000, memo: 'Supplies' }
+	];
+	await owner.mutation(api.transactions.update, { ...edit, splits });
+	const link = () =>
+		owner.mutation(api.transactions.update, {
+			...asTransfer(fromChecking, savings),
+			transferTransactionId: toSavings._id
+		});
+	expect(await publicErrorCode(link())).toBe('INVALID_INPUT');
+	expect(await rows(savings)).toMatchObject([{ _id: toSavings._id, splits, transfer: null }]);
+	expect(await rows(checking)).toMatchObject([{ _id: fromChecking._id, transfer: null }]);
 
-	await owner.mutation(api.transactions.update, {
-		...asTransfer(fromChecking, savings),
-		transferTransactionId: toSavings._id
-	});
+	await owner.mutation(api.transactions.update, edit);
+	await link();
 
 	expect(await rows(savings)).toMatchObject([
 		{ _id: toSavings._id, splits: null, transfer: { accountId: checking } }

@@ -1,17 +1,22 @@
 import { v } from 'convex/values';
 
+import { computeBudget } from '../src/lib/domain/budget';
 import { isIsoDate, isIsoMonth } from '../src/lib/domain/dates';
 import { mutation, query } from './_generated/server';
+import { MAX_ASSIGN_OPERATIONS } from './lib/agentLimits';
+import { planFunding } from './lib/assignMoney';
 import {
 	overspendingOf,
 	readBudget,
+	readBudgetInput,
 	readCategoryBudget,
 	requireAssignable,
 	requireBudgetMonth,
 	shortfallOf,
 	updateAssigned
 } from './lib/budget';
-import { requireCents } from './lib/input';
+import { requireCents, requireTodaySomewhere } from './lib/input';
+import { requireIsoDate } from './lib/settings';
 import { requireOwner } from './lib/owner';
 import { publicError } from './lib/publicError';
 import { targetValidator } from './lib/targets';
@@ -73,7 +78,8 @@ export const budgetMonth = v.object({
 			name: v.string(),
 			dueDate: v.string(),
 			amount: v.number(),
-			funded: v.boolean()
+			funded: v.boolean(),
+			overdue: v.optional(v.literal(true))
 		})
 	)
 });
@@ -158,5 +164,64 @@ export const assignNeeded = mutation({
 			await updateAssigned(ctx, args.month, args.categoryId, (assigned) => assigned + needed);
 		}
 		return needed;
+	}
+});
+
+export const fundTargets = mutation({
+	args: {
+		month: v.string(),
+		groupId: v.id('categoryGroups'),
+		today: v.optional(v.string()),
+		expectedTotalCents: v.optional(v.number()),
+		expectedTargets: v.optional(
+			v.array(v.object({ categoryId: v.id('categories'), needed: v.number() }))
+		)
+	},
+	returns: v.number(),
+	handler: async (
+		ctx,
+		{ month, groupId, today = serverToday(), expectedTotalCents, expectedTargets }
+	) => {
+		await requireOwner(ctx);
+		await requireBudgetMonth(ctx, month);
+		requireIsoDate(today);
+		requireTodaySomewhere(today, Date.now());
+		const inputs = await readBudgetInput(ctx, month, today);
+		const group = computeBudget(inputs).groups.find((row) => row.id === groupId);
+		if (!group) throw publicError('NOT_FOUND');
+		const targets = group.categories.flatMap(({ id, assigned, target }) =>
+			target !== null && target.needed > 0
+				? [{ categoryId: id, assigned, needed: target.needed }]
+				: []
+		);
+		if (targets.length > MAX_ASSIGN_OPERATIONS) {
+			throw publicError(
+				'INVALID_INPUT',
+				`Fund at most ${String(MAX_ASSIGN_OPERATIONS)} Targets at once.`
+			);
+		}
+		const total = targets.reduce((sum, row) => sum + row.needed, 0);
+		const preview = new Map(expectedTargets?.map((row) => [row.categoryId, row.needed]));
+		if (
+			(expectedTotalCents !== undefined && total !== expectedTotalCents) ||
+			(expectedTargets !== undefined &&
+				(expectedTargets.length !== targets.length ||
+					targets.some(({ categoryId, needed }) => preview.get(categoryId) !== needed)))
+		) {
+			throw publicError('INVALID_INPUT', 'Targets changed. Review the group and try again.');
+		}
+		if (total === 0) return 0;
+		const plan = planFunding(
+			inputs,
+			targets.map(({ categoryId, assigned, needed }) => ({
+				op: 'setAssigned',
+				categoryId,
+				amount: assigned + needed
+			}))
+		);
+		for (const [categoryId, amount] of plan.changedAssigned) {
+			await updateAssigned(ctx, month, categoryId, () => amount);
+		}
+		return total;
 	}
 });

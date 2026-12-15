@@ -180,6 +180,30 @@ describe('changing one side of a Transfer', () => {
 		return { ...backend, fromChecking, intoSavings: intoSavings._id };
 	}
 
+	test('inline categorization requires consent to remove the other side', async () => {
+		const { owner, fromChecking, rows, savings, wallet, intoSavings } = await transferred();
+		await owner.mutation(api.transactions.categorize, {
+			transactionId: fromChecking,
+			choice: { kind: 'transfer', accountId: savings }
+		});
+		const change = { transactionId: fromChecking, choice: { kind: 'uncategorized' } as const };
+		expect(await publicErrorCode(owner.mutation(api.transactions.categorize, change))).toBe(
+			'INVALID_INPUT'
+		);
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.categorize, {
+					...change,
+					replaceTransfer: true,
+					expectedTransferAccountId: wallet
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect(await rows(savings)).toMatchObject([{ _id: intoSavings, amount: 25_000 }]);
+		await owner.mutation(api.transactions.categorize, { ...change, replaceTransfer: true });
+		expect(await rows(savings)).toEqual([]);
+	});
+
 	test('editing the amount and date on one side changes the other', async () => {
 		const { owner, checking, savings, intoSavings, balances, rows } = await transferred();
 
@@ -325,6 +349,53 @@ describe('a Transfer and file imports', () => {
 		assert(intoSavings !== undefined, 'The Transfer has no Savings side.');
 		return { ...backend, fromChecking, intoSavings: intoSavings._id };
 	}
+
+	test('a split import cannot be offered or linked on either side of a transfer', async () => {
+		const { owner, checking, savings, rows, readyToAssignId } = await budgetWithThreeAccounts();
+		await owner.mutation(api.imports.commit, {
+			accountId: savings,
+			source: 'csv',
+			rows: [bankRow]
+		});
+		const [imported] = await rows(savings);
+		assert(imported);
+		const lookup = { transferAccountId: savings, date: toSavings.date, amount: toSavings.amount };
+		expect(await owner.query(api.transactions.transferCandidates, lookup)).toMatchObject([
+			{ _id: imported._id }
+		]);
+		const splits = [10000, 15000].map((amount) => ({
+			categoryId: readyToAssignId,
+			amount,
+			memo: 'Part'
+		}));
+		const edit = {
+			transactionId: imported._id,
+			accountId: savings,
+			date: bankRow.date,
+			amount: bankRow.amount,
+			payee: '',
+			memo: ''
+		};
+		await owner.mutation(api.transactions.update, { ...edit, splits });
+		expect(await owner.query(api.transactions.transferCandidates, lookup)).toEqual([]);
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.create, {
+					...toSavings,
+					accountId: checking,
+					transferAccountId: savings,
+					transferTransactionId: imported._id
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.update, { ...edit, transferAccountId: checking })
+			)
+		).toBe('INVALID_INPUT');
+		expect(await rows(savings)).toMatchObject([{ splits }]);
+		expect(await rows(checking)).toEqual([]);
+	});
 
 	test('an import Matches the other side, which stays linked and Unapproved', async () => {
 		const { owner, checking, savings, balances, rows } = await importedIntoSavings();

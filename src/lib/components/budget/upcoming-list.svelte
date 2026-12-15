@@ -67,7 +67,11 @@
 								</time>
 								<span class="min-w-0 flex-1">
 									<span class="block break-words underline underline-offset-4">{row.name}</span>
-									{#if short}<span class="block text-xs text-warning">Not funded</span>{/if}
+									{#if row.overdue}<span class="block text-xs text-warning">
+											Overdue
+										</span>{:else if short}<span class="block text-xs text-warning">
+											Not funded
+										</span>{/if}
 									{#if hidden.some((category) => category.id === row.id)}
 										<span class="block text-xs text-muted-foreground">Hidden</span>
 									{/if}

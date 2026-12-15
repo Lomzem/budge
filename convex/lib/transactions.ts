@@ -575,11 +575,7 @@ export async function transferCandidatesOf(
 				.lte('date', addDays(date, MATCH_WINDOW_DAYS))
 		);
 	for await (const transaction of nearby) {
-		if (
-			transaction.amount !== -amount ||
-			transaction.transferTransactionId !== undefined ||
-			transaction.kind !== undefined
-		) {
+		if (transaction.amount !== -amount || !isPlainUnlinked(transaction)) {
 			continue;
 		}
 		if (!(await hasBankRow(ctx, transaction._id))) continue;
@@ -594,8 +590,12 @@ interface Side {
 }
 
 async function writeTransfer(ctx: MutationCtx, first: Side, second: Side) {
-	for (const side of [first, second]) {
-		if (side.existing !== null) await takeOut(ctx, side.existing);
+	for (const { existing } of [first, second]) {
+		if (existing === null) continue;
+		if (existing.transferTransactionId === undefined && !isPlainUnlinked(existing)) {
+			throw publicError('INVALID_INPUT', 'A split or starting balance cannot become a Transfer.');
+		}
+		await takeOut(ctx, existing);
 	}
 	const firstId = first.existing?._id ?? (await ctx.db.insert('transactions', first.fields));
 	const secondFields = { ...second.fields, transferTransactionId: firstId };

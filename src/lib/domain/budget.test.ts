@@ -883,6 +883,25 @@ describe('the Upcoming list', () => {
 		});
 	}
 
+	test('keeps missed one-time targets first until funded, even when viewing another month', () => {
+		const targets = {
+			groceries: { kind: 'byDate', amount: 5000, firstDate: '2026-09-03' },
+			rent: { kind: 'monthly', mode: 'refill', amount: 50000, dueDay: 20 }
+		} as const;
+		const result = withTargets(targets);
+		expect(result.upcoming).toMatchObject([
+			{ id: 'groceries', dueDate: '2026-09-03', overdue: true, funded: false },
+			{ id: 'rent', dueDate: '2026-10-20' }
+		]);
+		expect(category(result, 'Groceries').target?.needed).toBe(5000);
+		expect(
+			withTargets(targets, {
+				month: '2026-09',
+				assignments: [{ month: '2026-10', categoryId: 'groceries', amount: 5000 }]
+			}).upcoming
+		).toMatchObject([{ id: 'rent' }]);
+	});
+
 	test('lists Targets due in the next 30 days, soonest first, funded or not', () => {
 		const result = withTargets(
 			{
@@ -944,6 +963,16 @@ describe('the Upcoming list', () => {
 			rent: pastInItsUnfinishedDueMonthAndNotRepeating
 		});
 
-		expect(result.upcoming).toMatchObject([{ id: 'groceries', dueDate: '2026-10-20' }]);
+		expect(result.upcoming).toEqual([
+			{
+				id: 'rent',
+				name: 'Rent',
+				amount: 5_000,
+				dueDate: '2026-10-01',
+				overdue: true,
+				funded: false
+			},
+			{ id: 'groceries', name: 'Groceries', amount: 5_000, dueDate: '2026-10-20', funded: false }
+		]);
 	});
 });
