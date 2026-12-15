@@ -109,10 +109,9 @@ describe('unlocking a Reconciled Transfer', () => {
 		}
 		const unlocked = await b.unlock();
 		assert(unlocked);
-		expect(await publicErrorOf(b.unlock())).toMatchObject({
-			code: 'INVALID_INPUT',
-			message: expect.stringMatching(/not Reconciled/i)
-		});
+		const repeated = await publicErrorOf(b.unlock());
+		expect(repeated?.code).toBe('INVALID_INPUT');
+		expect(repeated?.message).toMatch(/not Reconciled/i);
 		expect(await publicErrorCode(b.save(expectedTransfer.pairRevision, 'keep'))).toBe(
 			'INVALID_INPUT'
 		);
