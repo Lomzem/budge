@@ -175,6 +175,26 @@ test.each([
 	['no-ui-prose', '<p>Enter an amount.</p>', '<p>Enter an amount greater than zero.</p>'],
 	[
 		'no-ui-prose',
+		'<label>Amount</label><p>Enter an amount.</p>',
+		'<label>Amount</label><p>Enter an amount greater than zero.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<section>Choose an account to start.</section>',
+		'<section><button>Choose an account</button></section>'
+	],
+	[
+		'no-ui-prose',
+		'<aside>Choose an account before you start.</aside>',
+		'<aside role="alert">Choose an account before saving.</aside>'
+	],
+	[
+		'no-ui-prose',
+		'<h2>Budget</h2><p>Your positive balances at a glance</p>',
+		'<label>Amount</label><p>Enter a positive amount.</p>'
+	],
+	[
+		'no-ui-prose',
 		'<Card.Description>Monthly totals</Card.Description>',
 		'<p class="text-muted-foreground">Net balance {total}</p>'
 	],

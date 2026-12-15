@@ -12,12 +12,9 @@
 	]);
 </script>
 
-<dl class="grid grid-cols-3 gap-x-3 gap-y-1 tabular-nums">
+<dl aria-label="All history to merge" class="grid grid-cols-3 gap-x-3 gap-y-1 tabular-nums">
 	{#each rows as { label, count } (label)}
 		<dt class="col-span-2">{label}</dt>
 		<dd class="text-right">{typeof count === 'number' ? count : `${String(count.moreThan)}+`}</dd>
 	{/each}
 </dl>
-{#if rows.some(({ count }) => typeof count !== 'number')}
-	<p>All history moves to the selected Category.</p>
-{/if}

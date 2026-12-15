@@ -18,7 +18,6 @@ test('the merge preview marks only counts over 250 and confirms all history move
 		.replaceAll(/<[^>]*>/g, ' ')
 		.replaceAll(/\s+/g, ' ')
 		.trim();
-	expect(text).toBe(
-		'Transactions 250+ Split lines 250 Months with assignments 3 All history moves to the selected Category.'
-	);
+	expect(body).toContain('aria-label="All history to merge"');
+	expect(text).toBe('Transactions 250+ Split lines 250 Months with assignments 3');
 });
