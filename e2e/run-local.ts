@@ -66,15 +66,15 @@ async function main() {
 		}
 		const playwright = ['x', 'playwright', 'test'];
 		const reporter = '--reporter=./e2e/receipts.ts';
-		async function ready(worker: typeof first) {
+		async function ready(worker: typeof first, name: string, since: number) {
 			try {
 				const { url } = await worker.ready;
 				return { ...worker, url };
 			} finally {
-				phase('backend', setup);
+				phase(name, since);
 			}
 		}
-		const primary = ready(first);
+		const primary = ready(first, 'primary-backend', setup);
 		async function prepare() {
 			await finish<unknown>([
 				run('build', ['run', 'build']),
@@ -96,7 +96,12 @@ async function main() {
 			return { all, selected };
 		}
 		const journeys = await prepare();
-		const workers = startSecondary ? [primary, startSecondary().then(ready)] : [primary];
+		const workers = [primary];
+		if (startSecondary) {
+			phase('shared-setup', setup);
+			const since = performance.now();
+			workers.push(startSecondary().then((worker) => ready(worker, 'secondary-backend', since)));
+		}
 		const results = await finish(
 			workers.map(async (pending, index) => {
 				const worker = await pending;
