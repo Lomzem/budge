@@ -79,5 +79,6 @@
 	"transactions/select-categorize": 10750,
 	"transactions/select-categorize-late": 16600,
 	"transfers/import-link": 8700,
-	"transfers/pair": 6600
+	"transfers/pair": 6600,
+	"transfers/review-import": 8650
 }
