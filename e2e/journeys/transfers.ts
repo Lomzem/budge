@@ -209,6 +209,7 @@ export const transfers = {
 					await expect(confirm).toContainText('Checking balance change: +$31.17');
 					await confirm.getByRole('button', { name: 'Save' }).click();
 					await expect(dialog.getByRole('alert')).toContainText('Transfer changed');
+					await expect(dialog.locator(':focus')).toHaveCount(1);
 					await save.click();
 					await expect(confirm).toContainText('Checking balance change: +$41.17');
 					await confirm.getByRole('button', { name: 'Save' }).click();
