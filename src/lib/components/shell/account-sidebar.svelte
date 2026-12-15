@@ -27,7 +27,7 @@
 
 	const total = (list: Account[]) => list.reduce((sum, account) => sum + account.balance, 0);
 	const linkClass =
-		'flex min-h-9 items-center gap-3 rounded-md px-2.5 py-1.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current]:bg-sidebar-accent aria-[current]:font-bold aria-[current]:text-sidebar-accent-foreground';
+		'flex min-h-9 items-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current]:bg-sidebar-accent aria-[current]:font-bold aria-[current]:text-sidebar-accent-foreground';
 </script>
 
 <a
@@ -46,20 +46,23 @@
 					<a
 						href={resolve(section.href)}
 						aria-current={sectionCurrent(section, page.url.pathname)}
-						class={linkClass}
+						class={[linkClass, 'gap-1.5 px-1.5']}
 					>
 						<Icon aria-hidden="true" class="size-5 shrink-0 text-muted-foreground" />
-						<span class="flex-1">
-							{section.label}
-							{#if section.href === '/transactions' && changes && changes.count > 0}
-								<span class="block text-xs font-semibold text-warning tabular-nums">
-									{formatBankChangeCount(changes)}
-								</span>
-							{/if}
-						</span>
-						{#if section.href === '/transactions' && unapprovedCount > 0}
-							<span class="text-xs font-semibold tabular-nums">
-								{formatUnapprovedCount(unapprovedCount)}<span class="sr-only"> Unapproved</span>
+						<span class="flex-1">{section.label}</span>
+						{#if section.href === '/transactions'}
+							<span class="flex shrink-0 flex-col items-end text-xs/4 font-semibold tabular-nums">
+								{#if changes && changes.count > 0}
+									<span aria-hidden="true" class="text-warning">
+										{formatBankChangeCount(changes, 'short')}
+									</span>
+									<span class="sr-only">{formatBankChangeCount(changes)}</span>
+								{/if}
+								{#if unapprovedCount > 0}
+									<span>
+										{formatUnapprovedCount(unapprovedCount)}<span class="sr-only"> Unapproved</span>
+									</span>
+								{/if}
 							</span>
 						{:else if section.href === '/bank' && bank.needingYou > 0}
 							<span
@@ -106,7 +109,7 @@
 									<a
 										{href}
 										aria-current={href === page.url.pathname ? 'page' : undefined}
-										class={[linkClass, 'justify-between']}
+										class={[linkClass, 'justify-between gap-3 px-2.5 py-1.5']}
 									>
 										<span class="truncate">{account.name}</span>
 										<span

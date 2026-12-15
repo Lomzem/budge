@@ -2,7 +2,16 @@ import { expect, type Page } from '@playwright/test';
 
 import { localToday } from '../../src/lib/domain/dates';
 import { holdResponseTo } from '../heldResponse';
-import { centsIn, choose, chooseBankFile, openAccount, type Journey } from './journey';
+import {
+	centsIn,
+	choose,
+	chooseBankFile,
+	expectClearOf,
+	expectNothingPastTheRightEdge,
+	openAccount,
+	reloadOnceSaved,
+	type Journey
+} from './journey';
 
 function inventedCapitalOneCheckingAndSavingsCsv(description: string, amount: string) {
 	const [year, month, day] = localToday().split('-');
@@ -19,6 +28,78 @@ async function chooseFile(page: Page, csv: string) {
 }
 
 export const imports = {
+	'decline-match': {
+		title: 'at 320 px a unique Match can be declined and the saved import reviewed separately',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			const manual = 'Sample Market delivery';
+			const bankText = 'SAMPLE BIKE WORKSHOP 12345678901234567890';
+			const dialog = page.getByRole('dialog', { name: 'Import a bank file' });
+			const balance = () => centsIn(page.getByTestId('account-balance'));
+			const before = await step('enter the only Savings outflow for $23.45', async () => {
+				await page.goto('/');
+				await openAccount(page, 'Savings');
+				const before = await balance();
+				await page.getByRole('button', { name: 'Add Transaction' }).click();
+				const add = page.getByRole('dialog', { name: 'Add Transaction' });
+				await add.getByLabel('Payee').fill(manual);
+				await add.getByLabel('Amount').fill('23.45');
+				await add.getByRole('button', { name: 'Save', exact: true }).click();
+				await expect(add).toBeHidden();
+				await expect.poll(balance).toBe(before - 2345);
+				return before;
+			});
+
+			await step('read the bank text, amount and proposed Match, then add as new', async () => {
+				await page.getByRole('button', { name: 'Import file' }).click();
+				await page.setViewportSize({ width: 320, height: 640 });
+				await chooseBankFile(
+					page,
+					'savings.csv',
+					inventedCapitalOneCheckingAndSavingsCsv(bankText, '23.45')
+				);
+				await expect(dialog.getByRole('status')).toHaveText(/^0 new Transactions, 1 Match,/);
+				const preview = dialog.getByRole('region', { name: 'Preview' });
+				const picker = preview.getByRole('combobox', { name: 'Match with' });
+				await expect(picker).toContainText(manual);
+				const text = preview.getByText(bankText, { exact: true });
+				const amount = preview.getByText('−$23.45', { exact: true });
+				const submit = dialog.getByRole('button', { name: 'Import 1 row' });
+				await picker.scrollIntoViewIfNeeded();
+				await expectClearOf(text, amount, picker, submit);
+				await expectClearOf(amount, picker, submit);
+				await expectClearOf(picker, submit);
+				await expectNothingPastTheRightEdge(page);
+				await choose(picker, 'None, add as new');
+				await expect(picker).toHaveText('None, add as new');
+				await expect(dialog.getByRole('status')).toHaveText(/^1 new Transaction, 0 Matches,/);
+				await submit.click();
+				await expect(dialog).toBeHidden();
+			});
+
+			await step('review only the new row and find both outflows after reload', async () => {
+				await expect(
+					page.getByRole('status').filter({ hasText: '1 added, 0 matched, 0 skipped' })
+				).toBeVisible();
+				const openReview = page.getByRole('button', { name: 'Review imported Transactions' });
+				await openReview.click();
+				const review = page.getByRole('dialog', { name: 'Imported Transactions in Savings' });
+				const saved = review.getByRole('listitem');
+				await expect(saved).toHaveCount(1);
+				await expect(saved).toContainText(bankText);
+				await expect(saved).toContainText('−$23.45');
+				await expectNothingPastTheRightEdge(page);
+				await page.keyboard.press('Escape');
+				await expect(openReview).toBeFocused();
+				await reloadOnceSaved(page);
+				await expect(page.getByRole('button', { name: /^Sample Market delivery,/ })).toBeVisible();
+				await expect(
+					page.getByRole('button', { name: /^SAMPLE BIKE WORKSHOP .*?, Unapproved/ })
+				).toBeVisible();
+				await expect.poll(balance).toBe(before - 4690);
+			});
+		}
+	},
 	twin: {
 		title:
 			'a relabelled re-import of an imported row asks by its own label whether it is already here',

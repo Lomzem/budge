@@ -148,6 +148,7 @@
 	let removing = $state(false);
 	let restoring = $state<Id<'connectionAccounts'> | null>(null);
 	let menuButton: HTMLButtonElement | null = $state(null);
+	let menuOpen = $state(false);
 
 	async function stopSyncing(feed: Feed) {
 		await run('Stop syncing', null, () => bank.stopSyncing(feed));
@@ -212,7 +213,7 @@
 			<h3 id="connection-{connection._id}" class="min-w-0 flex-1 text-lg font-bold break-words">
 				{connection.name}
 			</h3>
-			<DropdownMenu.Root>
+			<DropdownMenu.Root bind:open={menuOpen}>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
 						<Button
@@ -228,7 +229,10 @@
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content align="end">
 					{#if reconnectInMenu}
-						<DropdownMenu.Item disabled={reconnectBlocked} onSelect={() => void reconnect()}>
+						<DropdownMenu.Item
+							disabled={menuOpen && reconnectBlocked}
+							onSelect={() => void reconnect()}
+						>
 							Reconnect
 						</DropdownMenu.Item>
 					{/if}

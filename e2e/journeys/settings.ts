@@ -113,6 +113,8 @@ export const settings = {
 				);
 				await expect(importing.getByRole('status')).toHaveText(/^1 new Transaction, 0 Matches/);
 				await expect(importing.getByText('SAMPLE E2E BEFORE START')).toHaveCount(0);
+				await importing.getByText('1 file row excluded', { exact: true }).click();
+				await expect(importing.getByText('1 before cutover', { exact: true })).toBeVisible();
 				await importing.getByRole('button', { name: 'Import 1 row' }).click();
 				await expect(importing).toBeHidden();
 				await expect(

@@ -137,6 +137,39 @@ export const shell = {
 			);
 		}
 	},
+	'bank-count': {
+		title: 'bank changes appear beside Transactions without moving the sidebar links',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			const changes = await withholdQueryResult(page, 'transactions:bankChangeCount');
+			const sidebar = page.getByRole('navigation', { name: 'Sections and Accounts' });
+			const links = SECTIONS.map((name) =>
+				sidebar.getByRole('link', { name: new RegExp(`^${name}`) })
+			);
+			const positions = () => Promise.all(links.map((link) => link.boundingBox()));
+			const before = await step('open Bank before the count arrives', async () => {
+				await page.goto('/bank');
+				await changes.received(0);
+				await expect(
+					sidebar.getByRole('link', { name: 'Transactions', exact: true })
+				).toBeVisible();
+				return positions();
+			});
+
+			await step('show both counts and keep each link in place', async () => {
+				changes.release();
+				const name = /^Transactions 3 bank changes \d+ Unapproved$/;
+				await expect(
+					sidebar.getByRole('link', { name }).getByText('3 changes', { exact: true })
+				).toBeVisible();
+				expect(await positions()).toEqual(before);
+				await page.setViewportSize({ width: 320, height: 640 });
+				const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
+				await expect(tabs.getByRole('link', { name })).toBeVisible();
+				await expectNothingPastTheRightEdge(page);
+			});
+		}
+	},
 	'cold-start': {
 		title:
 			'a Section opened before the shared data loads waits in the shell, then opens with no Loading… of its own',
