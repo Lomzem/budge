@@ -91,15 +91,36 @@ export const attrTexts = (attribute, bindings) =>
 	attribute && attribute.value !== true
 		? join([attribute.value].flat().map((v) => variants(v, bindings)))
 		: [];
-function condition(node, decide) {
-	if (node?.type === 'Literal') return Boolean(node.value);
-	if (node?.type === 'Identifier') return decide(node.name);
+function operand(node) {
+	if (node?.type === 'Identifier') return node.name;
+	if (node?.type === 'Literal' && !node.regex && !node.bigint) return JSON.stringify(node.value);
 	if (node?.type === 'MemberExpression' && !node.computed && node.object.type === 'Identifier')
-		return decide(node.object.name + '.' + node.property.name);
-	if (node?.operator === '!') {
+		return node.object.name + (node.optional ? '?.' : '.') + node.property.name;
+}
+function equality(node, decide) {
+	if (!['===', '!==', '==', '!='].includes(node.operator)) return;
+	const left = operand(node.left);
+	const right = operand(node.right);
+	if (left === undefined || right === undefined) return;
+	const equal = decide(left + node.operator.replace('!', '=') + right);
+	if (equal !== undefined) return node.operator.startsWith('!') ? !equal : equal;
+}
+function condition(node, decide) {
+	if (!node) return;
+	if (node.type === 'Literal') return Boolean(node.value);
+	if (node.type === 'BinaryExpression') return equality(node, decide);
+	if (node.type === 'LogicalExpression' && ['&&', '||'].includes(node.operator)) {
+		const left = condition(node.left, decide);
+		const right = condition(node.right, decide);
+		if (left === undefined || right === undefined) return;
+		return node.operator === '&&' ? left && right : left || right;
+	}
+	if (node.operator === '!') {
 		const value = condition(node.argument, decide);
 		if (value !== undefined) return !value;
 	}
+	const key = operand(node);
+	if (key !== undefined) return decide(key);
 }
 export function classes(node, bindings) {
 	const directives = node.attributes.filter((a) => a.type === 'ClassDirective');

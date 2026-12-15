@@ -66,6 +66,21 @@ test.each([
 		'<span title={value}>{value}</span>',
 		'<span title={value}>{label}</span>'
 	],
+	[
+		'no-redundant-title',
+		'<button title={row.mode === "open" ? "Hide" : "Show"}>{row.mode === "open" ? "Hide" : "Show"}</button>',
+		'<button title={row.mode === "open" ? "Hide" : "Show"}>{row.mode === "open" ? "Show" : "Hide"}</button>'
+	],
+	[
+		'no-redundant-title',
+		'<button title={mode === "open" ? "Hide" : "Show"}>{#if mode !== "open"}Show{:else}Hide{/if}</button>',
+		'<button title={mode === "open" ? "Hide" : "Show"}>{#if mode !== "open"}Hide{:else}Show{/if}</button>'
+	],
+	[
+		'no-redundant-title',
+		'<button title={ready && row.open ? "Hide" : "Show"}>{!ready || !row.open ? "Show" : "Hide"}</button>',
+		'<button title={ready && row.open ? "Hide" : "Show"}>{!ready || !row.open ? "Hide" : "Show"}</button>'
+	],
 	['no-redundant-title', '<button title="XML">XML</button>', '<button title="XML">CSV</button>'],
 	[
 		'no-redundant-title',
@@ -192,6 +207,21 @@ test.each([
 		'no-ui-prose',
 		'<p>Choose between accounts and categories to continue.</p>',
 		'<p>Enter an amount between $1 and $10.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<p>Choose between {firstAccount} and {secondAccount}.</p>',
+		'<p>Enter between {formatCents(min)} and {formatCents(max)}.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<p>Review your budget before the due date.</p>',
+		'<p>Enter a date before the due date.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<p>Add a memo before the import date.</p>',
+		'<p>Pick a date after the import date.</p>'
 	],
 	[
 		'no-ui-prose',

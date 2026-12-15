@@ -23,14 +23,15 @@ const subtitle =
 	/\b(?:your|you|how|where|what|overview of|breakdown of|summary of|at a glance|in one place|over time|shows?|helps?|lets?)\b/i;
 const limit =
 	/\b(?:at most|at least|up to|(?:more|less|greater|fewer) than)\b|^(?:Enter |Type |Choose |Select )?(?:an? )?(?:positive|negative|nonzero) \w+[.!]?$/i;
-const range =
-	/\b(?:between|before|after) (?:[−+-]?(?:[$£€](?:\d|X\b)|\d)|(?:today|tomorrow|yesterday|(?:the|your) (?:[\w-]+ ){0,2}date)\b)/i;
+const range = /\b(?:between|before|after) [−+-]?(?:[$£€](?:\d|X\b)|\d)/i;
+const dateLimit =
+	/\bdate (?:between|before|after) (?:today|tomorrow|yesterday|(?:the|your) (?:[\w-]+ ){0,2}date)\b/i;
 const dynamicRange =
-	/\b(?:amount|date|balance|day|time|number|value|rate|quantity) (?:between|before|after) X\b|\bbetween X and X (?:days?|months?|years?|transactions?|characters?)\b/i;
+	/\b(?:amount|date|balance|day|time|number|value|rate|quantity) (?:between|before|after) X\b|^Enter between X and X[.!]?$|\bbetween X and X (?:days?|months?|years?|transactions?|characters?)\b/i;
 const consequence = /^(?:Only some |Not all |(?:You |\w+ )?(?:must|cannot|can't|couldn't) )/i;
 const sentence = /[\p{L}\d][.!?]["”’')\]]?(?=\s|$)/u;
 function constraint(text) {
-	return limit.test(text) || range.test(text) || dynamicRange.test(text);
+	return limit.test(text) || dateLimit.test(text) || range.test(text) || dynamicRange.test(text);
 }
 function guidance(text, secondary) {
 	if (action.test(text) || interaction.test(text))
