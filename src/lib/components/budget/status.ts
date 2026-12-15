@@ -9,7 +9,7 @@ export type TargetDefinition = TargetProgress['definition'];
 export function availableStatus(
 	category: Pick<CategoryBudget, 'status' | 'available' | 'target' | 'payment'>
 ):
-	| { class: 'text-funded'; text?: never }
+	| { class: 'text-funded' | 'text-warning'; text?: never }
 	| { class: 'text-destructive' | 'text-warning'; text: string }
 	| undefined {
 	if (category.status === 'overspent')
@@ -18,34 +18,10 @@ export function availableStatus(
 			class: 'text-destructive'
 		};
 	const uncovered = category.payment?.uncovered ?? 0;
-	if (uncovered > 0) return { text: uncoveredNote(uncovered), class: 'text-warning' };
-	switch (category.status) {
-		case 'underfunded':
-			return {
-				text: `${formatCents(category.target?.needed ?? 0)} more needed`,
-				class: 'text-warning'
-			};
-		case 'funded':
-			return { class: 'text-funded' };
-		case 'empty':
-			return undefined;
-	}
-}
-
-function uncoveredNote(cents: number) {
-	return `${formatCents(cents)} of card debt not yet covered`;
-}
-
-export function waitingNotes(category: Pick<CategoryBudget, 'payment'>): string[] {
-	return (category.payment?.waitingOn ?? []).map(
-		(w) => `${formatCents(w.amount)} waiting on ${w.name}`
-	);
-}
-
-export function paymentNotes(category: Pick<CategoryBudget, 'payment'>): string[] {
-	const uncovered = category.payment?.uncovered ?? 0;
-	const notes = waitingNotes(category);
-	return uncovered > 0 ? [...notes, uncoveredNote(uncovered)] : notes;
+	if (uncovered > 0) return { text: 'Unfunded debt', class: 'text-warning' };
+	if (category.payment?.waitingOn.length || category.status === 'underfunded')
+		return { class: 'text-warning' };
+	return category.status === 'funded' ? { class: 'text-funded' } : undefined;
 }
 
 export function describeTarget(target: TargetProgress): string {
@@ -55,7 +31,7 @@ export function describeTarget(target: TargetProgress): string {
 		const what = definition.mode === 'refill' ? `Refill to ${amount} monthly` : `${amount} monthly`;
 		return definition.dueDay === undefined ? what : `${what}, due ${ordinal(definition.dueDay)}`;
 	}
-	const by = `${amount} by ${formatDate(target.dueDate ?? definition.firstDate)}`;
+	const by = `Goal: ${amount} by ${formatDate(target.dueDate ?? definition.firstDate)}`;
 	const every = definition.everyMonths;
 	if (every === undefined) return by;
 	return every === 1 ? `${by}, monthly` : `${by}, every ${String(every)} months`;

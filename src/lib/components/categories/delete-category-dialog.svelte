@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { useMutation } from 'convex-svelte';
+	import { useMutation, useQuery } from 'convex-svelte';
 
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
@@ -26,6 +26,9 @@
 		focusAfterDelete: FocusDestination;
 	} = $props();
 
+	const preview = useQuery(api.categories.mergePreview, () =>
+		open && category ? { categoryId: category.id } : 'skip'
+	);
 	const remove = useMutation(api.categories.remove);
 
 	const dialog = new DialogSession();
@@ -51,6 +54,7 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
+		if (!preview.data || dialog.pending('save')) return;
 		const destination = choices
 			.flatMap((group) => group.categories)
 			.find((c) => c._id === destinationId);
@@ -65,7 +69,7 @@
 		if (removed.ok) {
 			deleted = true;
 			open = false;
-		} else error = removed.error?.message ?? "Budge couldn't delete the Category. Try again.";
+		} else error = removed.error?.message ?? "Budge couldn't merge the Category. Try again.";
 	}
 
 	const afterDelete: FocusReturn = {
@@ -76,25 +80,44 @@
 	};
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content returnFocus={afterDelete}>
+<Dialog.Root
+	bind:open={
+		() => open,
+		(next) => {
+			if (!dialog.pending('save')) open = next;
+		}
+	}
+>
+	<Dialog.Content returnFocus={afterDelete} showCloseButton={!dialog.pending('save')}>
 		<Dialog.Header>
-			<Dialog.Title>Delete {category?.name ?? 'Category'}</Dialog.Title>
-			<Dialog.Description>
-				Its Transactions and Assigned amounts move to the Category you pick, permanently.
-			</Dialog.Description>
-		</Dialog.Header>
-		{#if choices.length === 0}
-			<p class="text-sm text-muted-foreground">
-				Add another Category first, to take over this one's history.
+			<Dialog.Title>Merge {category?.name ?? 'Category'}</Dialog.Title>
+			<p class="break-words text-destructive">
+				Permanently deletes {category?.name}{preview.data?.removesTarget ? ' and its Target' : ''}.
 			</p>
+		</Dialog.Header>
+		{#if preview.error}
+			<p role="alert" class="text-destructive">Couldn't load history. Reopen Merge to retry.</p>
+		{:else if !preview.data}
+			<p role="status">Loading history…</p>
+		{:else if choices.length === 0}
+			<p role="alert">Add another Category first.</p>
 		{:else}
 			<form class="flex flex-col gap-4" onsubmit={submit}>
+				<dl class="grid grid-cols-3 gap-x-3 gap-y-1 tabular-nums">
+					<dt class="col-span-2">Transactions</dt>
+					<dd class="text-right">{preview.data.transactions}</dd>
+					<dt class="col-span-2">Split lines</dt>
+					<dd class="text-right">{preview.data.splitLines}</dd>
+					<dt class="col-span-2">Months with assignments</dt>
+					<dd class="text-right">{preview.data.assignedMonths}</dd>
+				</dl>
 				<div class="flex flex-col gap-2">
-					<Label for="delete-category-destination">Move its history to</Label>
+					<Label for="delete-category-destination">Merge history into</Label>
 					<SelectField
 						id="delete-category-destination"
 						required
+						wrap
+						disabled={dialog.pending('save')}
 						bind:value={destinationId}
 						placeholder="Pick a Category"
 						choices={choices.map((group) => ({
@@ -105,7 +128,7 @@
 				</div>
 				<Dialog.Footer {error}>
 					<Button type="submit" variant="destructive" disabled={dialog.pending('save')}>
-						Delete Category
+						Merge Categories
 					</Button>
 				</Dialog.Footer>
 			</form>

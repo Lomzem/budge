@@ -23,9 +23,11 @@
 	import { keepRefusalInView } from '$lib/refusalInView';
 	import { clickedTheRow } from '$lib/rowClick';
 
+	import ActivityLink from './activity-link.svelte';
+	import FundTargetsDialog from './fund-targets-dialog.svelte';
 	import AssignNeededButton from './assign-needed-button.svelte';
 	import AssignedInput from './assigned-input.svelte';
-	import { availableStatus, waitingNotes } from './status';
+	import { availableStatus } from './status';
 	import TargetBar from './target-bar.svelte';
 
 	type Group = BudgetView['groups'][number];
@@ -37,6 +39,7 @@
 		selectedId,
 		collapsed,
 		onselect,
+		onwaiting,
 		ontoggle,
 		onadd
 	}: {
@@ -47,6 +50,7 @@
 
 		collapsed: ReadonlySet<Id<'categoryGroups'>>;
 
+		onwaiting: (id: Id<'categories'>) => void;
 		onselect: (id: Id<'categories'>) => void;
 
 		ontoggle: (id: Id<'categoryGroups'>) => void;
@@ -66,6 +70,8 @@
 	let besideTheDeleted: string[] = [];
 	let deleteCategoryOpen = $state(false);
 	let deleteCategoryDialog: { reset: () => void } | undefined = $state();
+
+	let funding: { review: (group: Group) => void } | undefined = $state();
 
 	let deletingGroup: ManagedGroup | undefined = $state();
 	let deleteGroupOpen = $state(false);
@@ -100,7 +106,7 @@
 	}
 
 	function focusName(id: Id<'categories'>) {
-		focusVisible(`[data-category-id="${id}"]`);
+		if (document.activeElement === document.body) focusVisible(`[data-category-id="${id}"]`);
 	}
 
 	async function focusAfterRename(selector: string) {
@@ -149,6 +155,14 @@
 		const above = movable[at - 1];
 		const below = movable[at + 1];
 		return [
+			{
+				kind: 'item',
+				label: 'Fund targets…',
+				disabled: !group.categories.some(
+					(category) => category.target && category.target.needed > 0
+				),
+				run: () => funding?.review(group)
+			},
 			{
 				kind: 'item',
 				label: 'Add Category',
@@ -251,45 +265,89 @@
 	}
 </script>
 
-{#snippet name(category: CategoryBudget)}
+{#snippet name(category: CategoryBudget, group: Group)}
 	{@const status = availableStatus(category)}
 	{@const selected = category.id === selectedId}
 	{@const needed = neededOf(category)}
 	{@const nameEditing = editing(category.id)}
-	<InlineName
-		name={category.name}
-		label="Category name"
-		bind:editing={nameEditing.current}
-		onsave={(next: string) => actions.rename(category.id, next)}
-		onleave={() => {
-			void focusAfterRename(`[data-category-id="${category.id}"]`);
-		}}
-	>
-		{#snippet children(shown: string)}
-			<button
-				type="button"
-				class="block w-full rounded-sm text-left font-medium break-words whitespace-normal underline-offset-4 hover:underline xs:pl-3 pointer-coarse:py-2"
-				aria-expanded={selected}
-				aria-controls={selected ? 'category-inspector' : undefined}
-				data-category-id={category.id}
-				onclick={() => {
-					onselect(category.id);
+	<div class="flex items-center">
+		<div class="min-w-0 flex-1">
+			<InlineName
+				name={category.name}
+				label="Category name"
+				bind:editing={nameEditing.current}
+				onsave={(next: string) => actions.rename(category.id, next)}
+				onleave={() => {
+					void focusAfterRename(`[data-category-id="${category.id}"]`);
 				}}
 			>
-				{shown}
-			</button>
-		{/snippet}
-	</InlineName>
+				{#snippet children(shown: string)}
+					<button
+						type="button"
+						class="block w-full rounded-sm text-left font-medium break-words whitespace-normal underline-offset-4 hover:underline active:bg-pressed xs:pl-3 pointer-coarse:min-h-11"
+						aria-label={category.payment ? shown : undefined}
+						aria-describedby={category.payment?.waitingOn.length
+							? `waiting-${category.id}`
+							: undefined}
+						aria-expanded={selected}
+						aria-controls={selected ? 'category-inspector' : undefined}
+						data-category-id={category.id}
+						onclick={() => {
+							onselect(category.id);
+						}}
+					>
+						{#if category.payment?.waitingOn.length}
+							<span class="flex flex-wrap items-baseline justify-between gap-x-1">
+								<span class="min-w-0 break-words">{shown}</span>
+								<span
+									id="waiting-{category.id}"
+									class="text-xs text-warning tabular-nums sm:hidden"
+								>
+									Waiting {formatCents(
+										category.payment.waitingOn.reduce((sum, item) => sum + item.amount, 0)
+									)}
+								</span>
+							</span>
+						{:else}
+							{shown}
+						{/if}
+						{#if category.payment && status?.text}
+							<span class="block text-xs font-normal {status.class}">{status.text}</span>
+						{/if}
+					</button>
+				{/snippet}
+			</InlineName>
+		</div>
+		{#if group.kind === 'normal' && !nameEditing.current}
+			<DropdownMenu.Root onOpenChange={tracksMenu(category.id)}>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button
+							variant="ghost"
+							size="icon-xs"
+							aria-label="Row actions for {category.name}"
+							{...props}
+						>
+							<EllipsisIcon aria-hidden="true" />
+						</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(category.id)}>
+					<MenuEntries menu="dropdown" entries={categoryEntries(category, group)} />
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+		{/if}
+	</div>
 	{#if category.target}
 		<div class="mt-1 xs:pl-3">
-			<TargetBar progress={category.target.progress} label="{category.name} Target" />
+			<TargetBar target={category.target} name={category.name} />
 		</div>
 	{/if}
-	{#if status?.text}
+	{#if status?.text && !category.payment}
 		<span class="block text-xs whitespace-normal xs:pl-3 {status.class}">{status.text}</span>
 	{/if}
 	{#if needed > 0}
-		<div class="mt-1 xs:pl-3">
+		<div class="mt-1 max-sm:mt-0 xs:pl-3 pointer-coarse:*:min-h-11">
 			<AssignNeededButton
 				categoryId={category.id}
 				{needed}
@@ -302,9 +360,20 @@
 			/>
 		</div>
 	{/if}
-	{#each waitingNotes(category) as note (note)}
-		<span class="hidden pl-3 text-xs whitespace-normal text-muted-foreground sm:block">{note}</span>
-	{/each}
+	{#if category.payment?.waitingOn.length}
+		{#each category.payment.waitingOn as item (item.id)}
+			<button
+				type="button"
+				class="hidden w-full items-center justify-between gap-x-1 rounded-sm pl-3 text-left text-xs whitespace-normal text-warning underline-offset-4 hover:underline sm:flex pointer-coarse:min-h-11"
+				onclick={() => {
+					onwaiting(item.id);
+				}}
+			>
+				<span class="min-w-0 break-words">Waiting on {item.name}</span>
+				<span class="tabular-nums">{formatCents(item.amount)}</span>
+			</button>
+		{/each}
+	{/if}
 	{#if actions.failure?.id === category.id}
 		<p role="alert" class="text-xs text-destructive xs:pl-3" {@attach keepRefusalInView}>
 			{actions.failure.message}
@@ -313,7 +382,7 @@
 {/snippet}
 
 {#snippet stackedAvailable(cents: number, tone: string)}
-	<span class="mt-1 block text-xs font-medium tabular-nums @md:hidden {tone}">
+	<span class="block text-xs font-medium tabular-nums max-sm:leading-4 @md:hidden {tone}">
 		<span class="sr-only">Available </span>{formatCents(cents)}
 	</span>
 {/snippet}
@@ -334,7 +403,7 @@
 			{#snippet children(shown: string)}
 				<button
 					type="button"
-					class="flex min-w-0 flex-1 items-start gap-1 rounded-sm text-left text-foreground pointer-coarse:py-2"
+					class="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left text-foreground active:bg-pressed pointer-coarse:min-h-11"
 					aria-expanded={!shut}
 					data-group-id={group.id}
 					onclick={() => {
@@ -349,7 +418,11 @@
 						]}
 					/>
 					<span class="min-w-0">
-						<span class="block text-sm font-semibold break-words whitespace-normal">{shown}</span>
+						<span
+							class="block text-sm font-semibold break-words whitespace-normal max-sm:leading-5"
+						>
+							{shown}
+						</span>
 						{#if shut && overspent > 0}
 							<span class="block text-xs font-medium whitespace-normal text-destructive">
 								{overspent} overspent
@@ -396,7 +469,9 @@
 	</Table.Cell>
 {/snippet}
 
-<div class="@container">
+<div
+	class="@container max-sm:-mx-2 max-sm:[&_tbody_td]:py-0 max-sm:[&_tbody_th]:py-0 max-sm:[&_thead_th]:h-9 max-sm:[&_thead_th]:pb-1 max-sm:[&_thead_th]:leading-4"
+>
 	<Table.Root layout="fixed">
 		<Table.Header>
 			<Table.Row>
@@ -458,21 +533,23 @@
 											onselect(category.id);
 										})}
 									>
-										<Table.Cell>{@render name(category)}</Table.Cell>
+										<Table.Cell>{@render name(category, group)}</Table.Cell>
 										<Table.Cell align="end">
-											{#key month}
-												<AssignedInput
-													quiet
-													{month}
-													categoryId={category.id}
-													amount={category.assigned}
-													label="Assigned for {category.name}"
-												/>
-											{/key}
+											<div class="-mr-2 sm:-mr-3">
+												{#key month}
+													<AssignedInput
+														quiet
+														{month}
+														categoryId={category.id}
+														amount={category.assigned}
+														label="Assigned for {category.name}"
+													/>
+												{/key}
+											</div>
 											{@render stackedAvailable(category.available, status?.class ?? '')}
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="xl">
-											{formatCents(category.activity)}
+											<ActivityLink {category} {month} />
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="md">
 											<span class={['font-medium', status?.class]}>
@@ -498,6 +575,7 @@
 	</Table.Root>
 </div>
 
+<FundTargetsDialog bind:this={funding} />
 <DeleteCategoryDialog
 	bind:this={deleteCategoryDialog}
 	bind:open={deleteCategoryOpen}

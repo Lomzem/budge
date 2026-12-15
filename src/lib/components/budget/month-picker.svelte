@@ -78,7 +78,9 @@
 		variant="inline"
 		aria-label="{formatMonth(budget.month)}, choose a month"
 	>
-		<span>{formatMonth(budget.month)}</span>
+		<span class="inline-flex items-center pointer-coarse:min-h-11">
+			{formatMonth(budget.month)}
+		</span>
 		<ChevronDownIcon aria-hidden="true" class="size-4 text-muted-foreground" />
 	</Popover.Trigger>
 	<Popover.Content

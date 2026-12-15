@@ -121,7 +121,7 @@
 	);
 
 	const wide = new MediaQuery('(min-width: 1024px)');
-	type SelectionSource = 'category' | 'overspent' | 'upcoming';
+	type SelectionSource = 'category' | 'overspent' | 'upcoming' | 'hidden' | 'waiting';
 	let selection = $state<{
 		id: Id<'categories'>;
 		source: SelectionSource;
@@ -248,13 +248,23 @@
 				: {
 						id,
 						source,
-						hidden: source !== 'category' && (view?.hidden.some((c) => c.id === id) ?? false)
+						hidden: view?.hidden.some((c) => c.id === id) ?? false
 					};
 		if (selectedId !== null) expandGroupOf(selectedId);
-		if (selectedId !== null && wide.current) {
-			await tick();
-			document.getElementById('category-inspector')?.focus({ preventScroll: true });
-		}
+		if (selectedId !== null && (wide.current || source === 'waiting')) await focusInspector(id);
+	}
+
+	async function focusInspector(id: Id<'categories'>, edit = false) {
+		await tick();
+		if (selectedId !== id) return;
+		const inspector = document.getElementById('category-inspector');
+		if (!inspector) return;
+		inspector
+			.closest('[data-slot="dialog-body"], [data-slot="scroll-area-viewport"]')
+			?.scrollTo({ top: 0 });
+		const input = edit ? inspector.querySelector<HTMLInputElement>('input[data-assigned]') : null;
+		(input ?? inspector).focus({ preventScroll: true });
+		if (wide.current) inspector.firstElementChild?.scrollIntoView({ block: 'nearest' });
 	}
 
 	function openUpcoming(row: BudgetView['upcoming'][number]) {
@@ -294,14 +304,7 @@
 	async function stepTo(id: Id<'categories'>) {
 		selection = { id, source: 'category', hidden: false };
 		expandGroupOf(id);
-		await tick();
-		document
-			.getElementById('category-inspector')
-			?.closest('[data-slot="dialog-body"]')
-			?.scrollTo({ top: 0 });
-		document
-			.querySelector<HTMLInputElement>('#category-inspector input[data-assigned]')
-			?.focus({ preventScroll: true });
+		await focusInspector(id, !wide.current);
 	}
 
 	function leaveEscapeInsideTheInspectorToIt(event: KeyboardEvent) {
@@ -320,7 +323,8 @@
 		);
 		const source = firstVisible([
 			...(openedFrom === 'upcoming' ? [`[data-upcoming-category-id="${id}"]`] : []),
-			...(openedFrom === 'overspent' ? ['[data-overspent-action]'] : [])
+			...(openedFrom === 'overspent' ? ['[data-overspent-action]'] : []),
+			`[data-hidden-category-id="${id}"]`
 		]);
 		(source ?? row ?? mainRegion())?.focus();
 	}
@@ -354,11 +358,11 @@
 {:else if !ready || view === undefined}
 	<p role="status" class="text-muted-foreground">Loading…</p>
 {:else}
-	<div class="flex flex-col gap-4 sm:gap-6">
-		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-3 sm:gap-y-4">
+	<div class="flex flex-col gap-1 max-sm:-mt-3 sm:gap-6">
+		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-0 sm:gap-y-4">
 			<div class="flex w-full flex-col gap-1 sm:w-auto">
 				<h1 class="text-2xl font-bold tracking-tight max-sm:sr-only">Budget</h1>
-				<div class="-ml-2 flex items-center gap-1">
+				<div class="-mx-2 flex items-center justify-between sm:mr-0 sm:gap-1">
 					<Button
 						variant="ghost"
 						size="icon"
@@ -370,7 +374,10 @@
 					>
 						<ChevronLeftIcon />
 					</Button>
-					<h2 aria-live="polite" class="min-w-40 text-center text-lg font-bold whitespace-nowrap">
+					<h2
+						aria-live="polite"
+						class="min-w-0 text-center text-base font-bold whitespace-nowrap sm:min-w-40 sm:text-lg"
+					>
 						<MonthPicker />
 					</h2>
 					<Button
@@ -395,7 +402,7 @@
 							<span class="max-sm:sr-only">This month</span>
 						</Button>
 					</div>
-					<div class="ml-auto sm:hidden">{@render editCategoriesMenu()}</div>
+					<div class="sm:hidden">{@render editCategoriesMenu()}</div>
 				</div>
 			</div>
 			{#if readyToAssign}
@@ -434,7 +441,9 @@
 		{/snippet}
 		{#if needs.length > 0}
 			<section aria-label="Needs you" inert={budget.stale}>
-				<ul class="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm font-medium">
+				<ul
+					class="flex flex-wrap items-baseline gap-x-2 text-xs font-medium sm:gap-x-4 sm:gap-y-1 sm:text-sm"
+				>
 					{#each needs as need (need.text)}
 						{@const tone = need.tone === 'bad' ? 'text-destructive' : 'text-warning'}
 						<li class={tone}>
@@ -515,7 +524,13 @@
 				</Button>
 			</div>
 			{#if view.groups.length > 0 || (wide.current && selected)}
-				<div class="lg:flex lg:items-start lg:gap-8" aria-busy={budget.stale}>
+				<div
+					class={[
+						'lg:flex lg:items-start lg:gap-8',
+						!selected && view.upcoming.length === 0 && 'max-w-5xl'
+					]}
+					aria-busy={budget.stale}
+				>
 					<div class={['min-w-0 flex-1', budget.stale && 'opacity-60']} inert={budget.stale}>
 						{#if view.groups.length > 0}
 							<BudgetTable
@@ -524,6 +539,7 @@
 								selectedId={selected?.id ?? null}
 								{collapsed}
 								onselect={(id) => void select(id)}
+								onwaiting={(id) => void select(id, 'waiting')}
 								ontoggle={toggleGroup}
 								onadd={(group: { id: Id<'categoryGroups'>; name: string }) => {
 									add('category', group.id);
@@ -531,7 +547,7 @@
 							/>
 						{/if}
 					</div>
-					{#if wide.current}
+					{#if wide.current && (selected || view.upcoming.length > 0)}
 						<div
 							class={[
 								'sticky top-8 -m-1 flex max-h-side-panel-height w-82 shrink-0 flex-col',
@@ -568,7 +584,14 @@
 			{/if}
 		</section>
 
-		<HiddenCategories hidden={view.hidden} reveal={expandGroupOf} />
+		<div inert={budget.stale}>
+			<HiddenCategories
+				hidden={view.hidden}
+				{selectedId}
+				inspect={(id) => void select(id, 'hidden')}
+				reveal={expandGroupOf}
+			/>
+		</div>
 	</div>
 {/if}
 
@@ -611,7 +634,8 @@
 				{view}
 				editAssigned={!wide.current}
 				readyToAssign={wide.current ? undefined : readyToAssign?.amount}
-				steps={wide.current || selectedHidden ? undefined : stepsAround(inspected.id)}
+				onwaiting={(id) => void select(id, 'waiting')}
+				steps={selectedHidden ? undefined : stepsAround(inspected.id)}
 				onstep={(id) => void stepTo(id)}
 				onclose={() => void closeInspector()}
 				focusAfterRemoval={besideTheLastSelected}

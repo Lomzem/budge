@@ -1,5 +1,6 @@
 import { expect, type Locator } from '@playwright/test';
 
+import { localIsoDate } from '../../src/lib/domain/dates';
 import { formatCents } from '../../src/lib/domain/money';
 import { failFirstCallTo, holdRequestTo, holdResponseTo, pausableSync } from '../heldResponse';
 import {
@@ -273,20 +274,20 @@ export const budget = {
 					const card = page
 						.getByRole('row')
 						.filter({ has: page.getByRole('button', { name: 'Card', exact: true }) });
-					const waiting = card.getByText(/waiting on Dining Out/);
+					const waiting = card.getByRole('button', { name: /^Waiting on Dining Out/ });
 					const beforeWaiting = cents(/\$[\d,]+\.\d{2}/.exec(await waiting.innerText())?.[0] ?? '');
 					const payment = await centsIn(card.getByRole('cell').last());
 					const readyBefore = await ready();
 					await dining.fill('+10');
 					await dining.press('Enter');
-					await expect(waiting).toHaveText(
-						`${formatCents(beforeWaiting - 1000)} waiting on Dining Out`
+					await expect(waiting).toHaveAccessibleName(
+						`Waiting on Dining Out ${formatCents(beforeWaiting - 1000)}`
 					);
 					await expect.poll(() => centsIn(card.getByRole('cell').last())).toBe(payment);
 					await expect.poll(ready).toBe(readyBefore - 1000);
 					await reloadOnceSaved(page);
-					await expect(waiting).toHaveText(
-						`${formatCents(beforeWaiting - 1000)} waiting on Dining Out`
+					await expect(waiting).toHaveAccessibleName(
+						`Waiting on Dining Out ${formatCents(beforeWaiting - 1000)}`
 					);
 					await expect.poll(ready).toBe(readyBefore - 1000);
 				}
@@ -471,6 +472,7 @@ export const budget = {
 					await expect(page.getByText('Last saved totals')).toBeVisible();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
@@ -497,6 +499,7 @@ export const budget = {
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
 					const inspectorAssigned = inspector.locator('dt:has-text("Assigned this month") + dd');
+					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
@@ -547,6 +550,7 @@ export const budget = {
 					const beforeReady = await ready();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
@@ -619,6 +623,36 @@ export const budget = {
 					).toBeVisible();
 				});
 			}
+
+			await step(
+				'Activity links in the table and inspector open the viewed month for Dining Out',
+				async () => {
+					await openBudget(page);
+					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
+					await expect(page.getByText(monthName(-1), { exact: true })).toBeVisible();
+					const tableLink = page
+						.getByRole('table')
+						.getByRole('link', { name: /^Activity for Dining Out/ });
+					await expect(tableLink).toHaveAttribute(
+						'href',
+						new RegExp('from=' + localIsoDate(monthOf(-1)))
+					);
+					const path = await tableLink.getAttribute('href');
+					await page.getByRole('button', { name: 'Dining Out', exact: true }).click();
+					const link = page
+						.getByRole('region', { name: 'Dining Out', exact: true })
+						.getByRole('link', { name: /^Activity for Dining Out/ });
+					await expect(link).toHaveAttribute('href', path ?? '');
+					await link.click();
+					await expect(chosen('Category')).toHaveText('Dining Out');
+					const query = new URL(page.url()).searchParams;
+					const firstDay = monthOf(-1);
+					const lastDay = monthOf(0);
+					lastDay.setDate(0);
+					expect(query.get('from')).toBe(localIsoDate(firstDay));
+					expect(query.get('to')).toBe(localIsoDate(lastDay));
+				}
+			);
 
 			const first = await step(
 				'the overspent item opens the first overspent Category',
@@ -1066,6 +1100,19 @@ export const budget = {
 					"on a 320 px touch screen a Group's actions button takes taps across 44 px",
 					async () => {
 						await openBudget(page);
+						const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
+						const categories = page
+							.getByRole('row')
+							.filter({ has: page.getByRole('textbox', { name: /^Assigned for / }) });
+						for (let i = 0; i < 4; i++) await expectClearOf(categories.nth(i), tabs);
+						await expectTapTargetHeight(
+							page.getByRole('button', { name: 'Row actions for Rent', exact: true }),
+							44
+						);
+						await expectTapTargetHeight(
+							page.getByRole('button', { name: 'Rent', exact: true }),
+							44
+						);
 						await expectTapTargetHeight(
 							page.getByRole('button', { name: 'Everyday actions', exact: true }),
 							44

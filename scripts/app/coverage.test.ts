@@ -36,6 +36,7 @@ const covers: Coverage = {
 		categories.moveGroup,
 		categories.setHidden,
 		categories.setGroupHidden,
+		categories.mergePreview,
 		categories.remove,
 		categories.removeGroup
 	],

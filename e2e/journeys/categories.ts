@@ -317,6 +317,14 @@ export const categories = {
 					const restored = page.getByRole('button', { name: 'Smoke Test Renamed', exact: true });
 					await expect(restored).toHaveCount(0);
 					await expect(page.getByRole('button', { name: neighbour, exact: true })).toBeFocused();
+					const inspect = hidden.getByRole('button', { name: 'Inspect Smoke Test Renamed' });
+					await inspect.click();
+					const inspector = page.getByRole('region', { name: 'Smoke Test Renamed', exact: true });
+					await expect(inspector).toBeFocused();
+					await expect(inspector.getByText('Hidden', { exact: true })).toBeVisible();
+					await expect(restored).toHaveCount(0);
+					await page.keyboard.press('Escape');
+					await expect(inspect).toBeFocused();
 					await reloadOnceSaved(page);
 					const everydayToggle = page.locator('[data-group-id]', { hasText: 'Everyday' });
 					await everydayToggle.click();
@@ -347,10 +355,12 @@ export const categories = {
 			await step(
 				'delete the Category into Groceries, which puts focus on Transit beside it and leaves its group empty without narrowing the phone table, then delete the group',
 				async () => {
-					await fromRowMenu(page, rowOf(page, 'Smoke Test Renamed'), 'Delete…');
-					const deleteCategory = page.getByRole('dialog', { name: 'Delete Smoke Test Renamed' });
-					await choose(deleteCategory.getByLabel('Move its history to'), 'Groceries');
-					await deleteCategory.getByRole('button', { name: 'Delete Category' }).click();
+					await page.getByRole('button', { name: 'Row actions for Smoke Test Renamed' }).click();
+					await page.getByRole('menuitem', { name: 'Merge into…' }).click();
+					const deleteCategory = page.getByRole('dialog', { name: 'Merge Smoke Test Renamed' });
+					await expect(deleteCategory.getByRole('definition')).toHaveText(['0', '0', '0']);
+					await choose(deleteCategory.getByLabel('Merge history into'), 'Groceries');
+					await deleteCategory.getByRole('button', { name: 'Merge Categories' }).click();
 					await expect(deleteCategory).toBeHidden();
 					await expect(page.getByRole('button', { name: 'Transit', exact: true })).toBeFocused();
 					await expect(page.getByRole('button', { name: /^Smoke Test Renamed/ })).toHaveCount(0);

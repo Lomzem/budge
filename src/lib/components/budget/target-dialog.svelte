@@ -91,7 +91,10 @@
 		<Dialog.Header>
 			<Dialog.Title>{category.target ? 'Edit Target' : 'Add Target'}: {category.name}</Dialog.Title>
 		</Dialog.Header>
-		<form class="flex flex-col gap-4" onsubmit={submit}>
+		<form
+			class="flex flex-col gap-4 pointer-coarse:[&_button+label]:min-h-11 pointer-coarse:[&_button[role=radio]]:after:-inset-y-3"
+			onsubmit={submit}
+		>
 			<fieldset class="flex flex-col gap-2">
 				<legend class="mb-2 text-sm font-medium">Kind</legend>
 				<RadioGroup.Root bind:value={kind}>

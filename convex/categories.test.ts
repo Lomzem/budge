@@ -127,6 +127,16 @@ describe('deleting a Category', () => {
 			name: 'Dining Out'
 		});
 		await enterHistory(deleted, dining);
+		await deleted.owner.mutation(api.categories.setTarget, {
+			categoryId: dining,
+			target: { kind: 'monthly', mode: 'refill', amount: 10_000 }
+		});
+		expect(await deleted.owner.query(api.categories.mergePreview, { categoryId: dining })).toEqual({
+			transactions: 4,
+			splitLines: 1,
+			assignedMonths: 4,
+			removesTarget: true
+		});
 		await deleted.owner.mutation(api.categories.remove, {
 			categoryId: dining,
 			destinationId: deleted.groceries

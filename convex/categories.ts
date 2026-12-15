@@ -129,6 +129,35 @@ export const setGroupHidden = mutation({
 	}
 });
 
+export const mergePreview = query({
+	args: { categoryId: v.id('categories') },
+	returns: v.object({
+		transactions: v.number(),
+		splitLines: v.number(),
+		assignedMonths: v.number(),
+		removesTarget: v.boolean()
+	}),
+	handler: async (ctx, { categoryId }) => {
+		await requireOwner(ctx);
+		const category = await requireOwnCategory(ctx, categoryId);
+		const transactions = ctx.db
+			.query('transactions')
+			.withIndex('by_category_date', (q) => q.eq('categoryId', categoryId));
+		const splitLines = ctx.db
+			.query('transactionSplits')
+			.withIndex('by_category_date', (q) => q.eq('categoryId', categoryId));
+		const assignments = ctx.db
+			.query('assignments')
+			.withIndex('by_category_month', (q) => q.eq('categoryId', categoryId));
+		return {
+			transactions: (await transactions.collect()).length,
+			splitLines: (await splitLines.collect()).length,
+			assignedMonths: (await assignments.collect()).length,
+			removesTarget: category.target !== undefined
+		};
+	}
+});
+
 export const remove = mutation({
 	args: { categoryId: v.id('categories'), destinationId: v.id('categories') },
 	returns: v.null(),

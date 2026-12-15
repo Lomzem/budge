@@ -108,6 +108,7 @@ function sampleArgs(ids: {
 		'payees:get': { payeeId },
 		'payees:rename': { payeeId, name: 'Corner Market' },
 		'categories:list': {},
+		'categories:mergePreview': { categoryId },
 		'categories:createGroup': { name: 'Bills' },
 		'categories:create': { groupId, name: 'Rent' },
 		'categories:rename': { categoryId, name: 'Rent' },

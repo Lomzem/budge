@@ -65,6 +65,6 @@ export function categoryMenu(
 			}
 		},
 		{ kind: 'separator' },
-		{ kind: 'item', label: 'Delete…', destructive: true, run: remove }
+		{ kind: 'item', label: 'Merge into…', destructive: true, run: remove }
 	];
 }
