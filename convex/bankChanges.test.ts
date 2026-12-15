@@ -13,6 +13,7 @@ import {
 	publicErrorCode,
 	publicErrorMessage,
 	publicErrorOf,
+	reviewedTransfer,
 	startBudget,
 	useOwnerEnv
 } from './test.helper';
@@ -860,6 +861,32 @@ describe('Unmatching a flagged Bank Row', () => {
 });
 
 describe('a Transaction backed by more than ten Bank Rows', () => {
+	test('a match beyond the visible Bank Rows on the edited side requires a fresh Transfer review', async () => {
+		const budget = await syncedBudget();
+		await grocerAsTransfer(budget);
+		for (let reissue = 1; reissue <= 10; reissue++) {
+			await grocerUnderReissuedAccountId(budget, reissue);
+		}
+		const original = await budget.row(null);
+		expect(original.moreBankRows).toBe(true);
+		const replace = (row: typeof original) =>
+			budget.owner.mutation(api.transactions.categorize, {
+				transactionId: original._id,
+				choice: { kind: 'uncategorized' },
+				replaceTransfer: reviewedTransfer(row)
+			});
+
+		await grocerUnderReissuedAccountId(budget, 11, 'ANOTHER STATEMENT');
+		const latest = await budget.row(null);
+		expect(latest.bankRows).toEqual(original.bankRows);
+		expect(await budget.search('another statement')).toEqual([original._id]);
+		const before = await budget.snapshot();
+		expect(await publicErrorCode(replace(original))).toBe('INVALID_INPUT');
+		expect(await budget.snapshot()).toEqual(before);
+		await replace(latest);
+		expect(await budget.row(null)).toMatchObject({ transfer: null, moreBankRows: true });
+	});
+
 	test('shows its changed Bank Row first among ten, and says when linked ones are left out', async () => {
 		const budget = await syncedBudget();
 		await ownerVersions.approved(budget);

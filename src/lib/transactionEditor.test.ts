@@ -431,6 +431,7 @@ describe('splitting across Categories', () => {
 
 describe('replacing the other side of a Transfer', () => {
 	const transfer = {
+		pairRevision: 'reviewed',
 		transactionId: 'deposit' as Id<'transactions'>,
 		accountId: savings._id,
 		accountName: 'Savings'
@@ -447,7 +448,11 @@ describe('replacing the other side of a Transfer', () => {
 	test('a new confirmation follows only the saved values that reached the draft', () => {
 		const saved = savedRow({ ...outflow, payeeName: null });
 		const opened = openDraft({ saved, defaultAccountId: undefined, accounts, today: '' });
-		const live = { date: '2026-11-02', amount: -1500 };
+		const live = {
+			date: '2026-11-02',
+			amount: -1500,
+			transfer: { ...transfer, pairRevision: 'new-match' }
+		};
 		const local = { ...opened, date: '2026-11-01', amount: '12.00' };
 		for (const [draft, date, amount] of [
 			[opened, '2026-11-02', 1500],
@@ -458,7 +463,12 @@ describe('replacing the other side of a Transfer', () => {
 			const payload = payloadOf(choose(updated, groceries, world), world);
 			if (!updated.filledFrom || payload.kind !== 'ready') expect.fail('Expected a valid edit');
 			const { edit, other } = transactionEdit(updated.filledFrom, payload.fields);
-			expect(edit.expectedTransfer).toMatchObject({ date, amount, intent: 'replace' });
+			expect(edit.expectedTransfer).toMatchObject({
+				date,
+				amount,
+				pairRevision: 'reviewed',
+				intent: 'replace'
+			});
 			expect(other?.balanceChange).toBe(-amount);
 		}
 	});
@@ -637,6 +647,7 @@ describe('transferring between Accounts', () => {
 					...imported,
 					transfer: {
 						accountId: savings._id,
+						pairRevision: 'reviewed',
 						transactionId: 'deposit' as Id<'transactions'>,
 						accountName: savings.name
 					}

@@ -2,7 +2,7 @@ import { assert, describe, expect, test } from 'vitest';
 
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
+import { publicErrorCode, reviewedTransfer, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
 
@@ -177,22 +177,8 @@ describe('changing one side of a Transfer', () => {
 		});
 		const [intoSavings] = await backend.rows(savings);
 		assert(intoSavings !== undefined, 'The Transfer has no Savings side.');
-		const withdrawal = {
-			transactionId: intoSavings._id,
-			accountId: savings,
-			amount: 25_000,
-			date: toSavings.date,
-			memo: toSavings.memo,
-			editedAccountId: checking
-		};
-		const deposit = {
-			transactionId: fromChecking,
-			accountId: checking,
-			amount: -25_000,
-			date: toSavings.date,
-			memo: toSavings.memo,
-			editedAccountId: savings
-		};
+		const withdrawal = reviewedTransfer((await backend.rows(checking))[0]);
+		const deposit = reviewedTransfer(intoSavings);
 		return { ...backend, fromChecking, intoSavings: intoSavings._id, withdrawal, deposit };
 	}
 
@@ -343,17 +329,11 @@ describe('changing one side of a Transfer', () => {
 		expect(await state()).toEqual(before);
 		const [other] = await rows(savings);
 		assert(other);
+		const pair = reviewedTransfer((await rows(checking))[0]);
+		expect(pair.transactionId).toBe(other._id);
 		await owner.mutation(api.transactions.update, {
 			...edit,
-			expectedTransfer: {
-				transactionId: other._id,
-				accountId: savings,
-				amount: 25_000,
-				editedAccountId: checking,
-				date: toSavings.date,
-				memo: toSavings.memo,
-				intent: 'replace'
-			}
+			expectedTransfer: { ...pair, intent: 'replace' }
 		});
 		expect(await rows(savings)).toEqual([]);
 		expect(await rows(checking)).toMatchObject([
@@ -417,7 +397,7 @@ describe('changing one side of a Transfer', () => {
 		await owner.mutation(api.transactions.update, {
 			...move,
 			accountId: checking,
-			expectedTransfer: { ...deposit, accountId: wallet, intent: 'keep' }
+			expectedTransfer: { ...reviewedTransfer((await rows(savings))[0]), intent: 'keep' }
 		});
 		expect(await balances()).toMatchObject({
 			Checking: 125_000,
@@ -437,13 +417,24 @@ describe('changing one side of a Transfer', () => {
 			cleared: true
 		});
 
-		await owner.mutation(api.transactions.update, {
+		const edit = {
 			transactionId: fromChecking,
-			expectedTransfer: { ...withdrawal, intent: 'keep' },
 			accountId: checking,
 			transferAccountId: savings,
 			...toSavings,
 			memo: 'Moved early'
+		};
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.update, {
+					...edit,
+					expectedTransfer: { ...withdrawal, intent: 'keep' }
+				})
+			)
+		).toBe('INVALID_INPUT');
+		await owner.mutation(api.transactions.update, {
+			...edit,
+			expectedTransfer: { ...reviewedTransfer((await rows(checking))[0]), intent: 'keep' }
 		});
 
 		expect(await rows(checking)).toMatchObject([{ cleared: true, memo: 'Moved early' }]);
@@ -605,15 +596,7 @@ describe('a Transfer and file imports', () => {
 
 		await owner.mutation(api.transactions.update, {
 			transactionId: fromChecking,
-			expectedTransfer: {
-				transactionId: intoSavings,
-				accountId: savings,
-				amount: 25_000,
-				editedAccountId: checking,
-				date: toSavings.date,
-				memo: toSavings.memo,
-				intent: 'keep'
-			},
+			expectedTransfer: { ...reviewedTransfer((await rows(checking))[0]), intent: 'keep' },
 			accountId: checking,
 			transferAccountId: savings,
 			...toSavings,
@@ -625,15 +608,7 @@ describe('a Transfer and file imports', () => {
 
 		await owner.mutation(api.transactions.update, {
 			transactionId: intoSavings,
-			expectedTransfer: {
-				transactionId: fromChecking,
-				accountId: checking,
-				amount: -25_000,
-				editedAccountId: savings,
-				date: toSavings.date,
-				memo: 'Moved early',
-				intent: 'keep'
-			},
+			expectedTransfer: { ...reviewedTransfer((await rows(savings))[0]), intent: 'keep' },
 			accountId: savings,
 			transferAccountId: checking,
 			...toSavings,

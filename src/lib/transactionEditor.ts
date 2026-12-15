@@ -44,6 +44,7 @@ export function transferBalanceChange(
 
 function transferSnapshot(row: TransferRow, other: NonNullable<Row['transfer']>) {
 	return {
+		pairRevision: other.pairRevision,
 		transactionId: other.transactionId,
 		accountId: other.accountId,
 		amount: -row.amount,

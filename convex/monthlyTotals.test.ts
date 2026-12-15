@@ -4,7 +4,7 @@ import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import type { QueryCtx } from './_generated/server';
 import { toRow } from './lib/transactionRows';
-import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
+import { publicErrorCode, reviewedTransfer, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
 
@@ -24,7 +24,7 @@ async function editOf(ctx: QueryCtx, id: Id<'transactions'>) {
 	const transaction = await ctx.db.get('transactions', id);
 	if (!transaction) return {};
 	const row = await toRow(ctx, transaction);
-	const { accountId, date, amount, transfer, splits } = row;
+	const { accountId, date, transfer, splits } = row;
 	const memo = row.memo ?? '';
 	return {
 		expectedSplit: splits && {
@@ -38,15 +38,7 @@ async function editOf(ctx: QueryCtx, id: Id<'transactions'>) {
 				memo: memo ?? ''
 			}))
 		},
-		expectedTransfer: transfer && {
-			editedAccountId: accountId,
-			date,
-			memo,
-			intent: 'replace' as const,
-			transactionId: transfer.transactionId,
-			accountId: transfer.accountId,
-			amount: -amount
-		}
+		expectedTransfer: transfer && { ...reviewedTransfer(row), intent: 'replace' as const }
 	};
 }
 

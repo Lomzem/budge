@@ -196,6 +196,7 @@ function editableInput(
 }
 
 export const transferReplacement = v.object({
+	pairRevision: v.string(),
 	transactionId: v.id('transactions'),
 	accountId: v.id('accounts'),
 	amount: v.number(),
@@ -210,7 +211,8 @@ export const transferEdit = transferReplacement.extend({
 
 type ExpectedTransfer = Infer<typeof transferEdit> | 'unlinked';
 
-function matchesTransfer(
+async function matchesTransfer(
+	ctx: QueryCtx,
 	existing: Doc<'transactions'>,
 	other: Doc<'transactions'>,
 	expected: Infer<typeof transferEdit>
@@ -221,11 +223,13 @@ function matchesTransfer(
 		expected.amount === other.amount &&
 		expected.editedAccountId === existing.accountId &&
 		expected.date === existing.date &&
-		expected.memo === (existing.memo ?? '')
+		expected.memo === (existing.memo ?? '') &&
+		expected.pairRevision === (await transferRevisionOf(ctx, existing, other))
 	);
 }
 
-function canSaveTransfer(
+async function canSaveTransfer(
+	ctx: QueryCtx,
 	existing: Doc<'transactions'> | null,
 	other: Doc<'transactions'> | null,
 	{ transferAccountId, transferTransactionId }: TransactionInput,
@@ -243,7 +247,7 @@ function canSaveTransfer(
 		return false;
 	}
 	if (expected) {
-		if (!matchesTransfer(existing, other, expected)) return false;
+		if (!(await matchesTransfer(ctx, existing, other, expected))) return false;
 		if (expected.intent === 'replace') return true;
 	}
 	return (
@@ -270,7 +274,7 @@ export async function saveTransaction(
 		existing?.transferTransactionId === undefined
 			? null
 			: await ctx.db.get('transactions', existing.transferTransactionId);
-	if (!canSaveTransfer(existing, counterpart, change, expectedTransfer)) {
+	if (!(await canSaveTransfer(ctx, existing, counterpart, change, expectedTransfer))) {
 		throw publicError(
 			'INVALID_INPUT',
 			'The Transfer changed. Close and reopen this Transaction to review it before saving.'
@@ -509,21 +513,15 @@ type RevisedBankRow = { id: Id<'imports'> } & Record<
 	unknown
 >;
 
-export async function transactionRevisionOf(
-	ctx: QueryCtx,
-	transaction: Doc<'transactions'>
-): Promise<string> {
-	const bankRows: RevisedBankRow[] = [];
-	for await (const bankRow of allBankRowsOf(ctx, transaction._id)) {
-		bankRows.push({
-			id: bankRow._id,
-			state: bankRow.state,
-			date: bankRow.date,
-			amount: bankRow.amount,
-			bankText: bankRow.bankText,
-			matched: bankRow.matched
-		});
-	}
+function revisionFields(transaction: Doc<'transactions'>, rows: readonly Doc<'imports'>[]) {
+	const bankRows: RevisedBankRow[] = rows.map((bankRow) => ({
+		id: bankRow._id,
+		state: bankRow.state,
+		date: bankRow.date,
+		amount: bankRow.amount,
+		bankText: bankRow.bankText,
+		matched: bankRow.matched
+	}));
 	bankRows.sort((a, b) => a.id.localeCompare(b.id));
 	const revised: RevisedTransaction = {
 		accountId: transaction.accountId,
@@ -538,11 +536,42 @@ export async function transactionRevisionOf(
 		kind: transaction.kind ?? null,
 		transferTransactionId: transaction.transferTransactionId ?? null
 	};
-	const payload = JSON.stringify({ ...revised, bankRows });
+	return { ...revised, bankRows };
+}
+
+async function revisionOf(fields: object) {
+	const payload = JSON.stringify(fields);
 	const digest = new Uint8Array(
 		await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload))
 	);
 	return Array.from(digest.slice(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function transactionRevisionOf(ctx: QueryCtx, transaction: Doc<'transactions'>) {
+	return await revisionOf(revisionFields(transaction, await bankRowsOf(ctx, transaction._id)));
+}
+
+function transferSideExceptAmountAndDate(
+	transaction: Doc<'transactions'>,
+	rows: readonly Doc<'imports'>[]
+) {
+	return { ...revisionFields(transaction, rows), amount: undefined, date: undefined };
+}
+
+export async function transferRevisionOf(
+	ctx: QueryCtx,
+	edited: Doc<'transactions'>,
+	other: Doc<'transactions'>,
+	editedRows?: readonly Doc<'imports'>[]
+) {
+	const [first, second] = await Promise.all([
+		editedRows ?? bankRowsOf(ctx, edited._id),
+		bankRowsOf(ctx, other._id)
+	]);
+	return await revisionOf({
+		edited: transferSideExceptAmountAndDate(edited, first),
+		other: transferSideExceptAmountAndDate(other, second)
+	});
 }
 
 export async function canLinkImportedTransfer(

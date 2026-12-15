@@ -2,7 +2,7 @@ import { assert, describe, expect, test } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
+import { publicErrorCode, reviewedTransfer, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
 
@@ -153,12 +153,7 @@ describe('when both sides are already imported', () => {
 			...asTransfer(fromChecking, card),
 			memo: 'Reviewed payment',
 			expectedTransfer: {
-				transactionId: toSavings._id,
-				accountId: savings,
-				amount: toSavings.amount,
-				editedAccountId: checking,
-				date: fromChecking.date,
-				memo: '',
+				...reviewedTransfer((await rows(checking))[0]),
 				intent: 'replace' as const
 			}
 		};
@@ -308,25 +303,74 @@ describe('when both sides are already imported', () => {
 		expect(await balances()).toMatchObject({ Checking: 75_000, Savings: 525_000 });
 	});
 
+	test.each(['dialog', 'inline'])(
+		'a new bank match on the other side invalidates %s replacement until reviewed',
+		async (path) => {
+			const { owner, checking, savings, rows, importCsv, fromChecking, toSavings, linkTo } =
+				await bothImported();
+			await owner.mutation(api.transactions.update, asTransfer(fromChecking, savings));
+			const review = async () => reviewedTransfer((await rows(checking))[0]);
+			const original = await review();
+			const link = await linkTo(savings, toSavings._id);
+			const confirm = (pair: typeof original) =>
+				path === 'dialog'
+					? owner.mutation(api.transactions.update, {
+							...asTransfer(fromChecking, savings),
+							...link,
+							expectedTransfer: { ...pair, intent: 'replace' }
+						})
+					: owner.mutation(api.transactions.categorize, {
+							transactionId: fromChecking._id,
+							choice: { kind: 'uncategorized' },
+							replaceTransfer: pair
+						});
+
+			const match = { ...intoSavings, bankText: 'SECOND DEPOSIT' };
+			expect(await importCsv(savings, match)).toEqual({ added: 0, matched: 1, skipped: 0 });
+			const transactionId = original.transactionId;
+			await owner.mutation(api.transactions.approve, { transactionId });
+			await owner.mutation(api.transactions.setCleared, { transactionId, cleared: false });
+			const state = () => Promise.all([rows(checking), rows(savings)]);
+			const before = await state();
+			expect(before[1].find((row) => row._id === transactionId)).toMatchObject({
+				transfer: { transactionId: fromChecking._id },
+				bankRows: [{ bankText: match.bankText, matched: true }]
+			});
+			for (let attempt = 0; attempt < 2; attempt++) {
+				expect(await publicErrorCode(confirm(original))).toBe('INVALID_INPUT');
+				expect(await state()).toEqual(before);
+			}
+
+			await confirm(await review());
+			expect(await rows(checking)).toMatchObject([
+				{
+					_id: fromChecking._id,
+					transfer: path === 'dialog' ? { transactionId: toSavings._id } : null
+				}
+			]);
+			expect(await rows(savings)).toMatchObject([
+				{
+					_id: toSavings._id,
+					transfer: path === 'dialog' ? { transactionId: fromChecking._id } : null
+				}
+			]);
+		}
+	);
+
 	test('linking an import in place of a created side requires consent and invalidates the old confirmation', async () => {
 		const { owner, checking, savings, rows, fromChecking, toSavings, linkTo } =
 			await bothImported();
 		await owner.mutation(api.transactions.update, asTransfer(fromChecking, savings));
-		expect(await rows(savings)).toHaveLength(2);
-		const created = (await rows(savings)).find((side) => side._id !== toSavings._id);
+		const deposits = await rows(savings);
+		expect(deposits).toHaveLength(2);
+		const created = deposits.find((side) => side._id !== toSavings._id);
 		assert(created);
 		const change = {
 			transactionId: fromChecking._id,
 			choice: { kind: 'uncategorized' } as const,
-			replaceTransfer: {
-				transactionId: created._id,
-				accountId: savings,
-				amount: 25_000,
-				editedAccountId: checking,
-				date: fromChecking.date,
-				memo: ''
-			}
+			replaceTransfer: reviewedTransfer((await rows(checking))[0])
 		};
+		expect(change.replaceTransfer.transactionId).toBe(created._id);
 
 		const link = {
 			...asTransfer(fromChecking, savings),

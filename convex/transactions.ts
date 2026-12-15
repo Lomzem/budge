@@ -66,6 +66,7 @@ export const transactionRow = v.object({
 	moreBankRows: v.boolean(),
 	transfer: v.union(
 		v.object({
+			pairRevision: v.string(),
 			transactionId: v.id('transactions'),
 			accountId: v.id('accounts'),
 			accountName: v.string()

@@ -3,7 +3,13 @@ import { assert, describe, expect, test } from 'vitest';
 import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/domain/unapproved';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { publicErrorCode, publicErrorMessage, startBudget, useOwnerEnv } from './test.helper';
+import {
+	publicErrorCode,
+	publicErrorMessage,
+	reviewedTransfer,
+	startBudget,
+	useOwnerEnv
+} from './test.helper';
 
 useOwnerEnv();
 
@@ -368,14 +374,7 @@ describe('a Reconciled Transaction', () => {
 			cleared: true
 		});
 		await b.reconcile(b.discover, -10_000);
-		const other = {
-			transactionId: cardSide._id,
-			accountId: b.discover,
-			amount: 10_000,
-			editedAccountId: b.checking,
-			date: '2026-08-20',
-			memo: ''
-		};
+		const other = reviewedTransfer((await b.rows(b.checking))[0]);
 
 		for (const attempt of [
 			b.owner.mutation(api.transactions.update, {

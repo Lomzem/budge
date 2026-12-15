@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import type { FunctionReturnType } from 'convex/server';
 import { convexTest } from 'convex-test';
 import { afterEach, assert, beforeEach, vi } from 'vitest';
 
@@ -26,6 +27,21 @@ export function useOwnerEnv() {
 export function newBackend() {
 	const t = convexTest(schema, modules);
 	return { t, owner: t.withIdentity({ subject: ownerSubject, issuer: clerkIssuer }) };
+}
+
+export function reviewedTransfer(
+	row: FunctionReturnType<typeof api.transactions.list>['page'][number] | undefined
+) {
+	assert(row?.transfer);
+	return {
+		pairRevision: row.transfer.pairRevision,
+		transactionId: row.transfer.transactionId,
+		accountId: row.transfer.accountId,
+		amount: -row.amount,
+		editedAccountId: row.accountId,
+		date: row.date,
+		memo: row.memo ?? ''
+	};
 }
 
 export async function publicErrorOf(call: Promise<unknown>) {
