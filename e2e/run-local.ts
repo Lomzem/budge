@@ -119,7 +119,7 @@ async function main() {
 				}
 				const assigned = partition(journeys.selected, index + 1, workers.length);
 				await run(
-					'tests',
+					index === 0 ? 'primary-tests' : 'secondary-tests',
 					[...playwright, reporter, '--grep', ' (?:' + assigned.join('|') + ') '],
 					testEnv,
 					worker
