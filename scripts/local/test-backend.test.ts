@@ -23,6 +23,10 @@ test('three isolated workers pass and publish shard 10 exactly once', () => {
 	checkRun('success', '', 3);
 });
 
+test('a two-journey shard stops after the primary without testing or publishing', () => {
+	checkRun('undersized', '', 1);
+});
+
 test.each(setupSteps)(
 	'an early %s failure stops the primary without booting another backend, testing or publishing',
 	(step) => {
@@ -60,6 +64,7 @@ test('a different instance on the primary port receives no environment or functi
 });
 
 const errors = {
+	undersized: 'Invalid worker count',
 	build: 'Failed: run build',
 	install: 'Failed: x playwright install',
 	identity: 'Unexpected backend identity.',
@@ -73,6 +78,7 @@ const errors = {
 };
 type Scenario = keyof typeof errors | 'success';
 function fixture(step: Scenario, failure: string, wrongWorker: number) {
+	const discovered = step === 'undersized' ? cases.slice(0, 20) : cases;
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
 	const runTests = step === 'identity' || step === 'success';
@@ -90,7 +96,7 @@ function fixture(step: Scenario, failure: string, wrongWorker: number) {
 		'node_modules/.bin/playwright': `#!/bin/sh
 			if [ "$1" = install ]; then ${install}; exit $?; fi
 			if [ "$2" = --list ]; then
-				echo '${JSON.stringify(cases)}' > discovered.json
+				echo '${JSON.stringify(discovered)}' > discovered.json
 				exit 0
 			fi
 			${runTests ? 'exec bun version.js "$@"' : 'touch "$STARTS.tests"'}
