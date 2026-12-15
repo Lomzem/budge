@@ -34,6 +34,37 @@ function indexedTransactions(receiver: ts.Expression) {
 		query.expression.text === 'narrowestIndex'
 	);
 }
+function paginatedTransactionFilter() {
+	const file = program.getSourceFile(resolve('convex/transactions.ts'));
+	const owner = file?.statements.find(
+		(node): node is ts.FunctionDeclaration =>
+			ts.isFunctionDeclaration(node) && node.name?.text === 'filtered'
+	);
+	const last = owner?.body?.statements.at(-1);
+	if (
+		!last ||
+		!ts.isReturnStatement(last) ||
+		!last.expression ||
+		!ts.isAwaitExpression(last.expression)
+	)
+		return;
+	const page = last.expression.expression;
+	if (
+		!ts.isCallExpression(page) ||
+		!ts.isPropertyAccessExpression(page.expression) ||
+		page.expression.name.text !== 'paginate'
+	)
+		return;
+	const filter = page.expression.expression;
+	if (
+		ts.isCallExpression(filter) &&
+		ts.isPropertyAccessExpression(filter.expression) &&
+		filter.expression.name.text === 'filter' &&
+		indexedTransactions(filter.expression.expression)
+	)
+		return filter;
+}
+const approvedFilter = paginatedTransactionFilter();
 function check(node: ts.CallExpression) {
 	if (!ts.isPropertyAccessExpression(node.expression)) return;
 	const member = node.expression.name;
@@ -47,12 +78,7 @@ function check(node: ts.CallExpression) {
 	)
 		return;
 	const source = node.getSourceFile();
-	if (
-		method === 'filter' &&
-		source.fileName === resolve('convex/transactions.ts') &&
-		indexedTransactions(node.expression.expression)
-	)
-		return;
+	if (node === approvedFilter) return;
 	const location = source.getLineAndCharacterOfPosition(member.getStart());
 	const message =
 		method === 'filter'
