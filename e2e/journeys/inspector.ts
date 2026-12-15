@@ -255,12 +255,15 @@ export const inspector = {
 			);
 
 			await step(
-				'on a phone, a click on Move with the inspector ⋯ menu open only closes the menu, and the started move stays',
+				'on a phone, reopening starts with Move money collapsed, and clicking Move under the ⋯ menu only closes the menu',
 				async () => {
 					const dialog = page.getByRole('dialog', { name: 'Groceries' });
 					const amount = dialog.getByLabel('Amount');
-					await groceries.click();
-					await dialog.getByRole('button', { name: 'Move money' }).click();
+					await page.keyboard.press('Enter');
+					await expect(region).toBeFocused();
+					const toggle = dialog.getByRole('button', { name: 'Move money', exact: true });
+					await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+					await toggle.click();
 					await choose(dialog.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await amount.fill('5.00');
 					const actions = dialog.getByRole('button', { name: 'Groceries actions' });
@@ -653,10 +656,11 @@ export const inspector = {
 					const coffeeAssigned = await assigned('Coffee');
 					await page.getByRole('button', { name: 'Dining Out', exact: true }).click();
 					await inspector.getByRole('button', { name: 'Add Target' }).click();
-					const target = page.getByRole('dialog', { name: /Add Target/ });
-					await target.getByLabel('Amount').fill('100.00');
+					const target = page.getByRole('dialog', { name: 'Add Target: Dining Out', exact: true });
+					await target.getByLabel('Amount', { exact: true }).fill('100.00');
 					await target.getByRole('button', { name: 'Save' }).click();
-					await expect(target).toBeHidden();
+					await expect(page.getByRole('dialog')).toBeHidden();
+					await expect(inspector.getByRole('button', { name: 'Edit Target' })).toBeFocused();
 					await inspector.getByRole('button', { name: 'Dining Out actions' }).click();
 					await page.getByRole('menuitem', { name: 'Merge into…' }).click();
 					const dialog = page.getByRole('dialog', { name: 'Merge Dining Out' });

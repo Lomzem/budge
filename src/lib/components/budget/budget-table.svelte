@@ -535,7 +535,7 @@
 									>
 										<Table.Cell>{@render name(category, group)}</Table.Cell>
 										<Table.Cell align="end">
-											<div class="-mr-2 sm:-mr-3">
+											<div class="relative -mr-2 sm:-mr-3">
 												{#key month}
 													<AssignedInput
 														quiet

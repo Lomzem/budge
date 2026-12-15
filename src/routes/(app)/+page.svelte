@@ -132,7 +132,7 @@
 	const shownCategories = $derived(view?.groups.flatMap((group) => group.categories) ?? []);
 	$effect.pre(() => {
 		if (selection?.hidden && !budget.stale && shownCategories.some((c) => c.id === selection?.id)) {
-			selection = { ...selection, hidden: false };
+			selection.hidden = false;
 		}
 	});
 	const selected = $derived(
@@ -140,11 +140,13 @@
 			(selection?.hidden ? view?.hidden.find((c) => c.id === selectedId) : undefined)
 	);
 	const selectedHidden = $derived(view?.hidden.some((c) => c.id === selectedId) ?? false);
-	let lastSelected = $state<typeof selected>();
+	let inspection = $state<{
+		opening: NonNullable<typeof selection>;
+		category: NonNullable<typeof selected>;
+	}>();
 	$effect.pre(() => {
-		if (selected) lastSelected = selected;
+		if (selection && selected) inspection = { opening: selection, category: selected };
 	});
-	const inspected = $derived(selected ?? lastSelected);
 	const selectedGroupId = $derived(
 		selectedId === null
 			? undefined
@@ -626,8 +628,9 @@
 {/snippet}
 
 {#snippet inspector()}
-	{#if view && inspected}
-		{#key inspected.id}
+	{#if view && inspection}
+		{@const inspected = inspection.category}
+		{#key inspection.opening}
 			<CategoryInspector
 				category={inspected}
 				hidden={view.hidden.some((c) => c.id === inspected.id)}
@@ -656,7 +659,7 @@
 			aria-label={selected?.name}
 			onOpenAutoFocus={(event: Event) => {
 				event.preventDefault();
-				document.getElementById('category-inspector')?.focus({ preventScroll: true });
+				if (selectedId !== null) void focusInspector(selectedId);
 			}}
 			onEscapeKeydown={leaveEscapeInsideTheInspectorToIt}
 			returnFocus={{ fallback: besideTheLastSelected }}

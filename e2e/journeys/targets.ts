@@ -26,6 +26,7 @@ export const targets = {
 				cents(await page.getByRole('textbox', { name: `Assigned for ${name}` }).inputValue());
 			const region = page.getByRole('region', { name });
 			const dialog = page.getByRole('dialog');
+			const targetAmount = dialog.getByLabel('Amount', { exact: true });
 			const categoryRow = page.getByRole('row').filter({
 				has: page.getByRole('textbox', { name: `Assigned for ${name}` })
 			});
@@ -48,9 +49,7 @@ export const targets = {
 				'a Target to set aside $25 more, due today, is $25.00 short and not funded',
 				async () => {
 					await region.getByRole('button', { name: 'Add Target' }).click();
-					await dialog
-						.getByLabel('Amount', { exact: true })
-						.fill(typed(twentyFiveDollarsMoreThanAssigned));
+					await targetAmount.fill(typed(twentyFiveDollarsMoreThanAssigned));
 					await dialog.getByLabel('Set aside the amount', { exact: true }).check();
 					await choose(
 						dialog.getByLabel('Due day', { exact: true }),
@@ -204,7 +203,7 @@ export const targets = {
 				const detail = page.getByRole('region', { name: 'Vacation', exact: true });
 				await detail.getByRole('button', { name: 'Add Target' }).click();
 				await dialog.getByLabel('By date', { exact: true }).check();
-				await dialog.getByLabel('Amount').fill('500.00');
+				await targetAmount.fill('500.00');
 				await dialog.getByLabel('Available by').fill(yesterday);
 				await dialog.getByRole('button', { name: 'Save' }).click();
 				await expect(detail).toContainText('Goal: $500.00');
@@ -221,7 +220,7 @@ export const targets = {
 
 				await page.getByRole('button', { name: 'Gifts', exact: true }).click();
 				await page.getByRole('button', { name: 'Add Target' }).click();
-				await dialog.getByLabel('Amount').fill('75.00');
+				await targetAmount.fill('75.00');
 				await dialog.getByLabel('Set aside the amount', { exact: true }).check();
 				await dialog.getByRole('button', { name: 'Save' }).click();
 				await expect(dialog).toBeHidden();
