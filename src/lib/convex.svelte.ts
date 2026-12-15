@@ -1,22 +1,14 @@
 import { setupAuth, setupConvex, type FetchAccessToken } from 'convex-svelte';
-import { Option } from 'effect';
 import { useClerkContext } from 'svelte-clerk';
 
 import { env } from '$env/dynamic/public';
 import { PUBLIC_CONVEX_URL } from '$env/static/public';
 
 import { attempt } from './attempt';
+import { convexUrl } from './convexUrl';
 
 export function setupConvexWithClerk() {
-	const local = env.PUBLIC_CONVEX_URL;
-	const convexUrl = Option.getOrThrowWith(
-		Option.liftPredicate(
-			PUBLIC_CONVEX_URL || (/^http:\/\/127\.0\.0\.1:\d+$/.test(local) ? local : ''),
-			(url) => url !== ''
-		),
-		() => new Error('PUBLIC_CONVEX_URL is not set.')
-	);
-	setupConvex(convexUrl);
+	setupConvex(convexUrl(PUBLIC_CONVEX_URL, env.PUBLIC_CONVEX_URL));
 
 	const clerk = useClerkContext();
 	const sessionId = $derived(clerk.session?.id);
