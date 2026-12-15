@@ -11,7 +11,7 @@ export type Fields = FunctionArgs<typeof api.transactions.create>;
 
 type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
 
-type TransferRow = Pick<Row, 'accountId' | 'amount' | 'transfer'>;
+type TransferRow = Pick<Row, 'accountId' | 'amount' | 'date' | 'memo' | 'transfer'>;
 type TransferEdit = Pick<
 	Fields,
 	'accountId' | 'amount' | 'transferAccountId' | 'transferTransactionId'
@@ -37,13 +37,24 @@ export function transferBalanceChange(
 	return change;
 }
 
+function transferSnapshot(row: TransferRow, other: NonNullable<Row['transfer']>) {
+	return {
+		transactionId: other.transactionId,
+		accountId: other.accountId,
+		amount: -row.amount,
+		editedAccountId: row.accountId,
+		date: row.date,
+		memo: row.memo ?? ''
+	};
+}
+
 export function transferToReplace(row: TransferRow, edit: TransferEdit) {
 	if (!row.transfer) return undefined;
-	const { transactionId, accountId, accountName } = row.transfer;
+	const { accountId, accountName } = row.transfer;
 	const linking = linksAnotherEntry(row, edit);
 	if (edit.transferAccountId === accountId && !linking) return undefined;
 	return {
-		expected: { transactionId, accountId, amount: -row.amount },
+		expected: transferSnapshot(row, row.transfer),
 		accountName,
 		action: edit.transferAccountId === undefined || linking ? 'deletes' : 'moves',
 		balanceChange: transferBalanceChange(row, edit, accountId)
@@ -78,7 +89,6 @@ export interface Draft {
 	amount: string;
 	memo: string;
 	readonly lines: Line[];
-	readonly originalSplits: Fields['splits'];
 	readonly choice: Choice;
 	readonly picked: boolean;
 	remember: boolean;
@@ -86,7 +96,13 @@ export interface Draft {
 		| { readonly value: string; readonly date: string; readonly amount: number | undefined }
 		| undefined;
 	readonly nextLineKey: number;
-	readonly filledFrom: SavedSize | null;
+	readonly filledFrom: Original | null;
+}
+
+interface Original extends TransferRow {
+	readonly _id: Id<'transactions'>;
+	readonly splits: Fields['splits'];
+	payeeName: string | null;
 }
 
 interface SavedSize {
@@ -95,6 +111,7 @@ interface SavedSize {
 }
 
 export interface Saved extends SavedSize {
+	readonly _id: Id<'transactions'>;
 	readonly accountId: Id<'accounts'>;
 	readonly payeeName: string | null;
 	readonly startingBalance: boolean;
@@ -109,7 +126,7 @@ export interface Saved extends SavedSize {
 				readonly memo: string | null;
 		  }[]
 		| null;
-	readonly transfer: { readonly accountId: Id<'accounts'> } | null;
+	readonly transfer: Row['transfer'];
 	readonly bankRows: readonly unknown[];
 }
 
@@ -212,7 +229,6 @@ export function openDraft(start: {
 			amount: '',
 			memo: '',
 			lines: [],
-			originalSplits: undefined,
 			choice: { kind: 'uncategorized' },
 			picked: false,
 			remember: true,
@@ -241,30 +257,62 @@ export function openDraft(start: {
 		amount: shownSize(saved.amount),
 		memo: saved.memo ?? '',
 		lines,
-		originalSplits,
 		choice: choiceOf(saved),
 		picked: false,
 		remember: true,
 		link: undefined,
 		nextLineKey: lines.length,
-		filledFrom: { date: saved.date, amount: saved.amount }
+		filledFrom: {
+			_id: saved._id,
+			splits: originalSplits,
+			accountId: saved.accountId,
+			date: saved.date,
+			amount: saved.amount,
+			memo: saved.memo,
+			payeeName: saved.payeeName,
+			transfer: saved.transfer
+		}
 	};
 }
 
 export function followSaved(draft: Draft, live: SavedSize): Draft {
 	const before = draft.filledFrom;
-	if (before === null) return { ...draft, filledFrom: live };
+	if (before === null) return draft;
 	const dateUntouched = draft.date === before.date;
 	const amountUntouched =
 		draft.amount === shownSize(before.amount) && draft.direction === directionOf(before.amount);
 	return {
 		...draft,
-		filledFrom: live,
+		filledFrom: {
+			...before,
+			date: dateUntouched ? live.date : before.date,
+			amount: amountUntouched ? live.amount : before.amount
+		},
 		...(dateUntouched ? { date: live.date } : {}),
 		...(amountUntouched
 			? { amount: shownSize(live.amount), direction: directionOf(live.amount) }
 			: {})
 	};
+}
+
+export function transactionEdit(saved: Original, fields: Fields) {
+	const other = transferToReplace(saved, fields);
+	const transfer = other?.expected ?? (saved.transfer && transferSnapshot(saved, saved.transfer));
+	const edit: FunctionArgs<typeof api.transactions.update> = {
+		transactionId: saved._id,
+		...fields,
+		...(transfer && { expectedTransfer: { ...transfer, intent: other ? 'replace' : 'keep' } }),
+		...(saved.splits && {
+			expectedSplit: {
+				accountId: saved.accountId,
+				date: saved.date,
+				memo: saved.memo ?? '',
+				payee: saved.payeeName ?? '',
+				lines: saved.splits
+			}
+		})
+	};
+	return { edit, other };
 }
 
 function recallsCategory(draft: Draft) {

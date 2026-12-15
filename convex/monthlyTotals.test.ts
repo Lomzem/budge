@@ -2,7 +2,8 @@ import { expect, test } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { splitLinesOf } from './lib/transactions';
+import type { QueryCtx } from './_generated/server';
+import { toRow } from './lib/transactionRows';
 import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
@@ -16,6 +17,36 @@ function replayableSeededRandom(seed: number) {
 	return {
 		int: (below: number) => Math.floor(next() * below),
 		pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T
+	};
+}
+
+async function editOf(ctx: QueryCtx, id: Id<'transactions'>) {
+	const transaction = await ctx.db.get('transactions', id);
+	if (!transaction) return {};
+	const row = await toRow(ctx, transaction);
+	const { accountId, date, amount, transfer, splits } = row;
+	const memo = row.memo ?? '';
+	return {
+		expectedSplit: splits && {
+			accountId,
+			date,
+			memo,
+			payee: row.payeeName ?? '',
+			lines: splits.map(({ categoryId, amount, memo }) => ({
+				categoryId,
+				amount,
+				memo: memo ?? ''
+			}))
+		},
+		expectedTransfer: transfer && {
+			editedAccountId: accountId,
+			date,
+			memo,
+			intent: 'replace' as const,
+			transactionId: transfer.transactionId,
+			accountId: transfer.accountId,
+			amount: -amount
+		}
 	};
 }
 
@@ -98,47 +129,32 @@ test.each([1, 2, 3, 4, 5])(
 			} else if (action === 2) {
 				const transactionId = rand.pick(live);
 				const change = entry();
-				const current = await t.run((ctx) => ctx.db.get('transactions', transactionId));
-				let expectedSplits = current?.split
-					? (await t.run((ctx) => splitLinesOf(ctx, transactionId))).map(
-							({ categoryId, amount, memo }) => ({
-								categoryId,
-								amount,
-								memo: memo ?? ''
-							})
-						)
-					: undefined;
-				if ('transferAccountId' in change && expectedSplits) {
+				const saved = await t.run((ctx) => editOf(ctx, transactionId));
+				let { expectedSplit } = saved;
+				if ('transferAccountId' in change && expectedSplit) {
 					expect(
 						await publicErrorCode(
-							owner.mutation(api.transactions.update, { transactionId, expectedSplits, ...change })
+							owner.mutation(api.transactions.update, { transactionId, expectedSplit, ...change })
 						)
 					).toBe('INVALID_INPUT');
 					const { accountId, date, amount, payee, memo } = change;
 					await owner.mutation(api.transactions.update, {
 						transactionId,
-						expectedSplits,
+						expectedSplit,
 						accountId,
 						date,
 						amount,
 						payee,
 						memo
 					});
-					expectedSplits = undefined;
+					expectedSplit = undefined;
 				}
-				const otherId = current?.transferTransactionId;
-				const other =
-					otherId === undefined ? null : await t.run((ctx) => ctx.db.get('transactions', otherId));
-				const replaceTransfer = other && {
-					transactionId: other._id,
-					accountId: other.accountId,
-					amount: other.amount
-				};
+				const { expectedTransfer } = saved;
 				await owner.mutation(api.transactions.update, {
 					transactionId,
 					...change,
-					...(expectedSplits ? { expectedSplits } : {}),
-					...(replaceTransfer ? { replaceTransfer } : {})
+					...(expectedSplit ? { expectedSplit } : {}),
+					...(expectedTransfer ? { expectedTransfer } : {})
 				});
 			} else {
 				const [transactionId] = live.splice(rand.int(live.length), 1);

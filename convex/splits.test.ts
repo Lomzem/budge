@@ -98,24 +98,65 @@ describe('a split', () => {
 				await publicErrorCode(
 					owner.mutation(api.transactions.update, {
 						...edit,
-						expectedSplits,
+						expectedSplit: { ...shop, accountId: checking, lines: expectedSplits },
 						splits: [supplies, food]
 					})
 				)
 			).toBe('INVALID_INPUT');
 		}
 		expect(await saved()).toEqual(before);
-		await owner.mutation(api.transactions.update, { ...plain, expectedSplits: splits });
+		await owner.mutation(api.transactions.update, {
+			...plain,
+			expectedSplit: { ...shop, accountId: checking, lines: splits }
+		});
 		expect(
 			await publicErrorCode(
 				owner.mutation(api.transactions.update, {
 					...edit,
-					expectedSplits: splits
+					expectedSplit: { ...shop, accountId: checking, lines: splits }
 				})
 			)
 		).toBe('INVALID_INPUT');
 		expect(await saved()).toMatchObject({ categoryId: groceries, splits: null });
 	});
+
+	test.each([
+		['date', { date: '2026-09-02' }],
+		['memo', { memo: 'Receipt' }],
+		['payee', { payee: 'Sample Market' }]
+	] as const)(
+		'a changed parent %s protects unchanged lines against stale edits and removal',
+		async (_, revision) => {
+			const { owner, checking, groceries, household, view } = await budgetWithCard();
+			const splits = [
+				{ categoryId: groceries, amount: -6_500, memo: 'Food' },
+				{ categoryId: household, amount: -2_500, memo: '' }
+			];
+			const fields = { ...shop, accountId: checking, amount: -9_000 };
+			const transactionId = await owner.mutation(api.transactions.create, { ...fields, splits });
+			const edit = {
+				...fields,
+				transactionId,
+				expectedSplit: { ...shop, accountId: checking, lines: splits }
+			};
+			await owner.mutation(api.transactions.update, { ...edit, splits, ...revision });
+			const state = () =>
+				Promise.all([
+					owner.query(api.transactions.list, {
+						accountId: checking,
+						paginationOpts: { numItems: 10, cursor: null }
+					}),
+					view()
+				]);
+			const before = await state();
+			for (const change of [{ splits: splits.toReversed() }, { categoryId: groceries }]) {
+				expect(
+					await publicErrorCode(owner.mutation(api.transactions.update, { ...edit, ...change }))
+				).toBe('INVALID_INPUT');
+				expect(await state()).toEqual(before);
+			}
+		}
+	);
 
 	test("is refused unless its lines add up to the Transaction's amount", async () => {
 		const b = await budgetWithCard();
@@ -141,7 +182,7 @@ describe('a split', () => {
 				b.owner.mutation(api.transactions.update, {
 					transactionId,
 					...entered,
-					expectedSplits: entered.splits
+					expectedSplit: { ...shop, accountId: entered.accountId, lines: entered.splits }
 				})
 			)
 		).toBe('INVALID_INPUT');
@@ -189,7 +230,7 @@ describe('a split', () => {
 		await b.owner.mutation(api.transactions.update, {
 			transactionId,
 			...entered,
-			expectedSplits: entered.splits,
+			expectedSplit: { ...shop, accountId: entered.accountId, lines: entered.splits },
 			date: '2026-09-02'
 		});
 		expect(await activityIn(b, '2026-08')).toMatchObject({ Groceries: 0, Household: 0, Card: 0 });
@@ -203,7 +244,7 @@ describe('a split', () => {
 		await b.owner.mutation(api.transactions.update, {
 			transactionId,
 			...unsplit,
-			expectedSplits: splits,
+			expectedSplit: { ...shop, date: '2026-09-02', accountId: entered.accountId, lines: splits },
 			categoryId: b.household
 		});
 		expect(await activityIn(b, '2026-08')).toMatchObject({

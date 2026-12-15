@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { localToday } from '../../src/lib/domain/dates';
 import { withholdQueryResult } from '../heldResponse';
@@ -219,34 +219,71 @@ export const transfers = {
 				}
 			);
 
+			async function editChecking(change: (editor: Locator) => Promise<void>) {
+				const other = await page.context().newPage();
+				try {
+					await other.goto('/');
+					await openAccount(other, 'Checking');
+					await other
+						.getByRole('row')
+						.filter({ hasText: memo })
+						.getByRole('button', { name: /^Transfer/ })
+						.click();
+					const editor = other.getByRole('dialog');
+					await change(editor);
+					await editor.getByRole('button', { name: 'Save', exact: true }).click();
+					await expect(editor).toBeHidden();
+				} finally {
+					await other.close();
+				}
+			}
+
+			const revised = memo + ' revised';
 			await step(
-				'a change in another tab requires a new confirmation before removing the linked import',
+				'a new memo on the Checking side survives both the open confirmation and a second save',
 				async () => {
-					const savings = await balance(page)();
 					await linked.getByRole('button', { name: /^Transfer/ }).click();
 					await choose(dialog.getByLabel('Category or Transfer'), 'Groceries');
 					const save = dialog.getByRole('button', { name: 'Save', exact: true });
 					await save.click();
 					const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
 					await expect(confirm).toContainText('Checking balance change: +$31.17');
+					await editChecking((editor) => editor.getByLabel('Memo', { exact: true }).fill(revised));
 
-					const other = await page.context().newPage();
-					try {
-						await other.goto('/');
-						await openAccount(other, 'Checking');
-						await other
-							.getByRole('row')
-							.filter({ hasText: memo })
-							.getByRole('button', { name: /^Transfer/ })
-							.click();
-						const editor = other.getByRole('dialog');
+					await expect(page.locator('tr').filter({ hasText: revised })).toHaveCount(1);
+					for (const attempt of [1, 2]) {
+						if (attempt === 2) await save.click();
+						await expect(confirm).toContainText('Checking balance change: +$31.17');
+						await confirm.getByRole('button', { name: 'Save' }).click();
+						await expect(confirm).toBeHidden();
+						await expect(save).toBeEnabled();
+						await expect(dialog.getByRole('alert')).toContainText('Transfer changed');
+						await expect(dialog.getByLabel('Memo', { exact: true })).toHaveValue(memo);
+					}
+					await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+					await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+					await expect(dialog).toBeHidden();
+					await reloadOnceSaved(page);
+					await expect(linked).toContainText(revised);
+				}
+			);
+
+			await step(
+				'a change in another tab requires a new confirmation before removing the linked import',
+				async () => {
+					const savings = await balance(page)();
+					await linked.getByRole('button', { name: /^Transfer/ }).click();
+					await expect(dialog.getByLabel('Memo', { exact: true })).toHaveValue(revised);
+					await choose(dialog.getByLabel('Category or Transfer'), 'Groceries');
+					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					await save.click();
+					const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
+					await expect(confirm).toContainText('Checking balance change: +$31.17');
+
+					await editChecking(async (editor) => {
 						await editor.getByLabel('Amount', { exact: true }).fill('41.17');
 						await expect(editor).toContainText('Savings balance change: +$10.00');
-						await editor.getByRole('button', { name: 'Save', exact: true }).click();
-						await expect(editor).toBeHidden();
-					} finally {
-						await other.close();
-					}
+					});
 
 					await expect.poll(balance(page)).toBe(savings + 1000);
 					await expect(confirm).toContainText('Checking balance change: +$31.17');
@@ -258,6 +295,7 @@ export const transfers = {
 					await confirm.getByRole('button', { name: 'Save' }).click();
 					await expect(dialog).toBeHidden();
 					await expect(linked).toContainText('Groceries');
+					await expect(linked).toContainText(revised);
 					await openAccount(page, 'Checking');
 					await expect(linked).toHaveCount(0);
 				}

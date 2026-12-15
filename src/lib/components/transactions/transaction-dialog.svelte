@@ -48,7 +48,7 @@
 		removeLine,
 		savedCategoryOf,
 		transferBalanceChange,
-		transferToReplace,
+		transactionEdit,
 		view,
 		type World
 	} from '$lib/transactionEditor';
@@ -306,6 +306,7 @@
 	function renamed(payeeId: Id<'payees'>, name: string) {
 		const untouched = !changed() && transaction?.payeeId === payeeId;
 		draft.payee = name;
+		if (draft.filledFrom && transaction?.payeeId === payeeId) draft.filledFrom.payeeName = name;
 		if (untouched) pristine = JSON.stringify(draft);
 		ondone?.('Payee renamed');
 	}
@@ -356,23 +357,18 @@
 			return;
 		}
 		const { fields } = payload;
-		if (!transaction) return saveFields(then, fields);
-		const edit = {
-			transactionId: transaction._id,
-			...fields,
-			...(draft.originalSplits && { expectedSplits: draft.originalSplits })
-		};
-		const other = transferToReplace(transaction, fields);
+		if (!draft.filledFrom) return saveFields(then, fields);
+		const { edit, other } = transactionEdit(draft.filledFrom, fields);
 		if (other) {
 			confirmReplace = {
 				description: `Saving ${other.action} the other side of this Transfer. ${other.accountName} balance change: ${balanceChange(other.balanceChange)}.`,
-				edit: { ...edit, replaceTransfer: other.expected }
+				edit
 			};
 			return;
 		}
-		if (draft.originalSplits && !fields.splits) {
+		if (edit.expectedSplit && !fields.splits) {
 			confirmReplace = {
-				description: `Saving removes all ${String(draft.originalSplits.length)} split lines and their memos.`,
+				description: `Saving removes all ${String(edit.expectedSplit.lines.length)} split lines and their memos.`,
 				edit
 			};
 			return;
@@ -977,7 +973,7 @@
 	<AlertDialog.Content returnFocus={confirmFocus}>
 		<AlertDialog.Header>
 			<AlertDialog.Title>
-				{confirmReplace?.edit.replaceTransfer
+				{confirmReplace?.edit.expectedTransfer
 					? 'Replace this Transfer?'
 					: 'Remove these split lines?'}
 			</AlertDialog.Title>

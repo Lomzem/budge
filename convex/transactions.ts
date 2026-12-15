@@ -28,9 +28,9 @@ import {
 	payeeNameOf,
 	requireUnlocked,
 	saveTransaction,
-	type SplitInput,
 	splitLinesOf,
 	transferCandidatesOf,
+	transferEdit,
 	transferReplacement
 } from './lib/transactions';
 
@@ -420,6 +420,10 @@ function narrowestIndex(
 	return transactions.withIndex('by_date', (q) => q.gte('date', first).lte('date', last));
 }
 
+const splitLines = v.array(
+	v.object({ categoryId: v.id('categories'), amount: v.number(), memo: v.string() })
+);
+
 const transactionInput = {
 	accountId: v.id('accounts'),
 	date: v.string(),
@@ -429,9 +433,7 @@ const transactionInput = {
 	categoryId: v.optional(v.id('categories')),
 	memo: v.string(),
 
-	splits: v.optional(
-		v.array(v.object({ categoryId: v.id('categories'), amount: v.number(), memo: v.string() }))
-	),
+	splits: v.optional(splitLines),
 
 	transferAccountId: v.optional(v.id('accounts')),
 
@@ -449,18 +451,33 @@ export const create = mutation({
 	}
 });
 
+const savedSplit = v.object({
+	accountId: transactionInput.accountId,
+	date: transactionInput.date,
+	payee: transactionInput.payee,
+	memo: transactionInput.memo,
+	lines: splitLines
+});
+
 async function matchesSavedSplit(
 	ctx: QueryCtx,
 	transaction: Doc<'transactions'>,
-	expected: readonly SplitInput[] | undefined
+	expected: Infer<typeof savedSplit> | undefined
 ) {
 	if (transaction.split !== true) return expected === undefined;
-	if (expected === undefined) return false;
+	if (
+		!expected ||
+		expected.accountId !== transaction.accountId ||
+		expected.date !== transaction.date ||
+		expected.memo !== (transaction.memo ?? '') ||
+		expected.payee !== ((await payeeNameOf(ctx, transaction)) ?? '')
+	)
+		return false;
 	const saved = await splitLinesOf(ctx, transaction._id);
 	return (
-		saved.length === expected.length &&
+		saved.length === expected.lines.length &&
 		saved.every((line, index) => {
-			const original = expected[index];
+			const original = expected.lines[index];
 			return (
 				original?.categoryId === line.categoryId &&
 				original.amount === line.amount &&
@@ -473,26 +490,26 @@ async function matchesSavedSplit(
 export const update = mutation({
 	args: {
 		transactionId: v.id('transactions'),
-		replaceTransfer: v.optional(transferReplacement),
-		expectedSplits: transactionInput.splits,
+		expectedTransfer: v.optional(transferEdit),
+		expectedSplit: v.optional(savedSplit),
 		...transactionInput
 	},
 	returns: v.null(),
 	handler: async (
 		ctx,
-		{ transactionId, replaceTransfer, expectedSplits, rememberCategory = false, ...input }
+		{ transactionId, expectedTransfer, expectedSplit, rememberCategory = false, ...input }
 	) => {
 		await requireOwner(ctx);
 		const transaction = await requireTransaction(ctx, transactionId);
-		if (!(await matchesSavedSplit(ctx, transaction, expectedSplits))) {
+		if (!(await matchesSavedSplit(ctx, transaction, expectedSplit))) {
 			throw publicError(
 				'INVALID_INPUT',
-				'The split lines changed. Close and reopen this Transaction to review it before saving.'
+				'This Transaction or its split lines changed. Close and reopen this Transaction to review it before saving.'
 			);
 		}
 		await saveTransaction(ctx, transaction, input, {
 			rememberCategory,
-			replaceTransfer
+			expectedTransfer: expectedTransfer ?? 'unlinked'
 		});
 		return null;
 	}

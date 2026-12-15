@@ -368,10 +368,19 @@ describe('a Reconciled Transaction', () => {
 			cleared: true
 		});
 		await b.reconcile(b.discover, -10_000);
+		const other = {
+			transactionId: cardSide._id,
+			accountId: b.discover,
+			amount: 10_000,
+			editedAccountId: b.checking,
+			date: '2026-08-20',
+			memo: ''
+		};
 
 		for (const attempt of [
 			b.owner.mutation(api.transactions.update, {
 				transactionId: payment,
+				expectedTransfer: { ...other, intent: 'keep' },
 				accountId: b.checking,
 				transferAccountId: b.discover,
 				date: '2026-08-20',
@@ -382,7 +391,7 @@ describe('a Reconciled Transaction', () => {
 			b.owner.mutation(api.transactions.categorize, {
 				transactionId: payment,
 				choice: { kind: 'uncategorized' },
-				replaceTransfer: { transactionId: cardSide._id, accountId: b.discover, amount: 10_000 }
+				replaceTransfer: other
 			}),
 			b.owner.mutation(api.transactions.remove, { transactionId: payment })
 		]) {

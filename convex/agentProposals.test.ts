@@ -1262,6 +1262,14 @@ describe('linking imported Transactions as a Transfer', () => {
 			...backend,
 			fromChecking,
 			intoCard,
+			linkedCard: {
+				transactionId: intoCard,
+				accountId: accounts.Discover,
+				amount: 25_000,
+				editedAccountId: accounts.Checking,
+				date: dates.checking,
+				memo: ''
+			},
 			firstSide: { transactionId: fromChecking, revision: checkingRow.revision },
 			secondSide: { transactionId: intoCard, revision: cardRow.revision }
 		};
@@ -1569,7 +1577,7 @@ describe('linking imported Transactions as a Transfer', () => {
 	);
 
 	test('replays a transfer proposal by id without re-linking after an owner edit', async () => {
-		const { t, owner, accounts, categories, fromChecking, intoCard, firstSide, secondSide } =
+		const { t, owner, categories, fromChecking, linkedCard, firstSide, secondSide } =
 			await cardPaymentSetup();
 		const proposal = {
 			id: 'transfer-replay',
@@ -1577,7 +1585,7 @@ describe('linking imported Transactions as a Transfer', () => {
 		};
 		const firstResult = await apply(t, proposal);
 		await owner.mutation(api.transactions.categorize, {
-			replaceTransfer: { transactionId: intoCard, accountId: accounts.Discover, amount: 25_000 },
+			replaceTransfer: linkedCard,
 			transactionId: fromChecking,
 			choice: { kind: 'category', categoryId: categories.Groceries }
 		});
@@ -1776,9 +1784,10 @@ describe('linking imported Transactions as a Transfer', () => {
 	test.each<[string, (setup: CardSetup) => Promise<unknown>, { approvedBeforeApply: boolean }]>([
 		[
 			'edits the memo',
-			({ owner, accounts, fromChecking, intoCard }) =>
+			({ owner, accounts, fromChecking, intoCard, linkedCard }) =>
 				owner.mutation(api.transactions.update, {
 					transactionId: fromChecking,
+					expectedTransfer: { ...linkedCard, intent: 'keep' },
 					accountId: accounts.Checking,
 					date: '2026-08-20',
 					amount: -25_000,
@@ -1797,9 +1806,10 @@ describe('linking imported Transactions as a Transfer', () => {
 		],
 		[
 			'changes the date',
-			({ owner, accounts, fromChecking, intoCard }) =>
+			({ owner, accounts, fromChecking, intoCard, linkedCard }) =>
 				owner.mutation(api.transactions.update, {
 					transactionId: fromChecking,
+					expectedTransfer: { ...linkedCard, intent: 'keep' },
 					accountId: accounts.Checking,
 					date: '2026-08-22',
 					amount: -25_000,
@@ -1812,13 +1822,9 @@ describe('linking imported Transactions as a Transfer', () => {
 		],
 		[
 			'recategorizes the Transfer',
-			({ owner, accounts, categories, fromChecking, intoCard }) =>
+			({ owner, categories, fromChecking, linkedCard }) =>
 				owner.mutation(api.transactions.categorize, {
-					replaceTransfer: {
-						transactionId: intoCard,
-						accountId: accounts.Discover,
-						amount: 25_000
-					},
+					replaceTransfer: linkedCard,
 					transactionId: fromChecking,
 					choice: { kind: 'category', categoryId: categories.Groceries }
 				}),

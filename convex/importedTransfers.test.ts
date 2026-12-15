@@ -159,7 +159,14 @@ describe('when both sides are already imported', () => {
 		const change = {
 			transactionId: fromChecking._id,
 			choice: { kind: 'uncategorized' } as const,
-			replaceTransfer: { transactionId: created._id, accountId: savings, amount: 25_000 }
+			replaceTransfer: {
+				transactionId: created._id,
+				accountId: savings,
+				amount: 25_000,
+				editedAccountId: checking,
+				date: fromChecking.date,
+				memo: ''
+			}
 		};
 
 		const link = {
@@ -174,7 +181,7 @@ describe('when both sides are already imported', () => {
 		expect(await state()).toEqual(beforeLinking);
 		await owner.mutation(api.transactions.update, {
 			...link,
-			replaceTransfer: change.replaceTransfer
+			expectedTransfer: { ...change.replaceTransfer, intent: 'replace' }
 		});
 
 		expect(await rows(savings)).toMatchObject([
@@ -193,7 +200,7 @@ describe('when both sides are already imported', () => {
 					payee: '',
 					amount: fromChecking.amount,
 					memo: '',
-					replaceTransfer: change.replaceTransfer
+					expectedTransfer: { ...change.replaceTransfer, intent: 'replace' }
 				})
 			)
 		).toBe('INVALID_INPUT');
@@ -332,7 +339,16 @@ test('linking requires the owner to remove the imported split first and leaves n
 	expect(await rows(savings)).toMatchObject([{ _id: toSavings._id, splits, transfer: null }]);
 	expect(await rows(checking)).toMatchObject([{ _id: fromChecking._id, transfer: null }]);
 
-	await owner.mutation(api.transactions.update, { ...edit, expectedSplits: splits });
+	await owner.mutation(api.transactions.update, {
+		...edit,
+		expectedSplit: {
+			accountId: savings,
+			date: edit.date,
+			memo: '',
+			payee: edit.payee,
+			lines: splits
+		}
+	});
 	await link();
 
 	expect(await rows(savings)).toMatchObject([

@@ -21,6 +21,7 @@ import {
 	removeLine,
 	rowTransferAccounts,
 	type Saved,
+	transactionEdit,
 	transferBalanceChange,
 	transferToReplace,
 	view,
@@ -76,6 +77,7 @@ function newDraft(changes: Partial<Draft> = {}): Draft {
 
 function savedRow(changes: Partial<Saved> = {}): Saved {
 	return {
+		_id: 'withdrawal' as Id<'transactions'>,
 		accountId: checking._id,
 		date: '2026-10-30',
 		amount: -1250,
@@ -433,7 +435,32 @@ describe('replacing the other side of a Transfer', () => {
 		accountName: 'Savings'
 	};
 	const imported = 'import' as Id<'transactions'>;
-	const outflow = { transfer, accountId: checking._id, amount: -1000 };
+	const outflow = {
+		transfer,
+		accountId: checking._id,
+		amount: -1000,
+		date: '2026-10-30',
+		memo: null
+	};
+
+	test('a new confirmation follows only the saved values that reached the draft', () => {
+		const saved = savedRow({ ...outflow, payeeName: null });
+		const opened = openDraft({ saved, defaultAccountId: undefined, accounts, today: '' });
+		const live = { date: '2026-11-02', amount: -1500 };
+		const local = { ...opened, date: '2026-11-01', amount: '12.00' };
+		for (const [draft, date, amount] of [
+			[opened, '2026-11-02', 1500],
+			[local, '2026-10-30', 1000]
+		] as const) {
+			const updated = followSaved(draft, live);
+			const world = worldWith({ saved: { ...saved, ...live } });
+			const payload = payloadOf(choose(updated, groceries, world), world);
+			if (!updated.filledFrom || payload.kind !== 'ready') expect.fail('Expected a valid edit');
+			const { edit, other } = transactionEdit(updated.filledFrom, payload.fields);
+			expect(edit.expectedTransfer).toMatchObject({ date, amount, intent: 'replace' });
+			expect(other?.balanceChange).toBe(-amount);
+		}
+	});
 
 	test.each([
 		{ original: -1000, edited: -1500, change: -2500 },
@@ -605,7 +632,14 @@ describe('transferring between Accounts', () => {
 				undefined
 			);
 			const alreadyLinked = worldWith({
-				saved: { ...imported, transfer: { accountId: savings._id } }
+				saved: {
+					...imported,
+					transfer: {
+						accountId: savings._id,
+						transactionId: 'deposit' as Id<'transactions'>,
+						accountName: savings.name
+					}
+				}
 			});
 			expect(linkQuery(toSavings, alreadyLinked)).toBeUndefined();
 		});

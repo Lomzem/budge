@@ -197,29 +197,53 @@ function editableInput(
 export const transferReplacement = v.object({
 	transactionId: v.id('transactions'),
 	accountId: v.id('accounts'),
-	amount: v.number()
+	amount: v.number(),
+	editedAccountId: v.id('accounts'),
+	date: v.string(),
+	memo: v.string()
 });
+
+export const transferEdit = transferReplacement.extend({
+	intent: v.union(v.literal('keep'), v.literal('replace'))
+});
+
+type ExpectedTransfer = Infer<typeof transferEdit> | 'unlinked';
+
+function matchesTransfer(
+	existing: Doc<'transactions'>,
+	other: Doc<'transactions'>,
+	expected: Infer<typeof transferEdit>
+) {
+	return (
+		expected.transactionId === other._id &&
+		expected.accountId === other.accountId &&
+		expected.amount === other.amount &&
+		expected.editedAccountId === existing.accountId &&
+		expected.date === existing.date &&
+		expected.memo === (existing.memo ?? '')
+	);
+}
 
 function canSaveTransfer(
 	existing: Doc<'transactions'> | null,
 	other: Doc<'transactions'> | null,
 	{ transferAccountId, transferTransactionId }: TransactionInput,
-	expected: Infer<typeof transferReplacement> | undefined
+	expected: ExpectedTransfer | undefined
 ) {
-	if (existing?.transferTransactionId === undefined) return expected === undefined;
+	if (expected === 'unlinked') return existing?.transferTransactionId === undefined;
+	if (existing?.transferTransactionId === undefined) return !expected;
 	if (
 		other === null ||
 		other.transferTransactionId !== existing._id ||
-		other.amount !== -existing.amount
+		other.amount !== -existing.amount ||
+		other.date !== existing.date ||
+		other.memo !== existing.memo
 	) {
 		return false;
 	}
-	if (expected !== undefined) {
-		return (
-			expected.transactionId === other._id &&
-			expected.accountId === other.accountId &&
-			expected.amount === other.amount
-		);
+	if (expected) {
+		if (!matchesTransfer(existing, other, expected)) return false;
+		if (expected.intent === 'replace') return true;
 	}
 	return (
 		transferAccountId === other.accountId &&
@@ -229,7 +253,7 @@ function canSaveTransfer(
 
 export interface SaveOptions {
 	approve?: boolean;
-	replaceTransfer?: Infer<typeof transferReplacement> | undefined;
+	expectedTransfer?: ExpectedTransfer;
 
 	rememberCategory: boolean;
 }
@@ -238,17 +262,17 @@ export async function saveTransaction(
 	ctx: MutationCtx,
 	existing: Doc<'transactions'> | null,
 	change: TransactionInput,
-	{ approve = true, rememberCategory, replaceTransfer }: SaveOptions
+	{ approve = true, rememberCategory, expectedTransfer }: SaveOptions
 ): Promise<Id<'transactions'>> {
 	const { transferAccountId, transferTransactionId, ...given } = change;
 	const counterpart =
 		existing?.transferTransactionId === undefined
 			? null
 			: await ctx.db.get('transactions', existing.transferTransactionId);
-	if (!canSaveTransfer(existing, counterpart, change, replaceTransfer)) {
+	if (!canSaveTransfer(existing, counterpart, change, expectedTransfer)) {
 		throw publicError(
 			'INVALID_INPUT',
-			'The Transfer changed. Review the other side and try again.'
+			'The Transfer changed. Close and reopen this Transaction to review it before saving.'
 		);
 	}
 	const input = editableInput(existing, given, transferAccountId);
@@ -324,7 +348,7 @@ export async function categorizeTransaction(
 		},
 		{
 			approve,
-			replaceTransfer,
+			...(replaceTransfer && { expectedTransfer: { ...replaceTransfer, intent: 'replace' } }),
 			rememberCategory: choice.kind === 'category' && choice.remember === true
 		}
 	);
