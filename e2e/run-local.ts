@@ -74,33 +74,33 @@ async function main() {
 			}
 		}
 		const primary = ready(first, 'primary-backend', setup);
-		let buildFailed = false;
-		const build = run('build', ['run', 'build']).catch((error: unknown) => {
-			buildFailed = true;
+		let setupFailed = false;
+		function failSetup(error: unknown): never {
+			setupFailed = true;
 			throw error;
-		});
+		}
+		const build = run('build', ['run', 'build']).catch(failSetup);
+		const install = shard
+			? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
+					failSetup
+				)
+			: undefined;
 		async function prepare() {
 			await finish([
 				testUserProblem(credentials).then((problem) => {
 					phase('test-user', setup);
 					if (problem) throw new Error(problem);
 				}),
-				...(shard
-					? [
-							run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']),
-							run('discovery', [...playwright, '--list', reporter])
-						]
-					: []),
+				shard ? run('discovery', [...playwright, '--list', reporter]) : undefined,
 				primary
 			]);
-			if (buildFailed) await build;
 			if (!shard) return;
 			const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
 			const selected = partition(all, Number(shard));
 			return { all, selected };
 		}
 		const prepared = prepare();
-		const shared = finish([build, prepared]).then(([, journeys]) => {
+		const shared = finish([build, install, prepared]).then(([, , journeys]) => {
 			phase('shared-setup', setup);
 			return journeys;
 		});
@@ -108,6 +108,7 @@ async function main() {
 		if (startSecondary) {
 			workers.push(
 				prepared.then(async () => {
+					if (setupFailed) await shared;
 					const since = performance.now();
 					return ready(await startSecondary(), 'secondary-backend', since);
 				})
