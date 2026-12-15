@@ -416,6 +416,12 @@ describe('a Reconciled Transaction', () => {
 		const fromChecking = (await b.rows(b.checking)).find((row) => row.amount === -10_000);
 		const intoCard = (await b.rows(b.discover)).find((row) => row.amount === 10_000);
 		assert(fromChecking !== undefined && intoCard !== undefined, 'No import');
+		const [candidate] = await b.owner.query(api.transactions.transferCandidates, {
+			transferAccountId: b.discover,
+			date: fromChecking.date,
+			amount: fromChecking.amount
+		});
+		assert(candidate?._id === intoCard._id);
 
 		expect(
 			await publicErrorCode(
@@ -424,6 +430,7 @@ describe('a Reconciled Transaction', () => {
 					accountId: b.checking,
 					transferAccountId: b.discover,
 					transferTransactionId: intoCard._id,
+					expectedCandidateRevision: candidate.revision,
 					date: '2026-08-20',
 					amount: -10_000,
 					payee: '',

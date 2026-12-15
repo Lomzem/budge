@@ -9,6 +9,11 @@ import { SPLIT_LINE_LIMIT } from './domain/splits';
 
 export type Fields = FunctionArgs<typeof api.transactions.create>;
 
+type TransferCandidate = Pick<
+	FunctionReturnType<typeof api.transactions.transferCandidates>[number],
+	'_id' | 'revision'
+>;
+
 type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
 
 type TransferRow = Pick<Row, 'accountId' | 'amount' | 'date' | 'memo' | 'transfer'>;
@@ -634,7 +639,7 @@ function payloadOf(
 	world: World,
 	choice: Choice,
 	transferAccounts: readonly AccountChoice[],
-	linked: { readonly _id: Id<'transactions'> } | undefined,
+	linked: TransferCandidate | undefined,
 	remembering: Remembering | undefined
 ): Payload {
 	const account = world.accounts.find((a) => a._id === draft.accountId);
@@ -672,14 +677,16 @@ function payloadOf(
 					...shared,
 					...noPayeeOrCategory,
 					transferAccountId: other._id,
-					...(linked === undefined ? {} : { transferTransactionId: linked._id })
+					...(linked === undefined
+						? {}
+						: { transferTransactionId: linked._id, expectedCandidateRevision: linked.revision })
 				}
 			};
 		}
 	}
 }
 
-function transferOf<Candidate extends { readonly _id: Id<'transactions'> }>(
+function transferOf<Candidate extends TransferCandidate>(
 	draft: Draft,
 	world: World,
 	lookup: Lookup<readonly Candidate[]>
@@ -688,7 +695,7 @@ function transferOf<Candidate extends { readonly _id: Id<'transactions'> }>(
 	if (!query) return { kind: 'none' };
 	if (lookup.kind === 'failed') return { kind: 'failed' };
 	if (lookup.kind === 'loading' || lookup.stale) return { kind: 'loading' };
-	const candidates = lookup.data;
+	const candidates = lookup.data.filter((candidate) => candidate._id !== world.saved?._id);
 	const pick = draft.link;
 	const chosen = pick?.date === query.date && pick.amount === query.amount ? pick.value : undefined;
 	let link = '';
@@ -701,7 +708,7 @@ function transferOf<Candidate extends { readonly _id: Id<'transactions'> }>(
 	return { kind: 'loaded', candidates, link };
 }
 
-export function view<Candidate extends { readonly _id: Id<'transactions'> }>(
+export function view<Candidate extends TransferCandidate>(
 	draft: Draft,
 	world: World,
 	linkCandidates: Lookup<readonly Candidate[]>

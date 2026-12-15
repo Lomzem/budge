@@ -51,6 +51,7 @@ const loading = { kind: 'loading' } as const;
 const failed = { kind: 'failed', stale: false } as const;
 
 interface Candidate {
+	readonly revision: string;
 	readonly _id: Id<'transactions'>;
 }
 const noCandidates: Lookup<readonly Candidate[]> = loaded([]);
@@ -619,8 +620,8 @@ describe('transferring between Accounts', () => {
 		const world = worldWith({ saved: imported });
 		const opened = openDraft({ saved: imported, defaultAccountId: undefined, accounts, today: '' });
 		const toSavings = choose(opened, optionOf({ kind: 'transfer', accountId: savings._id }), world);
-		const pending = { _id: 'pending-side' as Id<'transactions'> };
-		const other = { _id: 'other-side' as Id<'transactions'> };
+		const pending = { _id: 'pending-side' as Id<'transactions'>, revision: 'pending-revision' };
+		const other = { _id: 'other-side' as Id<'transactions'>, revision: 'other-revision' };
 
 		test('looks up sides only for an imported Transaction gaining a new Transfer', () => {
 			expect(linkQuery(toSavings, world)).toEqual({
@@ -644,6 +645,20 @@ describe('transferring between Accounts', () => {
 			expect(linkQuery(toSavings, alreadyLinked)).toBeUndefined();
 		});
 
+		test('a move with reversed direction never offers the edited import as the other side', () => {
+			const moved = choose(
+				{ ...opened, accountId: savings._id, direction: 'inflow' },
+				optionOf({ kind: 'transfer', accountId: checking._id }),
+				world
+			);
+			const matches = loaded([{ _id: imported._id, revision: 'original' }, other]);
+			expect(view(moved, world, matches).transfer).toEqual({
+				kind: 'loaded',
+				candidates: [other],
+				link: other._id
+			});
+		});
+
 		test('gives nothing to save while the sides load', () => {
 			expect(payloadOf(toSavings, world, loading)).toEqual({ kind: 'waiting' });
 		});
@@ -657,7 +672,7 @@ describe('transferring between Accounts', () => {
 			expect(empty.kind).toBe('ready');
 			expect(empty.kind === 'ready' && empty.fields).not.toHaveProperty('transferTransactionId');
 			expect(payloadOf(toSavings, world, loaded([pending]))).toMatchObject({
-				fields: { transferTransactionId: pending._id }
+				fields: { transferTransactionId: pending._id, expectedCandidateRevision: pending.revision }
 			});
 		});
 
@@ -665,7 +680,7 @@ describe('transferring between Accounts', () => {
 			const found = loaded([pending, other]);
 			expect(payloadOf(toSavings, world, found)).toEqual({ kind: 'waiting' });
 			expect(payloadOf(chooseLink(toSavings, pending._id), world, found)).toMatchObject({
-				fields: { transferTransactionId: pending._id }
+				fields: { transferTransactionId: pending._id, expectedCandidateRevision: pending.revision }
 			});
 			expect(payloadOf(chooseLink(toSavings, other._id), world, loaded([pending]))).toEqual({
 				kind: 'waiting'
@@ -673,7 +688,7 @@ describe('transferring between Accounts', () => {
 			const changedDate = { ...chooseLink(toSavings, NEW_SIDE), date: '2026-10-31' };
 			expect(payloadOf(changedDate, world, found)).toEqual({ kind: 'waiting' });
 			expect(payloadOf(chooseLink(toSavings, other._id), world, found)).toMatchObject({
-				fields: { transferTransactionId: other._id }
+				fields: { transferTransactionId: other._id, expectedCandidateRevision: other.revision }
 			});
 			const newSide = chooseLink(toSavings, NEW_SIDE);
 			const fresh = payloadOf(choose(newSide, optionOf(toSavings.choice), world), world, found);

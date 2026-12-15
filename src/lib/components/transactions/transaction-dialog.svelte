@@ -107,6 +107,7 @@
 	let confirmReplace = $state<{
 		description: string;
 		edit: Edit;
+		candidates?: typeof candidates;
 	}>();
 	let confirmBankRemoval = $state<Id<'imports'> | null>(null);
 	let unlocked = $state(false);
@@ -154,7 +155,8 @@
 		api.transactions.transferCandidates,
 		() => (open && !retrying ? linkQuery(draft, world) : undefined) ?? 'skip'
 	);
-	const shown = $derived(view(draft, world, lookupOf(linkCandidates)));
+	const candidates = $derived(lookupOf(linkCandidates));
+	const shown = $derived(view(draft, world, confirmReplace?.candidates ?? candidates));
 	const transfer = $derived(shown.transfer);
 	const blankLines = $derived(draft.lines.filter((line) => line.amount.trim() === ''));
 
@@ -362,6 +364,7 @@
 		if (other) {
 			confirmReplace = {
 				description: `Saving ${other.action} the other side of this Transfer. ${other.accountName} balance change: ${balanceChange(other.balanceChange)}.`,
+				candidates,
 				edit
 			};
 			return;

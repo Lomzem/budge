@@ -27,7 +27,17 @@ async function budgetWithTwoCashAccounts() {
 		Object.fromEntries(
 			(await owner.query(api.accounts.list, {})).map((row) => [row.name, row.balance])
 		);
-	return { ...backend, checking, savings, rows, importCsv, balances };
+	const linkTo = async (transferAccountId: Id<'accounts'>, transactionId: Id<'transactions'>) => {
+		const candidates = await owner.query(api.transactions.transferCandidates, {
+			transferAccountId,
+			date: outOfChecking.date,
+			amount: outOfChecking.amount
+		});
+		const selected = candidates.find((candidate) => candidate._id === transactionId);
+		assert(selected);
+		return { transferTransactionId: selected._id, expectedCandidateRevision: selected.revision };
+	};
+	return { ...backend, checking, savings, rows, importCsv, balances, linkTo };
 }
 
 const outOfChecking = { date: '2026-08-20', amount: -25_000, bankText: 'SAMPLE XFER TO SAV 0001' };
@@ -114,6 +124,7 @@ describe('when both sides are already imported', () => {
 		).toEqual([
 			{
 				_id: toSavings._id,
+				revision: expect.any(String) as unknown,
 				date: '2026-08-22',
 				amount: 25_000,
 				payeeName: 'SAMPLE XFER FROM CHK 0001',
@@ -122,13 +133,160 @@ describe('when both sides are already imported', () => {
 		]);
 	});
 
+	test('replacing a linked import requires review of a memo changed during confirmation', async () => {
+		const { owner, t, checking, savings, rows, importCsv, fromChecking, toSavings, linkTo } =
+			await bothImported();
+		await owner.mutation(api.transactions.update, {
+			...asTransfer(fromChecking, savings),
+			...(await linkTo(savings, toSavings._id))
+		});
+		const card = await owner.mutation(api.accounts.create, {
+			name: 'Card',
+			kind: 'creditCard',
+			startingBalance: -40_000
+		});
+		await importCsv(card, intoSavings);
+		const [candidate] = await rows(card);
+		assert(candidate);
+		await owner.mutation(api.transactions.approve, { transactionId: candidate._id });
+		const draft = {
+			...asTransfer(fromChecking, card),
+			memo: 'Reviewed payment',
+			expectedTransfer: {
+				transactionId: toSavings._id,
+				accountId: savings,
+				amount: toSavings.amount,
+				editedAccountId: checking,
+				date: fromChecking.date,
+				memo: '',
+				intent: 'replace' as const
+			}
+		};
+		const frozen = { ...draft, ...(await linkTo(card, candidate._id)) };
+		await owner.mutation(api.transactions.update, {
+			transactionId: candidate._id,
+			accountId: card,
+			amount: candidate.amount,
+			date: candidate.date,
+			payee: candidate.payeeName ?? '',
+			memo: 'Keep this receipt'
+		});
+		const state = () =>
+			t.run(async (ctx) => ({
+				transactions: await ctx.db.query('transactions').collect(),
+				imports: await ctx.db.query('imports').collect(),
+				totals: await ctx.db.query('monthlyTotals').collect()
+			}));
+		const before = await state();
+		expect(await publicErrorCode(owner.mutation(api.transactions.update, frozen))).toBe(
+			'INVALID_INPUT'
+		);
+		expect(await state()).toEqual(before);
+
+		await owner.mutation(api.transactions.update, {
+			...draft,
+			...(await linkTo(card, candidate._id))
+		});
+		expect(await rows(checking)).toMatchObject([
+			{ _id: fromChecking._id, transfer: { transactionId: candidate._id } }
+		]);
+		expect(await rows(savings)).toEqual([]);
+		expect(await rows(card)).toMatchObject([
+			{
+				_id: candidate._id,
+				transfer: { transactionId: fromChecking._id },
+				memo: draft.memo,
+				date: draft.date,
+				bankRows: [{ bankText: intoSavings.bankText }]
+			}
+		]);
+	});
+
+	test('creating a transfer refuses an unreviewed, different or redated import', async () => {
+		const { owner, checking, savings, rows, importCsv, linkTo } = await budgetWithTwoCashAccounts();
+		await importCsv(savings, intoSavings);
+		await importCsv(savings, { ...intoSavings, bankText: 'SECOND DEPOSIT', date: '2026-08-21' });
+		const [first, second] = await rows(savings);
+		assert(first && second);
+		await owner.mutation(api.transactions.approve, { transactionId: first._id });
+		const draft = {
+			accountId: checking,
+			transferAccountId: savings,
+			date: outOfChecking.date,
+			amount: outOfChecking.amount,
+			payee: '',
+			memo: 'Payment'
+		};
+		const reviewed = await linkTo(savings, first._id);
+		const state = () => Promise.all([rows(checking), rows(savings)]);
+		const before = await state();
+		for (const link of [
+			{ transferTransactionId: first._id },
+			{ expectedCandidateRevision: reviewed.expectedCandidateRevision },
+			{ ...reviewed, transferTransactionId: second._id }
+		]) {
+			expect(
+				await publicErrorCode(owner.mutation(api.transactions.create, { ...draft, ...link }))
+			).toBe('INVALID_INPUT');
+			expect(await state()).toEqual(before);
+		}
+		const removed = await linkTo(savings, second._id);
+		await owner.mutation(api.transactions.remove, { transactionId: second._id });
+		const afterRemoval = await state();
+		expect(
+			await publicErrorCode(owner.mutation(api.transactions.create, { ...draft, ...removed }))
+		).toBe('INVALID_INPUT');
+		expect(await state()).toEqual(afterRemoval);
+		await owner.mutation(api.transactions.update, {
+			transactionId: first._id,
+			accountId: savings,
+			date: '2026-08-23',
+			amount: first.amount,
+			payee: first.payeeName ?? '',
+			memo: ''
+		});
+		const afterEdit = await state();
+		expect(
+			await publicErrorCode(owner.mutation(api.transactions.create, { ...draft, ...reviewed }))
+		).toBe('INVALID_INPUT');
+		expect(await state()).toEqual(afterEdit);
+		const created = await owner.mutation(api.transactions.create, {
+			...draft,
+			...(await linkTo(savings, first._id))
+		});
+		expect(await rows(checking)).toMatchObject([
+			{ _id: created, transfer: { transactionId: first._id } }
+		]);
+		expect((await rows(savings)).find((row) => row._id === first._id)).toMatchObject({
+			transfer: { transactionId: created },
+			date: draft.date,
+			memo: draft.memo
+		});
+	});
+
+	test('moving an import and reversing its sign cannot link it to itself', async () => {
+		const { owner, checking, savings, rows, linkTo, toSavings } = await bothImported();
+		const before = await rows(savings);
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.update, {
+					...asTransfer(toSavings, savings),
+					accountId: checking,
+					amount: -toSavings.amount,
+					...(await linkTo(savings, toSavings._id))
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect(await rows(savings)).toEqual(before);
+	});
+
 	test('linking it makes one pair without a third Transaction', async () => {
-		const { owner, checking, savings, rows, balances, fromChecking, toSavings } =
+		const { owner, checking, savings, rows, balances, fromChecking, toSavings, linkTo } =
 			await bothImported();
 
 		await owner.mutation(api.transactions.update, {
 			...asTransfer(fromChecking, savings),
-			transferTransactionId: toSavings._id
+			...(await linkTo(savings, toSavings._id))
 		});
 
 		expect(await rows(checking)).toMatchObject([
@@ -151,7 +309,8 @@ describe('when both sides are already imported', () => {
 	});
 
 	test('linking an import in place of a created side requires consent and invalidates the old confirmation', async () => {
-		const { owner, checking, savings, rows, fromChecking, toSavings } = await bothImported();
+		const { owner, checking, savings, rows, fromChecking, toSavings, linkTo } =
+			await bothImported();
 		await owner.mutation(api.transactions.update, asTransfer(fromChecking, savings));
 		expect(await rows(savings)).toHaveLength(2);
 		const created = (await rows(savings)).find((side) => side._id !== toSavings._id);
@@ -171,7 +330,7 @@ describe('when both sides are already imported', () => {
 
 		const link = {
 			...asTransfer(fromChecking, savings),
-			transferTransactionId: toSavings._id
+			...(await linkTo(savings, toSavings._id))
 		};
 		const state = () => Promise.all([rows(checking), rows(savings)]);
 		const beforeLinking = await state();
@@ -241,7 +400,7 @@ describe('when both sides are already imported', () => {
 test.each(['create-then-import', 'link-existing'] as const)(
 	'a Cash-to-Cash Transfer by %s leaves the budget as it was before either import',
 	async (path) => {
-		const { owner, checking, savings, rows, importCsv } = await budgetWithTwoCashAccounts();
+		const { owner, checking, savings, rows, importCsv, linkTo } = await budgetWithTwoCashAccounts();
 		const budget = () => owner.query(api.budget.month, { month: '2026-08', today: '2026-08-31' });
 		const before = await budget();
 
@@ -252,7 +411,7 @@ test.each(['create-then-import', 'link-existing'] as const)(
 		assert(fromChecking !== undefined, 'The import added nothing.');
 		await owner.mutation(api.transactions.update, {
 			...asTransfer(fromChecking, savings),
-			...(path === 'link-existing' && toSavings ? { transferTransactionId: toSavings._id } : {})
+			...(path === 'link-existing' && toSavings ? await linkTo(savings, toSavings._id) : {})
 		});
 		if (path === 'create-then-import') await importCsv(savings, intoSavings);
 
@@ -285,7 +444,8 @@ test.each(['create-then-import', 'link-existing'] as const)(
 			memo: ''
 		});
 
-		const { owner, checking, card, rows, importCsv, balances, budget } = await budgetWithCard();
+		const { owner, checking, card, rows, importCsv, balances, budget, linkTo } =
+			await budgetWithCard();
 		const intoCard = { ...intoSavings, bankText: 'SAMPLE PAYMENT THANK YOU' };
 		await importCsv(checking, outOfChecking);
 		if (path === 'link-existing') await importCsv(card, intoCard);
@@ -294,7 +454,7 @@ test.each(['create-then-import', 'link-existing'] as const)(
 		assert(fromChecking !== undefined, 'The import added nothing.');
 		await owner.mutation(api.transactions.update, {
 			...asTransfer(fromChecking, card),
-			...(path === 'link-existing' && toCard ? { transferTransactionId: toCard._id } : {})
+			...(path === 'link-existing' && toCard ? await linkTo(card, toCard._id) : {})
 		});
 		if (path === 'create-then-import') await importCsv(card, intoCard);
 
@@ -307,7 +467,8 @@ test.each(['create-then-import', 'link-existing'] as const)(
 );
 
 test('linking requires the owner to remove the imported split first and leaves no orphan lines', async () => {
-	const { owner, t, checking, savings, rows, importCsv } = await budgetWithTwoCashAccounts();
+	const { owner, t, checking, savings, rows, importCsv, linkTo } =
+		await budgetWithTwoCashAccounts();
 	const everyday = await owner.mutation(api.categories.createGroup, { name: 'Everyday' });
 	const category = (name: string) =>
 		owner.mutation(api.categories.create, { groupId: everyday, name });
@@ -329,13 +490,14 @@ test('linking requires the owner to remove the imported split first and leaves n
 		{ categoryId: groceries, amount: 20_000, memo: 'Food' },
 		{ categoryId: household, amount: 5_000, memo: 'Supplies' }
 	];
+	const reviewed = await linkTo(savings, toSavings._id);
 	await owner.mutation(api.transactions.update, { ...edit, splits });
-	const link = () =>
+	const link = (choice: typeof reviewed) =>
 		owner.mutation(api.transactions.update, {
 			...asTransfer(fromChecking, savings),
-			transferTransactionId: toSavings._id
+			...choice
 		});
-	expect(await publicErrorCode(link())).toBe('INVALID_INPUT');
+	expect(await publicErrorCode(link(reviewed))).toBe('INVALID_INPUT');
 	expect(await rows(savings)).toMatchObject([{ _id: toSavings._id, splits, transfer: null }]);
 	expect(await rows(checking)).toMatchObject([{ _id: fromChecking._id, transfer: null }]);
 
@@ -349,7 +511,7 @@ test('linking requires the owner to remove the imported split first and leaves n
 			lines: splits
 		}
 	});
-	await link();
+	await link(await linkTo(savings, toSavings._id));
 
 	expect(await rows(savings)).toMatchObject([
 		{ _id: toSavings._id, splits: null, transfer: { accountId: checking } }

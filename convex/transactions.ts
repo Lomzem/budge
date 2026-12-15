@@ -29,6 +29,7 @@ import {
 	requireUnlocked,
 	saveTransaction,
 	splitLinesOf,
+	transactionRevisionOf,
 	transferCandidatesOf,
 	transferEdit,
 	transferReplacement
@@ -438,6 +439,7 @@ const transactionInput = {
 	transferAccountId: v.optional(v.id('accounts')),
 
 	transferTransactionId: v.optional(v.id('transactions')),
+	expectedCandidateRevision: v.optional(v.string()),
 
 	rememberCategory: v.optional(v.boolean())
 };
@@ -657,6 +659,7 @@ export const transferCandidates = query({
 	returns: v.array(
 		v.object({
 			_id: v.id('transactions'),
+			revision: v.string(),
 			date: v.string(),
 			amount: v.number(),
 			payeeName: v.union(v.string(), v.null()),
@@ -673,6 +676,7 @@ export const transferCandidates = query({
 		return await Promise.all(
 			candidates.map(async (transaction) => ({
 				_id: transaction._id,
+				revision: await transactionRevisionOf(ctx, transaction),
 				date: transaction.date,
 				amount: transaction.amount,
 				payeeName: await payeeNameOf(ctx, transaction),

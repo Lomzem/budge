@@ -137,6 +137,82 @@ export const transfers = {
 			});
 		}
 	},
+	'review-import': {
+		title: 'a changed import needs a fresh review before it replaces a Transfer side',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			await page.setViewportSize({ width: 1280, height: 800 });
+			const dialog = page.getByRole('dialog');
+			const save = dialog.getByRole('button', { name: 'Save', exact: true });
+			const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
+			const memo = 'Payment from Checking';
+			const receipt = 'Keep this receipt';
+			await step('review a Card import in place of the Savings deposit', async () => {
+				await page.goto('/');
+				await openAccount(page, 'Card');
+				await importRow(page, 'SAMPLE CARD PAYMENT', 'Credit');
+				const approve = page.getByRole('button', { name: /^Approve SAMPLE CARD PAYMENT,/ });
+				await approve.click();
+				await expect(approve).toBeHidden();
+				await openAccount(page, 'Checking');
+				await importRow(page, 'SAMPLE PAYMENT OUT', 'Debit');
+				await choose(
+					page.getByRole('button', { name: /Category of SAMPLE PAYMENT OUT on / }),
+					'Transfer: Savings'
+				);
+				await page
+					.getByRole('row')
+					.filter({ hasText: 'To Savings' })
+					.filter({ hasText: '31.17' })
+					.getByRole('button', { name: /^Transfer/ })
+					.click();
+				await choose(dialog.getByLabel('Category or Transfer'), 'Transfer: Card');
+				await expect(
+					dialog.getByRole('radio', { name: /^Link the import SAMPLE CARD PAYMENT/ })
+				).toBeChecked();
+				await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
+				await dialog.getByLabel('Memo', { exact: true }).fill(memo);
+				await save.click();
+				await expect(confirm).toContainText('Savings balance change: −$31.17');
+			});
+
+			await step('edit only the Card memo in another tab', async () => {
+				const other = await page.context().newPage();
+				try {
+					await other.goto('/');
+					await openAccount(other, 'Card');
+					await other.getByRole('button', { name: /^SAMPLE CARD PAYMENT,/ }).click();
+					const editor = other.getByRole('dialog');
+					await editor.getByRole('button', { name: 'Add memo', exact: true }).click();
+					await editor.getByLabel('Memo', { exact: true }).fill(receipt);
+					await editor.getByRole('button', { name: 'Save', exact: true }).click();
+					await expect(editor).toBeHidden();
+					await expect(other.getByRole('row').filter({ hasText: receipt })).toBeVisible();
+				} finally {
+					await other.close();
+				}
+			});
+
+			await step('keep the draft and review the new memo before confirming again', async () => {
+				const accept = confirm.getByRole('button', { name: 'Save' });
+				await accept.click();
+				await expect(dialog.getByRole('alert')).toContainText('import changed');
+				await expect(dialog.getByLabel('Memo', { exact: true })).toHaveValue(memo);
+				await expect(dialog.getByRole('radio', { name: /Keep this receipt/ })).toBeChecked();
+				await save.click();
+				await accept.click();
+				await expect(dialog).toBeHidden();
+				await openAccount(page, 'Card');
+				await reloadOnceSaved(page);
+				await expect(page.getByRole('row').filter({ hasText: memo })).toContainText(
+					'From Checking'
+				);
+				await expect(page.getByRole('row').filter({ hasText: 'SAMPLE CARD PAYMENT' })).toHaveCount(
+					0
+				);
+			});
+		}
+	},
 	'import-link': {
 		title: 'a Transfer from an import links the other import instead of a duplicate',
 		fixture: 'budget-with-accounts',

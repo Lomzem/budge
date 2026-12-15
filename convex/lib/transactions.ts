@@ -44,6 +44,7 @@ export interface TransactionInput {
 	transferAccountId?: Id<'accounts'> | undefined;
 
 	transferTransactionId?: Id<'transactions'> | undefined;
+	expectedCandidateRevision?: string | undefined;
 }
 
 export async function transactionFields(
@@ -264,7 +265,7 @@ export async function saveTransaction(
 	change: TransactionInput,
 	{ approve = true, rememberCategory, expectedTransfer }: SaveOptions
 ): Promise<Id<'transactions'>> {
-	const { transferAccountId, transferTransactionId, ...given } = change;
+	const { transferAccountId, transferTransactionId, expectedCandidateRevision, ...given } = change;
 	const counterpart =
 		existing?.transferTransactionId === undefined
 			? null
@@ -286,7 +287,7 @@ export async function saveTransaction(
 	requireLockKept(existing, fields);
 	await rememberPayee(ctx, existing, fields, rememberCategory);
 	if (transferAccountId === undefined) {
-		if (transferTransactionId !== undefined) {
+		if (transferTransactionId !== undefined || expectedCandidateRevision !== undefined) {
 			throw publicError('INVALID_INPUT', 'Pick the Account to transfer with.');
 		}
 		if (counterpart !== null) await deleteOtherSide(ctx, counterpart);
@@ -296,13 +297,7 @@ export async function saveTransaction(
 	}
 
 	await requireTransfer(ctx, transferAccountId, fields, lines);
-	const otherSide = await otherSideOf(
-		ctx,
-		counterpart,
-		transferAccountId,
-		transferTransactionId,
-		fields
-	);
+	const otherSide = await otherSideOf(ctx, existing, counterpart, transferAccountId, change);
 	const other = otherSideFields(transferAccountId, fields, otherSide);
 	requireLockKept(otherSide.existing, other, true);
 	return await writeTransfer(
@@ -437,21 +432,30 @@ interface OtherSide {
 
 async function otherSideOf(
 	ctx: MutationCtx,
+	existing: Doc<'transactions'> | null,
 	counterpart: Doc<'transactions'> | null,
 	transferAccountId: Id<'accounts'>,
-	transferTransactionId: Id<'transactions'> | undefined,
-	fields: TransactionFields
+	{ transferTransactionId, expectedCandidateRevision, date, amount }: TransactionInput
 ): Promise<OtherSide> {
 	if (transferTransactionId === undefined || transferTransactionId === counterpart?._id) {
+		if (expectedCandidateRevision !== undefined) {
+			throw publicError('INVALID_INPUT', 'Choose the import to link.');
+		}
 		return { existing: counterpart, linking: false };
 	}
-	const candidates = await transferCandidatesOf(ctx, transferAccountId, fields.date, fields.amount);
+	if (transferTransactionId === existing?._id) {
+		throw publicError('INVALID_INPUT', 'A Transfer cannot link a Transaction to itself.');
+	}
+	const candidates = await transferCandidatesOf(ctx, transferAccountId, date, amount);
 	const linked = candidates.find((candidate) => candidate._id === transferTransactionId);
 	if (linked === undefined) {
 		throw publicError(
 			'INVALID_INPUT',
 			'Link an imported Transaction with the opposite amount, within 10 days.'
 		);
+	}
+	if (expectedCandidateRevision !== (await transactionRevisionOf(ctx, linked))) {
+		throw publicError('INVALID_INPUT', 'The import changed. Review it before saving again.');
 	}
 	if (counterpart !== null) await deleteOtherSide(ctx, counterpart);
 	return { existing: linked, linking: true };
