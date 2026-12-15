@@ -2,16 +2,14 @@ import medians from './median-ms.json';
 
 const durations: Readonly<Record<string, number>> = medians;
 
-export function partition(names: string[], shard: number, count = 10) {
-	const bins = Array.from({ length: count }, () => ({ names: [] as string[], time: 0 }));
+function balance(names: string[], count: number) {
 	if (
-		!Number.isInteger(shard) ||
-		!bins[shard - 1] ||
 		!Array.isArray(names) ||
 		new Set(names).size !== names.length ||
 		names.some((name) => typeof name !== 'string' || !/^[\w-]+\/[\w-]+$/.test(name))
 	)
 		throw new Error('Invalid journey inventory or shard.');
+	const bins = Array.from({ length: count }, () => ({ names: [] as string[], time: 0 }));
 	const samples = names
 		.map((name) => durations[name])
 		.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0)
@@ -26,10 +24,22 @@ export function partition(names: string[], shard: number, count = 10) {
 		lightest.names.push(name);
 		lightest.time += weight(name);
 	}
-	if (count === 2) bins.sort((a, b) => b.time - a.time);
-	const selected = bins[shard - 1]?.names;
-	if (!selected?.length) throw new Error('Empty journey shard.');
+	return bins;
+}
+
+export function partition(names: string[], shard: number) {
+	const selected = balance(names, 10)[shard - 1]?.names;
+	if (!Number.isInteger(shard) || !selected) throw new Error('Invalid journey inventory or shard.');
+	if (!selected.length) throw new Error('Empty journey shard.');
 	return selected;
+}
+
+export function workerGroups(names: string[], workers: number) {
+	if (!Number.isSafeInteger(workers) || workers < 1 || workers > names.length)
+		throw new Error('Invalid worker count.');
+	return balance(names, workers)
+		.sort((a, b) => b.time - a.time)
+		.map((bin) => bin.names);
 }
 
 export function readPassed(selected: string[], json: string) {

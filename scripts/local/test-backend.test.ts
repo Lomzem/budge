@@ -17,41 +17,54 @@ import { processGroupAlive } from './processes';
 afterEach(removeFakeCheckouts);
 
 const setupSteps = ['build', 'install'] as const;
+const cases = Array.from({ length: 30 }, (_, i) => 'feature/case-' + String(i));
+
+test('three isolated workers pass and publish shard 10 exactly once', () => {
+	checkRun('success', '', 3);
+});
+
+test('a two-journey shard stops after the primary without testing or publishing', () => {
+	checkRun('undersized', '', 1);
+});
 
 test.each(setupSteps)(
 	'an early %s failure stops the primary without booting another backend, testing or publishing',
 	(step) => {
-		checkFailure(step, 'exit 7', 1);
+		checkRun(step, 'exit 7', 1);
 	}
 );
 
 test.each(setupSteps)(
-	'if %s fails during secondary startup, both backends stop without testing or publishing',
+	'if %s fails during worker startup, all three backends stop without testing or publishing',
 	(step) => {
-		checkFailure(step, 'bun fail.js', 2);
+		checkRun(step, 'bun fail.js', 3);
 	}
 );
 
-test('a different instance on the secondary port receives no environment or functions', () => {
-	checkFailure('build', 'bun fail.js', 2, 'wrong');
+test('a late build failure and a wrong identity on the second backend to start prevent writes to that backend', () => {
+	checkRun('build', 'bun fail.js', 3, 2);
 });
 
-test('a wrong secondary identity fails a shard even when the primary succeeds', () => {
-	checkFailure('identity', '', 2, 'wrong');
-});
+test.each([2, 3])(
+	'a wrong identity on backend %i fails the shard even when the others pass',
+	(worker) => {
+		checkRun('identity', '', 3, worker);
+	}
+);
 
 test.each(['digest', 'cachedDigest', 'missing', 'redirect', 'directory', 'symlink'] as const)(
 	'an invalid backend release (%s) stops the shard before any executable or tests run',
 	(step) => {
-		checkFailure(step, '', 0);
+		checkRun(step, '', 0);
 	}
 );
 
 test('a different instance on the primary port receives no environment or functions', () => {
-	checkFailure('primary', '', 1);
+	checkRun('primary', '', 1, 1);
 });
 
 const errors = {
+	undersized: 'Invalid worker count',
 	build: 'Failed: run build',
 	install: 'Failed: x playwright install',
 	identity: 'Unexpected backend identity.',
@@ -63,18 +76,19 @@ const errors = {
 	missing: 'Missing backend executable',
 	redirect: 'Unexpected backend download redirect'
 };
-type Failure = keyof typeof errors;
-function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
+type Scenario = keyof typeof errors | 'success';
+function fixture(step: Scenario, failure: string, wrongWorker: number) {
+	const discovered = step === 'undersized' ? cases.slice(0, 20) : cases;
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
-	const cases = Array.from({ length: 20 }, (_, i) => 'feature/case-' + String(i));
+	const runTests = step === 'identity' || step === 'success';
 	const cwd = fakeCheckout({
 		'.gitignore': 'node_modules/\ntmp/\nrequests\n',
 		'package.json': JSON.stringify({ scripts: { build } }),
 		'fail.js': `
 			import { readFileSync } from 'node:fs';
 			const deadline = Date.now() + 5000;
-			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 2 && Date.now() < deadline)
+			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 3 && Date.now() < deadline)
 				await Bun.sleep(20);
 			process.exit(7);
 		`,
@@ -82,11 +96,10 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 		'node_modules/.bin/playwright': `#!/bin/sh
 			if [ "$1" = install ]; then ${install}; exit $?; fi
 			if [ "$2" = --list ]; then
-				echo '${JSON.stringify(cases)}' > discovered.json
+				echo '${JSON.stringify(discovered)}' > discovered.json
 				exit 0
 			fi
-			if [ "$FAILURE" = identity ]; then exec bun version.js "$@"; fi
-			touch "$STARTS.tests"
+			${runTests ? 'exec bun version.js "$@"' : 'touch "$STARTS.tests"'}
 		`,
 		'version.js': `
 			import { appendFileSync } from 'node:fs';
@@ -97,7 +110,7 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 				if (!grep.test(' ' + name + ' ')) continue;
 				const start = performance.now();
 				const response = await fetch(process.env.PUBLIC_CONVEX_URL + '/version');
-				if (!response.ok) process.exit(1);
+				if (!response.ok || await response.text() !== process.cwd()) process.exit(1);
 				passed.push([name, Math.ceil(performance.now() - start)]);
 			}
 			await Bun.write('passed.json', JSON.stringify(passed));
@@ -133,15 +146,19 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 			}
 			if (flag('--interface') !== '127.0.0.1') process.exit(1);
 			const cloud = Number(flag('--port'));
-			const secondary = readFileSync(starts, 'utf8') !== '';
-			const wrong = secondary ? ${String(identity === 'wrong')} : ${String(step === 'primary')};
 			const data = dirname(process.argv.at(-1));
 			const storage = dirname(flag('--local-storage'));
 			const mode = statSync(data).mode & 0o777;
 			appendFileSync(starts, [process.pid, cloud, process.cwd(), process.env.HOME, instance, Bun.hash(secret), process.argv[1], data, storage, mode].join('\\t') + '\\n');
+			const workers = readFileSync(starts, 'utf8').trim().split('\\n');
+			const position = workers.findIndex(line => line.split('\\t')[0] === String(process.pid)) + 1;
+			const wrong = position === ${String(wrongWorker)};
 			let starting = true;
 			createServer((request, response) => {
-				if (request.url === '/version') return response.end('test');
+				if (request.url === '/version') {
+					appendFileSync(requests, process.cwd() + ' version\\n');
+					return response.end(process.cwd());
+				}
 				if (request.url !== '/instance_name') {
 					response.statusCode = 404;
 					return response.end();
@@ -194,11 +211,12 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 	writeFileSync(path, archive);
 	const link = join(cwd, 'node_modules/fixture.zip');
 	if (step === 'symlink') symlinkSync(path, link);
-	const cached: Partial<Record<Failure, string>> = {
+	const cached: Partial<Record<Scenario, string>> = {
 		directory: tmp,
 		symlink: link,
 		cachedDigest: path,
-		identity: path
+		identity: path,
+		success: path
 	};
 	const sha256 = createHash('sha256')
 		.update(step === 'digest' || step === 'cachedDigest' ? 'different' : archive)
@@ -212,17 +230,31 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 			}
 		})
 	);
-	const runner = step === 'identity' ? 'github-hosted' : 'self-hosted';
-	return { cwd, tmp, cached: cached[step], runner };
+	const runner = runTests ? 'github-hosted' : 'self-hosted';
+	return { cwd, tmp, cached: cached[step], runner, runTests };
 }
 
-function checkFailure(
-	step: Failure,
-	failure: string,
-	expectedStarts: number,
-	identity: 'match' | 'wrong' = 'match'
-) {
-	const { cwd, tmp, cached, runner } = fixture(step, failure, identity);
+function checkReport(output: string) {
+	expect(output).toMatch(/^shard10=[^\n]+\n$/);
+	const report = JSON.parse(output.slice('shard10='.length)) as {
+		all: string[];
+		passed: [string, number][];
+	};
+	expect(report.all).toEqual(cases);
+	expect(report.passed.map(([name]) => name).sort()).toEqual([
+		'feature/case-19',
+		'feature/case-29',
+		'feature/case-9'
+	]);
+	for (const row of report.passed) {
+		expect(row).toHaveLength(2);
+		expect(Number.isSafeInteger(row[1])).toBe(true);
+		expect(row[1]).toBeGreaterThan(0);
+	}
+}
+
+function checkRun(step: Scenario, failure: string, expectedStarts: number, wrongWorker = 0) {
+	const { cwd, tmp, cached, runner, runTests } = fixture(step, failure, wrongWorker);
 	const result = spawnSync('bun', ['--no-env-file', 'run.js'], {
 		cwd,
 		encoding: 'utf8',
@@ -245,8 +277,13 @@ function checkFailure(
 			E2E_CLERK_USER_EMAIL: 'test@example.invalid'
 		}
 	});
-	expect(result.status).toBe(1);
-	expect(result.stderr).toContain(errors[step]);
+	if (step === 'success') {
+		expect(result.status, result.stderr).toBe(0);
+		checkReport(readFileSync(join(tmp, 'results'), 'utf8'));
+	} else {
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(errors[step]);
+	}
 	const starts = readFileSync(join(tmp, 'starts'), 'utf8')
 		.trim()
 		.split('\n')
@@ -274,7 +311,9 @@ function checkFailure(
 	}
 	for (const field of ['pid', 'cloud', 'dir', 'home', 'instance', 'secretHash'] as const)
 		expect(new Set(starts.map((start) => start[field])).size).toBe(expectedStarts);
-	expect(readdirSync(tmp).toSorted()).toEqual(['fixture.zip', 'starts']);
+	expect(readdirSync(tmp).toSorted()).toEqual(
+		step === 'success' ? ['fixture.zip', 'results', 'starts'] : ['fixture.zip', 'starts']
+	);
 	const requests = readFileSync(join(cwd, 'requests'), 'utf8').trim().split('\n').filter(Boolean);
 	if (!expectedStarts) expect(requests).toEqual([]);
 	else expect(new Set(starts.map((start) => start.binary)).size).toBe(1);
@@ -282,16 +321,18 @@ function checkFailure(
 		expect(requests).toContain(String(starts[0]?.dir) + ' identity');
 		expect(requests.some((line) => / (environment|functions)$/.test(line))).toBe(false);
 	}
-	const secondaryDir = starts[1]?.dir;
-	if (secondaryDir) {
-		const tested = requests
-			.filter((line) => line.endsWith(' tests'))
-			.map((line) => line.replace(/ tests$/, ''));
-		expect(tested).toEqual(step === 'identity' ? [starts[0]?.dir] : []);
-		const primary = starts[0]?.dir;
-		if (step === 'identity' && primary) expect(requests).toContain(primary + ' passed');
-		expect(requests).toContain(secondaryDir + ' identity');
+	const tested: string[] = [];
+	for (const [index, { dir }] of starts.entries()) {
+		const verified = index + 1 !== wrongWorker;
+		if (runTests && verified) tested.push(dir);
+		expect(requests).toContain(dir + ' identity');
 		for (const action of ['environment', 'functions'])
-			expect(requests.includes(secondaryDir + ' ' + action), action).toBe(identity === 'match');
+			expect(requests.includes(dir + ' ' + action), action).toBe(verified);
+	}
+	for (const action of ['tests', 'version', 'passed']) {
+		const suffix = ' ' + action;
+		expect(requests.filter((line) => line.endsWith(suffix)).sort()).toEqual(
+			tested.map((dir) => dir + suffix).sort()
+		);
 	}
 }

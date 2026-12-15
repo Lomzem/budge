@@ -9,7 +9,7 @@ import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/l
 import { portInUse } from '../scripts/local/processes';
 import { redact } from '../scripts/local/redaction';
 import { withTestBackend } from '../scripts/local/test-backend';
-import { partition, readPassed } from './shards';
+import { partition, readPassed, workerGroups } from './shards';
 
 async function finish<T extends unknown[]>(
 	tasks: [...T]
@@ -86,6 +86,7 @@ async function main() {
 					failSetup
 				)
 			: undefined;
+		const workers = ['primary', ...(startSecondary ? ['secondary', 'tertiary'] : [])];
 		async function prepare() {
 			await finish([
 				testUserProblem(credentials).then((problem) => {
@@ -98,26 +99,23 @@ async function main() {
 			if (!shard) return;
 			const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
 			const selected = partition(all, Number(shard));
-			return { all, selected };
+			return { all, selected, groups: workerGroups(selected, workers.length) };
 		}
 		const prepared = prepare();
 		const shared = finish([build, install, prepared]).then(([, , journeys]) => {
 			phase('shared-setup', setup);
 			return journeys;
 		});
-		const workers = [primary];
-		if (startSecondary) {
-			workers.push(
-				prepared.then(async () => {
-					if (setupFailed) await shared;
-					const since = performance.now();
-					return ready(await startSecondary(), 'secondary-backend', since);
-				})
-			);
+		async function startWorker(name: string) {
+			if (!startSecondary || name === 'primary') return primary;
+			await prepared;
+			if (setupFailed) await shared;
+			const since = performance.now();
+			return ready(await startSecondary(), name + '-backend', since);
 		}
 		const results = await finish(
-			workers.map(async (pending, index) => {
-				const [worker, journeys] = await finish([pending, shared]);
+			workers.map(async (name, index) => {
+				const [worker, journeys] = await finish([startWorker(name), shared]);
 				if (index > 0)
 					cpSync(join(dir, '.svelte-kit'), join(worker.dir, '.svelte-kit'), { recursive: true });
 				const testEnv = {
@@ -136,9 +134,10 @@ async function main() {
 					await run('tests', [...playwright, ...args], testEnv);
 					return [];
 				}
-				const assigned = partition(journeys.selected, index + 1, workers.length);
+				const assigned = journeys.groups[index];
+				if (!assigned) throw new Error('Missing worker assignment.');
 				await run(
-					index === 0 ? 'primary-tests' : 'secondary-tests',
+					name + '-tests',
 					[...playwright, reporter, '--grep', ' (?:' + assigned.join('|') + ') '],
 					testEnv,
 					worker
