@@ -19,6 +19,7 @@
 
 	type Evidence = FunctionReturnType<typeof api.heldAccounts.startingBalanceEvidence>;
 	type Imported = Evidence['imported'];
+	type Suggestion = FunctionReturnType<typeof api.heldAccounts.suggestStartingBalance>;
 
 	let {
 		account,
@@ -56,26 +57,23 @@
 	const step = new DialogSession<object, 'suggest' | 'confirm'>();
 	const suggesting = $derived(step.pending('suggest'));
 	const saving = $derived(step.pending('confirm'));
-	let balance = $state('');
+	let draft = $state<string>();
+	let kept = $state<string>();
 	let field = $state<HTMLInputElement | null>(null);
-	let kept: string | null = null;
 	let synced = $state(true);
-	let suggestion = $state('');
+	let suggestion = $state('Asking the bank…');
 	let error = $state('');
 	let invalid = $state('');
-	let asked = $state<{
-		bankBalance: number;
-		imported: Imported;
-		source: NonNullable<Evidence['source']>;
-	} | null>(null);
+	let asked = $state<Extract<Suggestion, { kind: 'suggested' }> | null>(null);
 	let unasked = $state('Asking the bank…');
+	const estimate = $derived(asked === null ? '' : typed(shown(asked.startingBalance)));
+	const balance = $derived(draft ?? kept ?? estimate);
 	const imported = $derived(asked?.imported ?? evidence.data?.imported);
 	const source = $derived(asked?.source ?? evidence.data?.source);
 
 	$effect(() => {
-		if (kept !== null || !confirmed || current.data == null || balance !== '') return;
+		if (kept !== undefined || !confirmed || current.data == null) return;
 		kept = typed(shown(current.data));
-		balance = kept;
 	});
 
 	onMount(() => {
@@ -107,8 +105,7 @@
 
 	async function suggest() {
 		const accountId = account._id;
-		const typedBefore = balance;
-		suggestion = '';
+		suggestion = 'Asking the bank…';
 		asked = null;
 		unasked = 'Asking the bank…';
 		const answer = await step.run('suggest', () =>
@@ -117,36 +114,22 @@
 		if (!answer.ok) {
 			const reason = answer.error?.message ?? "Budge couldn't ask the bank for a balance.";
 			unasked = `Unknown. ${reason}`;
-			suggestion = `${reason} Enter the starting balance.`;
+			suggestion = reason;
 			return;
 		}
 		const outcome = answer.value;
 		if (outcome.kind === 'suggested') {
-			asked = {
-				bankBalance: outcome.bankBalance,
-				imported: outcome.imported,
-				source: outcome.source
-			};
-			const amount = typed(shown(outcome.startingBalance));
-			const basis =
-				'This is an estimate: open What it’s based on, and check it before you confirm.';
-			if (kept !== null && balance === kept) {
-				suggestion = `Budge estimates ${amount}. The confirmed balance stays. ${basis}`;
-			} else if (balance === typedBefore) {
-				balance = amount;
-				suggestion = `Budge filled in an estimate. ${basis}`;
-			} else {
-				suggestion = `Budge estimates ${amount}. Your entry stays. ${basis}`;
-			}
+			asked = outcome;
 		} else if (outcome.kind === 'importing') {
 			unasked = 'Not asked yet: Budge is still bringing in rows.';
-			suggestion =
-				"Budge is still bringing in this Account's rows. Suggest again in a moment, or enter the starting balance.";
+			suggestion = 'Still importing. Suggest again in a moment.';
 		} else if (outcome.kind === 'noBalance') {
 			unasked = "Unknown. The bank didn't report one.";
-			suggestion = "The bank didn't report a balance for this Account. Enter the starting balance.";
+			suggestion = "The bank didn't report a balance.";
 		} else {
 			synced = false;
+			suggestion = 'No bank estimate available.';
+			unasked = 'Unknown.';
 		}
 	}
 
@@ -187,8 +170,7 @@
 		<SignedInput
 			id="starting-balance"
 			bind:ref={field}
-			bind:value={balance}
-			placeholder={suggesting && synced ? 'Asking the bank…' : undefined}
+			bind:value={() => balance, (value: string) => (draft = value)}
 			autocomplete="off"
 			aria-invalid={invalid === '' ? undefined : true}
 			aria-describedby={invalid === '' ? undefined : 'starting-balance-error'}
@@ -196,14 +178,32 @@
 		<p id="starting-balance-error" role="alert" class="text-sm text-destructive empty:hidden">
 			{invalid}
 		</p>
-		{#if current.data != null}
-			<p class="text-sm text-muted-foreground tabular-nums" data-testid="current-starting-balance">
-				Now {formatCents(shown(current.data))}{owed ? ' owed' : ''}
-			</p>
-		{/if}
+		<p class="text-sm text-muted-foreground tabular-nums" aria-live="polite">
+			{#if current.error}
+				Saved balance unavailable
+			{:else if current.data === undefined}
+				Loading saved balance…
+			{:else if current.data === null}
+				No saved balance
+			{:else}
+				<span data-testid="current-starting-balance">
+					Now {formatCents(shown(current.data))}{owed ? ' owed' : ''}
+				</span>
+			{/if}
+		</p>
 	</div>
-	<p role="status" class="text-sm text-muted-foreground">{suggestion}</p>
 	{#if fed}
+		<p role="status" class="min-h-12 text-sm text-muted-foreground sm:min-h-6">
+			{#if asked === null}
+				{suggestion}
+			{:else if draft !== undefined}
+				Estimate {estimate} (entry kept)
+			{:else if kept !== undefined}
+				Estimate {estimate} (confirmed balance kept)
+			{:else}
+				Check the estimate before confirming
+			{/if}
+		</p>
 		<details class="group rounded-md bg-muted text-sm">
 			<summary
 				class="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md px-3 font-bold [&::-webkit-details-marker]:hidden"
@@ -219,7 +219,9 @@
 					<div>
 						<dt class="text-muted-foreground">Bank Account</dt>
 						<dd data-testid="bank-account">
-							{#if source === undefined}
+							{#if source === undefined && evidence.error}
+								Unavailable.
+							{:else if source === undefined}
 								Loading…
 							{:else if source === null}
 								Unknown.
@@ -243,7 +245,9 @@
 					<div>
 						<dt class="text-muted-foreground">Imported since {since ?? 'the cutover date'}</dt>
 						<dd data-testid="imported-since">
-							{#if imported === undefined}
+							{#if imported === undefined && evidence.error}
+								Unavailable.
+							{:else if imported === undefined}
 								Counting…
 							{:else}
 								{imported.count === 0
@@ -274,7 +278,7 @@
 		</details>
 	{/if}
 	<Dialog.Footer {error}>
-		{#if synced}
+		{#if fed && synced}
 			<Button variant="outline" type="button" disabled={suggesting} onclick={suggest}>
 				Suggest again
 			</Button>
