@@ -360,7 +360,7 @@
 {:else if !ready || view === undefined}
 	<p role="status" class="text-muted-foreground">Loading…</p>
 {:else}
-	<div class="flex flex-col gap-1 max-sm:-mt-3 sm:gap-6">
+	<div class="flex flex-col gap-0.5 max-sm:-mt-3 sm:gap-6">
 		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-1 sm:gap-y-4">
 			<div class="flex w-full flex-col gap-1 sm:w-auto">
 				<h1 class="text-2xl font-bold tracking-tight max-sm:sr-only">Budget</h1>

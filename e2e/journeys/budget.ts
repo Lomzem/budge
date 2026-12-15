@@ -1,4 +1,4 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import { localIsoDate } from '../../src/lib/domain/dates';
 import { formatCents } from '../../src/lib/domain/money';
@@ -47,6 +47,15 @@ function sawAStaleMonth() {
 
 function monthName(monthsFromNow: number) {
 	return monthOf(monthsFromNow).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+}
+
+async function expectFourCategoriesAboveTabs(page: Page) {
+	await page.evaluate(() => document.fonts.ready.then(() => undefined));
+	const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
+	const categories = page
+		.getByRole('row')
+		.filter({ has: page.getByRole('textbox', { name: /^Assigned for / }) });
+	for (let i = 0; i < 4; i++) await expectClearOf(categories.nth(i), tabs);
 }
 
 export const budget = {
@@ -577,7 +586,7 @@ export const budget = {
 	'needs-you': {
 		title:
 			'each Needs you item leads to what needs the owner: a filtered register or the overspent Category',
-		fixture: 'budget-with-accounts',
+		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			const needsYou = page.getByRole('region', { name: 'Needs you', exact: true });
 			const rows = page.getByRole('table').getByRole('button', { name: /edit Transaction on/ });
@@ -720,13 +729,16 @@ export const budget = {
 			const stopTouching = await useATouchScreen(page);
 			try {
 				await step(
-					'every exception action is on screen at 320 px, and a touch opens a hidden deficit',
+					'at 320 px the bank alerts leave four Categories above the tabs, and a touch opens a hidden deficit',
 					async () => {
 						await openBudget(page);
 						const phoneOverspent = needsYou.getByRole('button', { name: /^\d+ overspent$/ });
 						await expect(phoneOverspent).toBeVisible();
 						await expect(needsYou.getByRole('link', { name: /^\d+ Uncategorized$/ })).toBeVisible();
 						await expect(needsYou.getByRole('link', { name: /^\d+ Unapproved$/ })).toBeVisible();
+						await expect(needsYou.getByRole('link', { name: /^Bank:/ })).toBeVisible();
+						await expect(needsYou.getByRole('link', { name: /^\d+ bank changes$/ })).toBeVisible();
+						await expectFourCategoriesAboveTabs(page);
 						expect(
 							Number.parseInt((await phoneOverspent.textContent()) ?? '', 10)
 						).toBeGreaterThanOrEqual(2);
@@ -1131,11 +1143,7 @@ export const budget = {
 					"on a 320 px touch screen a Group's actions button takes taps across 44 px",
 					async () => {
 						await openBudget(page);
-						const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
-						const categories = page
-							.getByRole('row')
-							.filter({ has: page.getByRole('textbox', { name: /^Assigned for / }) });
-						for (let i = 0; i < 4; i++) await expectClearOf(categories.nth(i), tabs);
+						await expectFourCategoriesAboveTabs(page);
 						await expectTapTargetHeight(
 							page.getByRole('button', { name: 'Row actions for Rent', exact: true }),
 							44
