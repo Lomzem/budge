@@ -67,7 +67,6 @@ export async function withTestBackend(
 				copyFileSync(join(dir, 'scripts/capacity/harness.js'), join(dir, 'convex/capacity.js'));
 			const home = purpose === 'shard' ? join(dir, '.local-app') : undefined;
 			if (first && home) {
-				cpSync(join(first.dir, '.svelte-kit'), join(dir, '.svelte-kit'), { recursive: true });
 				const cache = join(first.dir, '.local-app', '.cache', 'convex');
 				if (existsSync(cache)) cpSync(cache, join(home, '.cache', 'convex'), { recursive: true });
 			}

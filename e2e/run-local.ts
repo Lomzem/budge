@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, cpSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,12 +10,11 @@ import { redact } from '../scripts/local/redaction';
 import { withTestBackend } from '../scripts/local/test-backend';
 import { partition, readPassed } from './shards';
 
-async function finish<T>(tasks: Promise<T>[]) {
-	const results = await Promise.allSettled(tasks);
-	return results.map((result) => {
-		if (result.status === 'rejected') throw result.reason;
-		return result.value;
-	});
+async function finish<T extends unknown[]>(
+	tasks: [...T]
+): Promise<{ [K in keyof T]: Awaited<T[K]> }> {
+	await Promise.allSettled(tasks);
+	return Promise.all(tasks);
 }
 
 async function main() {
@@ -75,9 +74,13 @@ async function main() {
 			}
 		}
 		const primary = ready(first, 'primary-backend', setup);
+		let buildFailed = false;
+		const build = run('build', ['run', 'build']).catch((error: unknown) => {
+			buildFailed = true;
+			throw error;
+		});
 		async function prepare() {
-			await finish<unknown>([
-				run('build', ['run', 'build']),
+			await finish([
 				testUserProblem(credentials).then((problem) => {
 					phase('test-user', setup);
 					if (problem) throw new Error(problem);
@@ -90,21 +93,31 @@ async function main() {
 					: []),
 				primary
 			]);
+			if (buildFailed) await build;
 			if (!shard) return;
 			const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
 			const selected = partition(all, Number(shard));
 			return { all, selected };
 		}
-		const journeys = await prepare();
+		const prepared = prepare();
+		const shared = finish([build, prepared]).then(([, journeys]) => {
+			phase('shared-setup', setup);
+			return journeys;
+		});
 		const workers = [primary];
 		if (startSecondary) {
-			phase('shared-setup', setup);
-			const since = performance.now();
-			workers.push(startSecondary().then((worker) => ready(worker, 'secondary-backend', since)));
+			workers.push(
+				prepared.then(async () => {
+					const since = performance.now();
+					return ready(await startSecondary(), 'secondary-backend', since);
+				})
+			);
 		}
 		const results = await finish(
 			workers.map(async (pending, index) => {
-				const worker = await pending;
+				const [worker, journeys] = await finish([pending, shared]);
+				if (index > 0)
+					cpSync(join(dir, '.svelte-kit'), join(worker.dir, '.svelte-kit'), { recursive: true });
 				const testEnv = {
 					...credentials,
 					PUBLIC_CONVEX_URL: worker.url,
@@ -127,6 +140,7 @@ async function main() {
 				return readPassed(assigned, readFileSync(join(worker.dir, 'passed.json'), 'utf8'));
 			})
 		);
+		const journeys = await shared;
 		if (!journeys) return;
 		const { all, selected } = journeys;
 		const passed = readPassed(selected, JSON.stringify(results.flat()));

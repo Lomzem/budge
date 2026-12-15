@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, readFileSync, readdirSync, symlinkSync } from 'node:fs';
+import { chmodSync, cpSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { fakeCheckout, removeFakeCheckouts } from '../test-support';
@@ -8,11 +8,33 @@ import { processGroupAlive } from './processes';
 afterEach(removeFakeCheckouts);
 
 test('a failed shard build stops the primary without booting another backend or publishing results', () => {
+	checkBuildFailure('exit 7', 1);
+});
+
+test('when a build fails during secondary startup both backends stop without testing or publishing', () => {
+	checkBuildFailure('bun build.js', 2);
+});
+
+function checkBuildFailure(build: string, expectedStarts: number) {
 	const cwd = fakeCheckout({
 		'.gitignore': 'node_modules/\ntmp/\n',
-		'package.json': '{"scripts":{"build":"exit 7"}}',
+		'package.json': JSON.stringify({ scripts: { build } }),
+		'build.js': `
+			import { readFileSync } from 'node:fs';
+			const deadline = Date.now() + 5000;
+			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 2 && Date.now() < deadline)
+				await Bun.sleep(20);
+			process.exit(7);
+		`,
 		'convex/auth.config.ts': '',
-		'node_modules/.bin/.keep': '',
+		'node_modules/.bin/playwright': `#!/bin/sh
+			if [ "$1" = install ]; then exit 0; fi
+			if [ "$2" = --list ]; then
+				echo '${JSON.stringify(Array.from({ length: 20 }, (_, i) => 'feature/case-' + String(i)))}' > discovered.json
+				exit 0
+			fi
+			touch "$STARTS.tests"
+		`,
 		'node_modules/convex/package.json': '{}',
 		'node_modules/convex/bin/main.js': `
 			import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -33,7 +55,7 @@ test('a failed shard build stops the primary without booting another backend or 
 			await import('./e2e/run-local.ts');
 		`
 	});
-	symlinkSync('/bin/true', join(cwd, 'node_modules/.bin/playwright'));
+	chmodSync(join(cwd, 'node_modules/.bin/playwright'), 0o700);
 	for (const path of ['scripts/local', 'e2e/run-local.ts', 'e2e/shards.ts', 'e2e/median-ms.json'])
 		cpSync(path, join(cwd, path), { recursive: true });
 	const tmp = join(cwd, 'tmp');
@@ -58,8 +80,10 @@ test('a failed shard build stops the primary without booting another backend or 
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain('Failed: run build');
 	const starts = readFileSync(join(tmp, 'starts'), 'utf8').trim().split('\n');
-	expect(starts).toHaveLength(1);
-	expect(starts[0]).toMatch(/^\d+$/);
-	expect(processGroupAlive(Number(starts[0]))).toBe(false);
+	expect(starts).toHaveLength(expectedStarts);
+	for (const pid of starts) {
+		expect(pid).toMatch(/^\d+$/);
+		expect(processGroupAlive(Number(pid))).toBe(false);
+	}
 	expect(readdirSync(tmp)).toEqual(['starts']);
-});
+}
