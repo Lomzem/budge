@@ -2,7 +2,13 @@ import { assert, describe, expect, test } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { publicErrorCode, reviewedTransfer, startBudget, useOwnerEnv } from './test.helper';
+import {
+	publicErrorCode,
+	publicErrorOf,
+	reviewedTransfer,
+	startBudget,
+	useOwnerEnv
+} from './test.helper';
 
 useOwnerEnv();
 
@@ -103,7 +109,10 @@ describe('unlocking a Reconciled Transfer', () => {
 		}
 		const unlocked = await b.unlock();
 		assert(unlocked);
-		expect(await publicErrorCode(b.unlock())).toBe('INVALID_INPUT');
+		expect(await publicErrorOf(b.unlock())).toMatchObject({
+			code: 'INVALID_INPUT',
+			message: expect.stringMatching(/not Reconciled/i)
+		});
 		expect(await publicErrorCode(b.save(expectedTransfer.pairRevision, 'keep'))).toBe(
 			'INVALID_INPUT'
 		);
@@ -119,17 +128,19 @@ describe('unlocking a Reconciled Transfer', () => {
 		async (when) => {
 			const b = await reconciledTransfer();
 			const unlocked = when === 'after' ? await b.unlock() : null;
+			const transactionId = b.expectedTransfer.transactionId;
+			const flags = { _id: transactionId, approved: true, cleared: false, reconciled: false };
+			expect(await b.rows(b.savings)).toMatchObject([{ ...flags, bankRows: [] }]);
 			expect(await b.importCsv(b.savings, intoSavings)).toEqual({
 				added: 0,
 				matched: 1,
 				skipped: 0
 			});
-			const transactionId = b.expectedTransfer.transactionId;
 			await b.owner.mutation(api.transactions.approve, { transactionId });
 			await b.owner.mutation(api.transactions.setCleared, { transactionId, cleared: false });
 			const state = () => Promise.all([b.rows(b.checking), b.rows(b.savings)]);
 			const before = await state();
-			expect(before[1]).toMatchObject([{ _id: transactionId, bankRows: [{ matched: true }] }]);
+			expect(before[1]).toMatchObject([{ ...flags, bankRows: [{ matched: true }] }]);
 			for (let attempt = 0; attempt < 2; attempt++) {
 				if (when === 'before') {
 					expect(await publicErrorCode(b.unlock())).toBe('INVALID_INPUT');
