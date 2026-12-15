@@ -582,7 +582,13 @@
 						bind:ref={submitButton}
 						disabled={moving || covering}
 					>
-						{mode === 'cover' ? (projected ? `Cover ${formatCents(projected)}` : 'Cover') : 'Move'}
+						{#if mode !== 'cover'}
+							Move
+						{:else if projected}
+							Cover {formatCents(projected)}
+						{:else}
+							Cover
+						{/if}
 					</Button>
 					{#if moveDirty}
 						<Button type="button" variant="ghost" onclick={clearMove}>Clear</Button>

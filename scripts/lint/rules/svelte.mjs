@@ -138,7 +138,7 @@ function checkExpression(node, warn) {
 	if (typeof expression.value === 'string' && !expression.value.includes('{'))
 		warn('no-useless-mustaches', node, 'Use plain text.');
 }
-function handlerRules(nodes, start, file, scopes, report) {
+function expressionRules(nodes, start, file, scopes, report) {
 	const sourceCode = {
 		getScope: scopes.getScope,
 		getDeclaredVariables: (node) => [scopes.variableOf(node.local ?? node.id)],
@@ -163,6 +163,13 @@ function handlerRules(nodes, start, file, scopes, report) {
 	});
 	for (const [index, node] of nodes.entries()) {
 		inTemplate = index >= start;
+		if (
+			inTemplate &&
+			node.type === 'ConditionalExpression' &&
+			(node.consequent.type === 'ConditionalExpression' ||
+				node.alternate.type === 'ConditionalExpression')
+		)
+			report('no-nested-ternary', node.start, 'Use an if block instead of a nested ternary.');
 		if (inTemplate && node.type === 'TSAnyKeyword')
 			report(
 				'typescript/no-explicit-any',
@@ -175,7 +182,7 @@ function handlerRules(nodes, start, file, scopes, report) {
 function syntax(nodes, source, file, report, templateStart) {
 	const warn = (id, node, message) => report('svelte/' + id, node.start, message);
 	const scopes = scopesOf(nodes);
-	if (templateStart !== undefined) handlerRules(nodes, templateStart, file, scopes, report);
+	if (templateStart !== undefined) expressionRules(nodes, templateStart, file, scopes, report);
 	reactivity(nodes, file, warn, scopes.variableOf);
 	const dom = new Set(
 		nodes

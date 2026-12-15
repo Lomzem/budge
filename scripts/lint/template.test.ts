@@ -401,6 +401,18 @@ test.each([
 	expect(rules(valid, path)).not.toContain('svelte/' + id);
 });
 
+test('markup checks nested ternary branches independently of scripts and sibling expressions', () => {
+	const source = `<script>const label = busy ? (saving ? "Saving" : "Loading") : "Save";</script>
+<button aria-label={busy ? (saving ? "Saving" : "Loading") : "Save"}>{label}</button>
+<button onclick={() => update(busy ? wait : ready ? save : reset)}>Save</button>
+<button disabled={busy ? locked : false}>{ready ? "Save" : "Reset"}</button>`;
+	expect(
+		lint(file, source)
+			.filter((d) => d.rule === 'no-nested-ternary')
+			.map((d) => d.line)
+	).toEqual([2, 3]);
+});
+
 test('rune modules detect debug calls without rejecting inspect methods', () => {
 	expect(rules('$inspect(x); obj.inspect(x);', 'src/state.svelte.ts')).toEqual([
 		'svelte/no-inspect'

@@ -1354,7 +1354,13 @@
 		onclick={() => approveRow(row, payee)}
 		aria-label="{pending ? 'Approving' : 'Approve'} {payee}, {formatDate(row.date)}"
 	>
-		{pending ? (compactActions.current ? 'Saving…' : 'Approving…') : 'Approve'}
+		{#if !pending}
+			Approve
+		{:else if compactActions.current}
+			Saving…
+		{:else}
+			Approving…
+		{/if}
 	</button>
 {/snippet}
 
@@ -1727,11 +1733,13 @@
 	{#if canShowMore}
 		<div>
 			<Button variant="outline" aria-disabled={more.status === 'LoadingMore'} onclick={showMore}>
-				{more.status === 'LoadingMore'
-					? 'Loading…'
-					: paging === 'search'
-						? 'Search more Transactions'
-						: 'Show more'}
+				{#if more.status === 'LoadingMore'}
+					Loading…
+				{:else if paging === 'search'}
+					Search more Transactions
+				{:else}
+					Show more
+				{/if}
 			</Button>
 		</div>
 	{/if}

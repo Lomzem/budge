@@ -220,7 +220,7 @@ test('the project configuration applies each script rule at its boundary', () =>
 	}
 });
 
-test('the Svelte command reports authored handler offenses at their source lines', () => {
+test('the Svelte command reports template expression offenses at their source lines', () => {
 	const folder = mkdtempSync('.svelte-kit/lint-handlers-');
 	const file = join(folder, 'Handlers.svelte');
 	try {
@@ -238,17 +238,20 @@ const Fx = E;
 <button onclick={() => fatal(task)}>Save</button>
 <button onclick={(E) => E.die()}>Save</button>
 <button onclick={(event: MouseEvent) => E.fail(event)}>Save</button>
-{#each items as fatal (fatal.id)}<button onclick={() => fatal()}>Save</button>{/each}`
+{#each items as fatal (fatal.id)}<button onclick={() => fatal()}>Save</button>{/each}
+<Button>{loading ? 'Loading…' : search ? 'Search more Transactions' : 'Show more'}</Button>
+<Button>{search ? 'Search more Transactions' : 'Show more'}</Button>`
 		);
 		const result = spawnSync('bun', ['scripts/lint/svelte-lint.ts', file], { encoding: 'utf8' });
 		expect(result.status, result.stderr).toBe(1);
 		const lines = result.stderr.trim().split('\n');
-		expect(lines).toHaveLength(5);
+		expect(lines).toHaveLength(6);
 		expect(lines[0]).toMatch(/Handlers\.svelte:6:26 local\/result-errors /);
 		expect(lines[1]).toMatch(/Handlers\.svelte:7:26 local\/no-effect-defects /);
 		expect(lines[2]).toMatch(/Handlers\.svelte:8:27 typescript\/no-explicit-any /);
 		expect(lines[3]).toMatch(/Handlers\.svelte:9:\d+ local\/no-effect-defects /);
 		expect(lines[4]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
+		expect(lines[5]).toMatch(/Handlers\.svelte:14:10 no-nested-ternary /);
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
 	}
