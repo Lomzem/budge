@@ -79,7 +79,7 @@ async function main() {
 			setupFailed = true;
 			throw error;
 		}
-		const build = run('build', ['run', 'build']).catch(failSetup);
+		const build = run('build', ['run', 'build'], { BUDGE_PREVIEW_ONLY: '1' }).catch(failSetup);
 		const install = shard
 			? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
 					failSetup
