@@ -19,12 +19,47 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
+      - &setup
+        name: Check out the event commit and install Bun
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob dotglob
+          contents=(*)
+          (( ${#contents[@]} == 0 ))
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          tools=$(mktemp -d "${RUNNER_TEMP:?}/bun.XXXXXXXX")
+          version=1.4.4
+          integrity='sha512-CHbbkmHVM28T1GFq+6GL4Ao4ujwwYwj1CxFFwEFzLanPfNsId9AhbIP0Q4reWuWBkGimUkoQygrK7Rgjtj3vog=='
+          (
+            export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+            git init --quiet --template=
+            env -i PATH="$PATH" HOME="$tools" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+              timeout 45s git fetch --quiet --depth=1 --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+            git checkout --quiet --detach "$GITHUB_SHA"
+            head=$(git rev-parse HEAD)
+            [[ "$head" == "$GITHUB_SHA" ]]
+          ) &
+          checkout=$!
+          (
+            cd "$tools"
+            curl -qfsS --max-time 45 --max-filesize 64M -o bun.tgz \
+              "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-$version.tgz"
+            digest=$(openssl dgst -sha512 -binary bun.tgz | base64 -w0)
+            [[ "sha512-$digest" == "$integrity" ]] || { echo "Bun archive failed integrity check" >&2; exit 1; }
+            tar -xzf bun.tgz --strip-components=2 package/bin/bun
+            installed=$(./bun --version)
+            [[ "$installed" == "$version" ]]
+          ) &
+          download=$!
+          status=0
+          wait "$checkout" || status=$?
+          wait "$download" || status=$?
+          (( status == 0 )) || exit "$status"
+          [[ -f package.json && ! -L package.json ]]
+          jq -es --arg expected "bun@$version" 'length == 1 and .[0].packageManager == $expected' package.json >/dev/null ||
+            { echo "Expected packageManager bun@$version in package.json" >&2; exit 1; }
+          echo "$tools" >> "$GITHUB_PATH"
       - run: bun --no-env-file scripts/ci/install-fast.mjs && bun run check:fast
 
   types:
@@ -141,12 +176,7 @@ jobs:
       shard9: ${{ steps.check.outputs.shard9 }}
       shard10: ${{ steps.check.outputs.shard10 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
+      - *setup
       - name: Use Node 24 from the runner tool cache
         run: |
           node_bin=$(printf '%s\n' "${RUNNER_TOOL_CACHE:?}"/node/24.*/x64/bin | sort -V | tail -n 1)
