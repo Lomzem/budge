@@ -51,7 +51,9 @@
 						<Icon aria-hidden="true" class="size-5 shrink-0 text-muted-foreground" />
 						<span class="flex-1">{section.label}</span>
 						{#if section.href === '/transactions'}
-							<span class="flex shrink-0 flex-col items-end text-xs/4 font-semibold tabular-nums">
+							<span
+								class="grid h-8 flex-1 grid-rows-2 justify-items-end text-xs/4 font-semibold tabular-nums"
+							>
 								{#if changes && changes.count > 0}
 									<span aria-hidden="true" class="text-warning">
 										{formatBankChangeCount(changes, 'short')}
@@ -59,7 +61,7 @@
 									<span class="sr-only">{formatBankChangeCount(changes)}</span>
 								{/if}
 								{#if unapprovedCount > 0}
-									<span>
+									<span class="row-start-2">
 										{formatUnapprovedCount(unapprovedCount)}<span class="sr-only"> Unapproved</span>
 									</span>
 								{/if}

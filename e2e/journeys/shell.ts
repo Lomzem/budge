@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 
 import { failQueryResult, withholdQueryResult } from '../heldResponse';
-import { expectNothingPastTheRightEdge, openBudget, type Journey } from './journey';
+import { centerOf, expectNothingPastTheRightEdge, openBudget, type Journey } from './journey';
 
 const SECTIONS = ['Budget', 'Transactions', 'Bank', 'Settings'] as const;
 
@@ -138,7 +138,7 @@ export const shell = {
 		}
 	},
 	'bank-count': {
-		title: 'bank changes appear beside Transactions without moving the sidebar links',
+		title: 'the sidebar links and each Transactions count stay in place as the other count changes',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			const changes = await withholdQueryResult(page, 'transactions:bankChangeCount');
@@ -156,17 +156,41 @@ export const shell = {
 				return positions();
 			});
 
+			const transactions = sidebar.getByRole('link', { name: /^Transactions/ });
+			const name = 'Transactions 3 bank changes 4 Unapproved';
+			const bankCount = transactions.getByText('3 changes', { exact: true });
+			const unapproved = transactions.getByText(/^4\s*Unapproved$/);
 			await step('show both counts and keep each link in place', async () => {
 				changes.release();
-				const name = /^Transactions 3 bank changes \d+ Unapproved$/;
-				await expect(
-					sidebar.getByRole('link', { name }).getByText('3 changes', { exact: true })
-				).toBeVisible();
+				await expect(transactions).toHaveAccessibleName(name);
+				await expect(bankCount).toBeVisible();
+				await expect(unapproved).toBeVisible();
 				expect(await positions()).toEqual(before);
 				await page.setViewportSize({ width: 320, height: 640 });
 				const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
-				await expect(tabs.getByRole('link', { name })).toBeVisible();
+				await expect(tabs.getByRole('link', { name, exact: true })).toBeVisible();
 				await expectNothingPastTheRightEdge(page);
+			});
+
+			await step('Approve all and Undo leave the bank count in place', async () => {
+				await page.setViewportSize({ width: 1280, height: 800 });
+				await transactions.click();
+				const bankPosition = await centerOf(bankCount);
+				await page.getByRole('button', { name: 'Approve all 4' }).click();
+				await expect(transactions).toHaveAccessibleName('Transactions 3 bank changes');
+				expect(await centerOf(bankCount)).toEqual(bankPosition);
+				await page.getByRole('button', { name: 'Undo', exact: true }).click();
+				await expect(transactions).toHaveAccessibleName(name);
+				expect(await centerOf(bankCount)).toEqual(bankPosition);
+			});
+
+			await step('resolving the bank changes leaves the Unapproved count in place', async () => {
+				const unapprovedPosition = await centerOf(unapproved);
+				for (const payee of ['GARDEN CENTER', 'STREAMING', 'GYM']) {
+					await page.getByRole('button', { name: `Keep mine: SAMPLE ${payee}` }).click();
+				}
+				await expect(transactions).toHaveAccessibleName('Transactions 4 Unapproved');
+				expect(await centerOf(unapproved)).toEqual(unapprovedPosition);
 			});
 		}
 	},
