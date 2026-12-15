@@ -160,18 +160,33 @@ async function importTrial(source, count, run, phase, diverse = false) {
 		throw new Error('preview skipped work');
 	const commit = await measured(
 		'commit',
-		{ input },
+		{ input: { ...input, includeReview: true } },
 		diverse ? `${source}-diverse` : source,
 		count,
 		run
 	);
-	if (
-		!commit.error &&
-		JSON.stringify(commit.result.result) !==
-			JSON.stringify({ added: count, matched: 0, skipped: 0 })
-	)
-		throw new Error('commit skipped work');
+	if (!commit.error) {
+		const { review, ...counts } = commit.result.result;
+		if (!sameCounts(counts, { added: count, matched: 0, skipped: 0 }))
+			throw new Error('commit skipped work');
+		assertImportReview(review, rows);
+	}
 	return phase === 'commit' ? belowHalf(commit) : belowHalf(preview) && belowHalf(commit);
+}
+
+function assertImportReview(review, rows) {
+	if (review?.length !== rows.length || new Set(review.map((row) => row._id)).size !== rows.length)
+		throw new Error('commit did not review every saved transaction');
+	for (const [index, row] of review.entries()) {
+		const expected = rows[index];
+		if (
+			row.date !== expected.date ||
+			row.amount !== expected.amount ||
+			row.payeeName !== expected.bankText ||
+			row.memo !== null
+		)
+			throw new Error(`commit review differs at row ${index + 1}`);
+	}
 }
 
 async function rebuildTrial(count, run) {
