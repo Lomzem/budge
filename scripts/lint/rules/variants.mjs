@@ -12,10 +12,11 @@ const inline = new Set([
 	'strong',
 	'time'
 ]);
+const maxCombinations = 64;
 const longest = (variants) =>
 	variants.reduce((a, b) => (a.split(/\s+/).length >= b.split(/\s+/).length ? a : b), '');
 export function join(parts, separator = '') {
-	if (parts.reduce((size, v) => size * v.length, 1) > 64) {
+	if (parts.reduce((size, v) => size * v.length, 1) > maxCombinations) {
 		const base = parts.map((v) => v[0]);
 		return [
 			parts.map(longest).join(separator),
@@ -46,9 +47,10 @@ export function variants(node, bindings, seen = new Set()) {
 				node.quasis.flatMap((q, i) => [[q.value.cooked ?? q.value.raw], next(node.expressions[i])])
 			);
 		case 'ConditionalExpression':
-			return [...next(node.consequent), ...next(node.alternate)];
+			return choices(bindings, node.test, next(node.consequent), next(node.alternate));
 		case 'LogicalExpression':
-			return [...(node.operator === '&&' ? [''] : next(node.left)), ...next(node.right)];
+			if (node.operator === '&&') return choices(bindings, node.left, next(node.right), ['']);
+			return [...next(node.left), ...next(node.right)];
 		case 'BinaryExpression':
 			if (node.operator === '+') return join([next(node.left), next(node.right)]);
 			break;
@@ -57,19 +59,29 @@ export function variants(node, bindings, seen = new Set()) {
 	if (!bindings) return ['X'];
 	return classVariants(node, bindings, seen);
 }
+function choices(bindings, expr, yes, no) {
+	const test = bindings?.test?.(expr);
+	if (test === undefined) return [...yes, ...no];
+	return test ? yes : no;
+}
 function classVariants(node, bindings, seen) {
 	const parts = (list) =>
 		join(
 			list.map((n) => variants(n, bindings, seen)),
 			' '
 		);
-	if (node.type === 'Identifier' && bindings.has(node.name) && !seen.has(node.name))
-		return variants(bindings.get(node.name), bindings, new Set([...seen, node.name]));
+	if (node.type === 'Identifier' && bindings.values.has(node.name) && !seen.has(node.name))
+		return variants(bindings.values.get(node.name), bindings, new Set([...seen, node.name]));
 	if (node.type === 'CallExpression' && ['cn', 'clsx'].includes(node.callee.name))
 		return parts(node.arguments);
 	if (node.type === 'ArrayExpression') return parts(node.elements);
 	if (node.type === 'ObjectExpression')
-		return [node.properties.map((p) => p.key?.value ?? p.key?.name).join(' ')];
+		return [
+			node.properties
+				.filter((p) => bindings.test?.(p.value) !== false)
+				.map((p) => p.key?.value ?? p.key?.name)
+				.join(' ')
+		];
 	return [''];
 }
 export const attr = (node, name) =>
@@ -78,18 +90,44 @@ export const attrTexts = (attribute, bindings) =>
 	attribute && attribute.value !== true
 		? join([attribute.value].flat().map((v) => variants(v, bindings)))
 		: [];
+function condition(node, decide) {
+	if (node?.type === 'Literal') return Boolean(node.value);
+	if (node?.type === 'Identifier') return decide(node.name);
+	if (node?.type === 'MemberExpression' && !node.computed && node.object.type === 'Identifier')
+		return decide(node.object.name + '.' + node.property.name);
+	if (node?.operator === '!') {
+		const value = condition(node.argument, decide);
+		if (value !== undefined) return !value;
+	}
+}
 export function classes(node, bindings) {
-	const directives = node.attributes
-		.filter((a) => a.type === 'ClassDirective')
-		.map((a) => a.name)
-		.join(' ');
-	const values = attrTexts(attr(node, 'class'), bindings);
-	return (values.length ? values : ['']).map((value) =>
-		(value + ' ' + directives)
-			.trim()
-			.split(/\s+/)
-			.map((c) => c.split(/:(?![^[]*\])/).at(-1))
-	);
+	const directives = node.attributes.filter((a) => a.type === 'ClassDirective');
+	const attribute = attr(node, 'class');
+	const render = (decide) => {
+		const test = (expr) => condition(expr, decide);
+		const suffix = directives
+			.filter((a) => test(a.expression) !== false)
+			.map((a) => a.name)
+			.join(' ');
+		const values = attrTexts(attribute, { values: bindings, test });
+		return (values.length ? values : ['']).map((v) => (v + ' ' + suffix).trim());
+	};
+	const seen = new Set(),
+		shared = new Set();
+	let values = render((key) => {
+		if (seen.has(key)) shared.add(key);
+		seen.add(key);
+	});
+	if (shared.size) {
+		const keys = [...shared].slice(0, Math.log2(maxCombinations));
+		values = Array.from({ length: 2 ** keys.length }, (_, mask) =>
+			render((key) => {
+				const index = keys.indexOf(key);
+				if (index >= 0) return Boolean(mask & (1 << index));
+			})
+		).flat();
+	}
+	return [...new Set(values)].map((v) => v.split(/\s+/).map((c) => c.split(/:(?![^[]*\])/).at(-1)));
 }
 export function visible(node) {
 	if (node.type === 'Text' || node.type === 'ExpressionTag') return variants(node);

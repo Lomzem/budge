@@ -13,6 +13,36 @@ test('the former SectionBadge reports its count at the opening tag', () => {
 test.each([
 	[
 		'no-pills',
+		'<div class="rounded-full"><div>Waiting {count}</div></div>',
+		'<div class="rounded-full"><div><Icon/></div></div>'
+	],
+	[
+		'no-pills',
+		'<button class="rounded-full px-4 py-1" aria-label="3 waiting" />',
+		'<button class="rounded-full w-8 h-8 px-2" aria-label="Add"><Icon/></button>'
+	],
+	[
+		'no-pills',
+		'<button class="rounded-full w-12 h-6" aria-label="3 waiting"><Icon/></button>',
+		'<script>import {Button as AddButton} from "$lib/components/ui/button";</script><AddButton class="size-10 rounded-full p-2" aria-label="Add"><Plus /></AddButton>'
+	],
+	[
+		'no-pills',
+		'<span class="inline-flex text-xs" class:bg-muted={ok} class:px-2={ok} class:py-1={ok}>Pending</span>',
+		'<span class="inline-flex text-xs" class:bg-muted={ok} class:px-2={!ok} class:py-1={!ok}>Pending</span>'
+	],
+	[
+		'no-pills',
+		'<span class={["inline-flex text-xs", ok && "bg-muted", {"px-2 py-1": other}]}>Pending</span>',
+		'<span class={["inline-flex text-xs", ok && "bg-muted", {"px-2 py-1": !ok}]}>Pending</span>'
+	],
+	[
+		'no-pills',
+		'<span class={ok ? "inline-flex text-xs bg-muted" : ""} class:px-2={ok} class:py-1={ok}>Pending</span>',
+		'<span class={ok ? "inline-flex text-xs bg-muted" : ""} class:px-2={!ok} class:py-1={!ok}>Pending</span>'
+	],
+	[
+		'no-pills',
 		'<span class="rounded-full px-2" />',
 		'<button aria-label="Add" class="rounded-full p-2"><Icon /></button>'
 	],

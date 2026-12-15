@@ -25,12 +25,33 @@ function prose(text, { description, muted, subordinate, protectedText }) {
 		return true;
 	return (muted || subordinate) && sentence.test(text);
 }
+function descendantText(node) {
+	if (node.type === 'Text') return Boolean(node.data.trim());
+	if (node.type === 'ExpressionTag') return true;
+	if (node.type === 'SnippetBlock') return false;
+	if (node.type === 'Fragment') return node.nodes.some(descendantText);
+	return [
+		node.fragment,
+		node.body,
+		node.consequent,
+		node.alternate,
+		node.fallback,
+		node.pending,
+		node.then,
+		node.catch
+	].some((child) => child && descendantText(child));
+}
+function roundButton(node, tokens) {
+	const size = (prefix) => tokens.find((token) => token.startsWith(prefix))?.slice(prefix.length);
+	const width = size('w-') ?? size('size-');
+	const height = size('h-') ?? size('size-');
+	if (width && height) return width === height;
+	if (tokens.includes('aspect-square')) return true;
+	if (width || height || size('px-') !== size('py-')) return false;
+	return node.fragment.nodes.some((n) => n.type === 'Component' || n.name === 'svg');
+}
 function allowsRoundControl(node) {
-	if (
-		/^(?:button|Button|Checkbox|Switch|RadioGroup\.Item|Progress|ScrollArea\.Thumb)$/.test(
-			node.name
-		)
-	)
+	if (/^(?:Checkbox|Switch|RadioGroup\.Item|Progress|ScrollArea\.Thumb)$/.test(node.name))
 		return true;
 	if (
 		attrTexts(attr(node, 'role')).some((role) =>
@@ -43,12 +64,15 @@ function allowsRoundControl(node) {
 		attrTexts(attr(node, 'type')).some((type) => type === 'checkbox' || type === 'radio')
 	);
 }
-function pill(node, tokens, hasText) {
+function pill({ node, role, texts }, tokens) {
 	const has = (re) => tokens.some((t) => re.test(t));
 	if (has(/^(?:(?:status|count|filter)-)?(?:pill|badge|chip|tag)$/)) return true;
-	if (!hasText)
-		return tokens.includes('rounded-full') && has(/^px?-[1-9]/) && !allowsRoundControl(node);
-	if (tokens.includes('rounded-full')) return true;
+	if (tokens.includes('rounded-full')) {
+		if (descendantText(node.fragment)) return true;
+		if (role === 'button' || role === 'Button') return !roundButton(node, tokens);
+		return has(/^px?-(?!0$)/) && !allowsRoundControl(node);
+	}
+	if (!texts.length) return false;
 	return (
 		has(/^(inline-flex|inline-block|w-fit)$/) &&
 		has(/^px-(?:0\.5|[12](?:\.5)?)$/) &&
@@ -57,7 +81,8 @@ function pill(node, tokens, hasText) {
 		has(/^(?:bg-|border(?:-|$)|ring(?:-|$))/)
 	);
 }
-function checkClasses(node, sets, hasText, popup, report) {
+function checkClasses(item, popup, report) {
+	const { node, sets } = item;
 	if (node.name === 'select')
 		report(
 			'local/ui-primitives',
@@ -75,7 +100,7 @@ function checkClasses(node, sets, hasText, popup, report) {
 			node.start,
 			'Remove data-closed exit animations so the next tap reaches its target.'
 		);
-	if (sets.some((tokens) => pill(node, tokens, hasText)))
+	if (sets.some((tokens) => pill(item, tokens)))
 		report(
 			'local/no-pills',
 			node.start,
@@ -149,6 +174,12 @@ function aliasesOf(imports) {
 	const aliases = new Map();
 	for (const statement of imports) {
 		const module = statement.source.value.split('/').at(-1);
+		if (module === 'button') {
+			const buttons = statement.specifiers.filter((s) =>
+				['Button', 'Root'].includes(s.imported?.name)
+			);
+			for (const s of buttons) aliases.set(s.local.name, 'Button');
+		}
 		const namespace = { dialog: 'Dialog', 'alert-dialog': 'AlertDialog', card: 'Card' }[module];
 		if (!namespace) continue;
 		for (const s of statement.specifiers) {
@@ -243,10 +274,10 @@ function inspect(scope, members, source, file, bindings, report) {
 		inspectText(item, confirmed && protectedScope, report);
 		const popup =
 			POPUP_CONTENT.test(file) &&
-			attrTexts(attr(node, 'class'), bindings).some((t) =>
+			attrTexts(attr(node, 'class'), { values: bindings }).some((t) =>
 				/\bdata-closed:(animate|fade|zoom|slide)-out/.test(t)
 			);
-		checkClasses(node, sets, texts.length > 0, popup, report);
+		checkClasses(item, popup, report);
 		if (/^(?:\w+\.)?Badge$/.test(node.name))
 			report('local/no-pills', node.start, 'Replace Badge with plain text.');
 		if (repeated(node, texts, sets, source))
