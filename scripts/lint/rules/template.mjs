@@ -4,27 +4,26 @@ import { BANNED_COPY, POPUP_CONTENT, EMPTY_STATE } from '../policy.ts';
 const copyNames = new Set(['aria-label', 'aria-description', 'placeholder', 'title', 'alt']);
 const boundary = /^(AlertDialog|Dialog)\.(Content|Root)$/;
 const control =
-	/^(?:h[1-6]|label|Label|legend|input|Input|select|textarea|button|Button|(?:Dialog|Card)\.Title)$/;
+	/^(?:h[1-6]|label|Label|legend|input|Input|select|textarea|button|Button|(?:AlertDialog|Dialog|Card)\.Title)$/;
 const normalized = (text) => text.trim().replace(/\s+/g, ' ');
 const titleKey = (text) => normalized(text.replace(/[.!?]+\s*$/, '')).toLowerCase();
 
-const instruction = /^Enter .+ to (see|show) .+/i;
+const instruction = /^(?:Enter .+ to (?:see|show) .+|Here(?: is| are|['’]s) your\b)/i;
 const consequence =
 	/^(?:Only some |Not all |(?:\w+ )?(?:at most|at least|between) |(?:You |\w+ )?(?:must|cannot|can't|couldn't) )/i;
-const sentence = /[\p{L}\d][.!?]["”’')\]]?(?=\s|$)/gu;
+const sentence = /[\p{L}\d][.!?]["”’')\]]?(?=\s|$)/u;
 function prose(text, { description, muted, subordinate, protectedText }) {
 	if (EMPTY_STATE.test(text)) return true;
 	if (protectedText || !text.replaceAll('X', '').match(/\p{L}/u)) return false;
 	if (instruction.test(text)) return true;
 	if (consequence.test(text.replace(/^(?:X\s*)+/, ''))) return false;
-	const count = [...text.matchAll(sentence)].length;
-	if (description || count > 1) return true;
+	if (description) return true;
 	if (
 		subordinate &&
 		/^(?:Use|Choose|Select|Add|Pick|Enter|View|Manage|See|Set|Track|This|Here|You)\b/i.test(text)
 	)
 		return true;
-	return (muted || subordinate) && count > 0;
+	return (muted || subordinate) && sentence.test(text);
 }
 function allowsRoundControl(node) {
 	if (
@@ -129,14 +128,21 @@ function confirmation(scope, members) {
 	const has = (name) => members.some((item) => item.role === name);
 	if (scope?.role === 'AlertDialog.Content')
 		return has('AlertDialog.Action') && has('AlertDialog.Cancel');
-	const title = members.find((item) => item.role === 'Dialog.Title')?.texts.join(' ') ?? '';
-	if (/^Delete\b/.test(title))
-		return members.some(({ node }) => attrTexts(attr(node, 'variant')).includes('destructive'));
+	const title = members.find((item) => item.role === 'Dialog.Title');
+	const text = title?.texts.join(' ') ?? '';
+	const buttons = members.filter(({ role }) => role === 'button' || role === 'Button');
+	if (/^Delete\b/.test(text))
+		return (
+			scope?.role === 'Dialog.Content' &&
+			buttons.some(({ node }) => attrTexts(attr(node, 'variant')).includes('destructive'))
+		);
+	if (!text.endsWith('?') || title?.section?.role !== 'Dialog.Header') return false;
+	const footer = members.find((item) => item.role === 'Dialog.Footer');
+	if (!footer) return false;
+	const actions = buttons.filter((item) => item.section === footer);
 	return (
-		title.endsWith('?') &&
-		has('Dialog.Footer') &&
-		members.some(({ texts }) => texts.includes('Cancel')) &&
-		members.some(({ node, texts }) => attr(node, 'onclick') && !texts.includes('Cancel'))
+		actions.some(({ texts }) => texts.includes('Cancel')) &&
+		actions.some(({ node, texts }) => attr(node, 'onclick') && !texts.includes('Cancel'))
 	);
 }
 function aliasesOf(imports) {
@@ -165,11 +171,11 @@ function previous(node) {
 }
 function inspectText(item, confirmed, report) {
 	const { node, role, sets, texts } = item;
-	const description = /^(?:Card|Dialog)\.Description$/.test(role);
-	if (!description && !/^(p|span|small|div|h[1-6]|AlertDialog\.Description)$/.test(role)) return;
+	const description = /^(?:Card|Dialog|AlertDialog)\.Description$/.test(role);
+	if (!description && !/^(p|span|small|div|h[1-6])$/.test(role)) return;
 	const muted = sets.some((tokens) => tokens.includes('text-muted-foreground'));
-	const subordinate = control.test(previous(node)?.name);
-	const protectedText = confirmed || item.warning || role === 'AlertDialog.Description';
+	const subordinate = control.test(item.previousRole);
+	const protectedText = confirmed || item.warning;
 	if (texts.some((text) => prose(text, { description, muted, subordinate, protectedText })))
 		report(
 			'local/no-ui-prose',
@@ -200,6 +206,16 @@ export function template(nodes, source, file, report) {
 	const scopes = collect(nodes, aliases, bindings, report);
 	for (const [scope, members] of scopes) inspect(scope, members, source, file, bindings, report);
 }
+function scopeOf(item, items) {
+	for (let p = item.node.parent; p; p = p.parent) {
+		const outer = items.get(p);
+		if (!outer) continue;
+		if (boundary.test(outer.role)) return outer;
+		if (outer.warning) item.warning = true;
+		if (/^Dialog\.(Header|Footer)$/.test(outer.role)) item.section ??= outer;
+	}
+	return null;
+}
 function collect(nodes, aliases, bindings, report) {
 	const scopes = new Map([[null, []]]);
 	const items = new Map();
@@ -210,17 +226,9 @@ function collect(nodes, aliases, bindings, report) {
 			copy(attrTexts(node), node.start, report);
 		if (!['Component', 'RegularElement'].includes(node.type)) continue;
 		const item = element(node, aliases, bindings);
+		item.previousRole = items.get(previous(node))?.role;
 		items.set(node, item);
-		let scope = null;
-		for (let p = node.parent; p; p = p.parent) {
-			const outer = items.get(p);
-			if (!outer) continue;
-			if (boundary.test(outer.role)) {
-				scope = outer;
-				break;
-			}
-			if (outer.warning) item.warning = true;
-		}
+		const scope = scopeOf(item, items);
 		if (!scopes.has(scope)) scopes.set(scope, []);
 		scopes.get(scope).push(item);
 	}
@@ -230,7 +238,9 @@ function inspect(scope, members, source, file, bindings, report) {
 	const confirmed = confirmation(scope, members);
 	for (const item of members) {
 		const { node, sets, texts } = item;
-		inspectText(item, confirmed, report);
+		const protectedScope =
+			item.role !== 'AlertDialog.Description' || scope?.role === 'AlertDialog.Content';
+		inspectText(item, confirmed && protectedScope, report);
 		const popup =
 			POPUP_CONTENT.test(file) &&
 			attrTexts(attr(node, 'class'), bindings).some((t) =>

@@ -59,6 +59,31 @@ test.each([
 	],
 	[
 		'no-ui-prose',
+		'<script>import {Title as Heading} from "$lib/components/ui/dialog";</script><Heading>Accounts</Heading><p>Choose an account.</p>',
+		'<script>import {Title as Heading} from "$lib/components/ui/dialog";</script><Heading>Accounts</Heading><p>{account.name}</p>'
+	],
+	[
+		'no-ui-prose',
+		'<AlertDialog.Description>Choose a file.</AlertDialog.Description>',
+		'<AlertDialog.Description>{amount}</AlertDialog.Description>'
+	],
+	[
+		'no-ui-prose',
+		'<AlertDialog.Content><AlertDialog.Description>Choose a file.</AlertDialog.Description><AlertDialog.Cancel/><AlertDialog.Content><AlertDialog.Action/></AlertDialog.Content></AlertDialog.Content>',
+		'<script>import * as Confirm from "$lib/components/ui/alert-dialog";</script><Confirm.Content><Confirm.Description>Deletes all Transactions.</Confirm.Description><Confirm.Cancel/><Confirm.Action/></Confirm.Content>'
+	],
+	[
+		'no-ui-prose',
+		'<Dialog.Content><Dialog.Title>Delete Account</Dialog.Title><Dialog.Description>Choose an account.</Dialog.Description><Menu.Item variant="destructive"/></Dialog.Content>',
+		'<Dialog.Header><Dialog.Title>Move date?</Dialog.Title><Dialog.Description>Removes earlier assignments.</Dialog.Description></Dialog.Header><Dialog.Footer><Button>Cancel</Button><Button onclick={move}>Move</Button></Dialog.Footer>'
+	],
+	[
+		'no-ui-prose',
+		'<p class="text-muted-foreground">Choose an account. Start here.</p>',
+		'<p>Deleting this account removes its transactions. This cannot be undone.</p>'
+	],
+	[
+		'no-ui-prose',
 		'<h2>Export</h2><p>Choose the file type below</p>',
 		'<h2>Export</h2><button>Download CSV</button>'
 	],
