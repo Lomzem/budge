@@ -81,6 +81,26 @@ test.each([
 		'<button title={ready && row.open ? "Hide" : "Show"}>{!ready || !row.open ? "Show" : "Hide"}</button>',
 		'<button title={ready && row.open ? "Hide" : "Show"}>{!ready || !row.open ? "Hide" : "Show"}</button>'
 	],
+	[
+		'no-redundant-title',
+		'<button title={row?.mode === "open" ? "Hide" : "Show"}>{row?.mode === "open" ? "Hide" : "Show"}</button>',
+		'<button title={row?.mode === "open" ? "Hide" : "Show"}>{row?.mode === "open" ? "Show" : "Hide"}</button>'
+	],
+	[
+		'no-redundant-title',
+		'<button title={mode === "open" ? "Hide" : "Show"}>{"open" === mode ? "Hide" : "Other"}</button>',
+		'<button title={mode === "open" ? "Hide" : "Show"}>{"open" === mode ? "Show" : "Hide"}</button>'
+	],
+	[
+		'no-redundant-title',
+		'<button title={ready && open ? "Hide" : "Show"}>{ready ? "Hide" : "Other"}</button>',
+		'<button title={ready && open ? "Hide" : "Show"}>{!ready ? "Hide" : "Other"}</button>'
+	],
+	[
+		'no-redundant-title',
+		'<button title={open || ready ? "Hide" : "Show"}>{!ready ? "Show" : "Other"}</button>',
+		'<button title={open || ready ? "Hide" : "Show"}>{ready ? "Show" : "Other"}</button>'
+	],
 	['no-redundant-title', '<button title="XML">XML</button>', '<button title="XML">CSV</button>'],
 	[
 		'no-redundant-title',
