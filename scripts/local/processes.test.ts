@@ -1,8 +1,21 @@
 import { createServer, type Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 
-import { freePort } from './processes';
+import { freePort, stopProcessGroup } from './processes';
+
+test.each(['ESRCH', 'EPERM'])(
+	'stopping a process group accepts only a vanished group on %s',
+	async (code) => {
+		using _kill = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+			if (signal === 0) return true;
+			throw Object.assign(new Error(code), { code });
+		});
+		const stopped = stopProcessGroup(12345);
+		if (code === 'ESRCH') await expect(stopped).resolves.toBeUndefined();
+		else await expect(stopped).rejects.toMatchObject({ code });
+	}
+);
 
 const servers: Server[] = [];
 

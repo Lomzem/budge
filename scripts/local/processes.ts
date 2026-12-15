@@ -59,11 +59,15 @@ export function processGroupAlive(leader: number) {
 }
 
 export async function stopProcessGroup(leader: number) {
-	if (!processGroupAlive(leader)) return;
-	process.kill(-leader, 'SIGINT');
-	for (let waited = 0; waited < 150 && processGroupAlive(leader); waited++) await sleep(100);
-	if (processGroupAlive(leader)) process.kill(-leader, 'SIGKILL');
-	for (let waited = 0; waited < 50 && processGroupAlive(leader); waited++) await sleep(100);
+	try {
+		process.kill(-leader, 'SIGINT');
+		for (let waited = 0; waited < 150 && processGroupAlive(leader); waited++) await sleep(100);
+		if (processGroupAlive(leader)) process.kill(-leader, 'SIGKILL');
+		for (let waited = 0; waited < 50 && processGroupAlive(leader); waited++) await sleep(100);
+	} catch (error) {
+		if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return;
+		throw error;
+	}
 }
 
 export function reachable(url: string) {
