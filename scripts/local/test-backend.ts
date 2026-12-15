@@ -80,13 +80,18 @@ export async function withTestBackend(
 			if (home) {
 				requireNoDeploymentOverrides(dir, 'start the shard backend');
 				mkdirSync(home, { mode: 0o700 });
+				const dataDir =
+					process.platform === 'linux' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
+						? mkdtempSync('/dev/shm/budge-shard-')
+						: undefined;
+				if (dataDir) dirs.push(dataDir);
 				if (!release) {
 					const tools = mkdtempSync(join(tmpdir(), 'budge-convex-'));
 					dirs.push(tools);
 					release = installShardBinary(tools, runtime);
 				}
 				ready = release.then((installed) =>
-					startShardBackend(installed, dir, ports, identity, runtime)
+					startShardBackend(installed, dir, ports, identity, runtime, dataDir)
 				);
 			} else {
 				const logPath = join(dir, 'convex.log');

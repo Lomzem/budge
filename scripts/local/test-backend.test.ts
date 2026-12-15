@@ -1,7 +1,15 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+	chmodSync,
+	cpSync,
+	existsSync,
+	readFileSync,
+	readdirSync,
+	symlinkSync,
+	writeFileSync
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { fakeCheckout, removeFakeCheckouts } from '../test-support';
 import { processGroupAlive } from './processes';
@@ -105,7 +113,7 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 				appendFileSync(process.env.REQUESTS, process.cwd() + ' functions\\n');
 		`,
 		'convex-local-backend': `#!/usr/bin/env bun
-			import { appendFileSync, readFileSync } from 'node:fs';
+			import { appendFileSync, readFileSync, statSync } from 'node:fs';
 			import { createServer } from 'node:http';
 			import { dirname, join } from 'node:path';
 			const tmp = dirname(process.cwd());
@@ -127,7 +135,10 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 			const cloud = Number(flag('--port'));
 			const secondary = readFileSync(starts, 'utf8') !== '';
 			const wrong = secondary ? ${String(identity === 'wrong')} : ${String(step === 'primary')};
-			appendFileSync(starts, [process.pid, cloud, process.cwd(), process.env.HOME, instance, Bun.hash(secret), process.argv[1]].join('\\t') + '\\n');
+			const data = dirname(process.argv.at(-1));
+			const storage = dirname(flag('--local-storage'));
+			const mode = statSync(data).mode & 0o777;
+			appendFileSync(starts, [process.pid, cloud, process.cwd(), process.env.HOME, instance, Bun.hash(secret), process.argv[1], data, storage, mode].join('\\t') + '\\n');
 			let starting = true;
 			createServer((request, response) => {
 				if (request.url === '/version') return response.end('test');
@@ -201,7 +212,8 @@ function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 			}
 		})
 	);
-	return { cwd, tmp, cached: cached[step] };
+	const runner = step === 'identity' ? 'github-hosted' : 'self-hosted';
+	return { cwd, tmp, cached: cached[step], runner };
 }
 
 function checkFailure(
@@ -210,7 +222,7 @@ function checkFailure(
 	expectedStarts: number,
 	identity: 'match' | 'wrong' = 'match'
 ) {
-	const { cwd, tmp, cached } = fixture(step, failure, identity);
+	const { cwd, tmp, cached, runner } = fixture(step, failure, identity);
 	const result = spawnSync('bun', ['--no-env-file', 'run.js'], {
 		cwd,
 		encoding: 'utf8',
@@ -219,6 +231,7 @@ function checkFailure(
 			HOME: cwd,
 			CI: '1',
 			E2E_SHARD: '10',
+			RUNNER_ENVIRONMENT: runner,
 			E2E_CONVEX_ARCHIVE: cached,
 			TMPDIR: tmp,
 			STARTS: join(tmp, 'starts'),
@@ -239,10 +252,19 @@ function checkFailure(
 		.split('\n')
 		.filter(Boolean)
 		.map((line) => {
-			const [pid, cloud, dir, home, instance, secretHash, binary] = line.split('\t');
-			return { pid, cloud, dir, home, instance, secretHash, binary };
+			const [pid, cloud, dir, home, instance, secretHash, binary, data, storage, mode] =
+				line.split('\t');
+			if (!dir || !data) throw new Error('Missing worker paths.');
+			expect(storage).toBe(data);
+			if (process.platform === 'linux' && runner === 'github-hosted') {
+				expect(dirname(data)).toBe('/dev/shm');
+				expect(Number(mode)).toBe(0o700);
+			} else expect(data).toBe(join(dir, '.convex/local/default'));
+			expect(existsSync(data)).toBe(false);
+			return { pid, cloud, dir, home, instance, secretHash, binary, data };
 		});
 	expect(starts).toHaveLength(expectedStarts);
+	expect(new Set(starts.map((start) => start.data)).size).toBe(expectedStarts);
 	for (const { pid, cloud, dir, home } of starts) {
 		expect(pid).toMatch(/^\d+$/);
 		expect(processGroupAlive(Number(pid))).toBe(false);

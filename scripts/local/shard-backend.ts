@@ -41,7 +41,8 @@ export async function startShardBackend(
 	dir: string,
 	{ cloud, site }: BackendPorts,
 	identity: Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>,
-	test: TestRuntime
+	test: TestRuntime,
+	dataDir: string | undefined
 ) {
 	test.ensureOpen();
 	const env = { HOME: test.home, TMPDIR: test.home, PATH: process.env.PATH };
@@ -52,6 +53,7 @@ export async function startShardBackend(
 	test.ensureOpen();
 	const config = localConfigPath(dir);
 	const state = dirname(config);
+	const data = dataDir ?? state;
 	mkdirSync(state, { recursive: true, mode: 0o700 });
 	writeFileSync(
 		config,
@@ -85,8 +87,8 @@ export async function startShardBackend(
 			'--site-proxy-port',
 			String(site),
 			'--local-storage',
-			join(state, 'convex_local_storage'),
-			join(state, 'convex_local_backend.sqlite3')
+			join(data, 'convex_local_storage'),
+			join(data, 'convex_local_backend.sqlite3')
 		],
 		{ cwd: dir, env, detached: true, stdio: 'ignore' }
 	);
