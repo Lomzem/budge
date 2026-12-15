@@ -159,12 +159,12 @@ export const settings = {
 				await page.setViewportSize({ width: 1280, height: 800 });
 				await openBudget(page);
 				await expect(page.getByTestId('ready-to-assign')).toHaveText('$88.00');
-				await expect(
-					page
-						.getByRole('rowgroup')
-						.filter({ hasText: 'Credit Card Payments' })
-						.getByText('Start Card', { exact: true })
-				).toBeVisible();
+				const payment = page
+					.getByRole('rowgroup')
+					.filter({ hasText: 'Credit Card Payments' })
+					.getByRole('button', { name: 'Start Card', exact: true });
+				await expect(payment).toBeVisible();
+				await expect(payment).toContainText('Start Card');
 			});
 		}
 	},
@@ -460,7 +460,7 @@ export const settings = {
 				await page.setViewportSize({ width: 1280, height: 800 });
 				await page.goto('/');
 				await openAccount(page, 'Card');
-				await page.getByRole('button', { name: 'Reconcile' }).click();
+				await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
 				const reconcile = page.getByRole('dialog');
 				const cleared = reconcile.getByTestId('cleared-balance');
 				await expect(cleared).toHaveText(/\$/);

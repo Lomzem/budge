@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 
+import { formatDate } from '../../src/lib/domain/dates';
 import { failQueryResult, withholdQueryResult } from '../heldResponse';
 import { centsIn, openAccount, typed, type Journey } from './journey';
 
@@ -12,7 +13,7 @@ export const reconciliation = {
 			await step('retry checks the same Account again before allowing any adjustment', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Checking');
-				await page.getByRole('button', { name: 'Reconcile' }).click();
+				await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
 				const dialog = page.getByRole('dialog');
 				const bank = dialog.getByLabel('Balance, per the bank');
 				await bank.fill('15.00');
@@ -38,7 +39,12 @@ export const reconciliation = {
 			await page.setViewportSize({ width: 1280, height: 800 });
 			const preview = await withholdQueryResult(page, 'reconciliation:clearedBalance');
 			const dialog = page.getByRole('dialog');
+			const reconcile = page.getByRole('button', { name: 'Reconcile', exact: true });
 			const adjustment = page.getByRole('row').filter({ hasText: 'Reconciliation Adjustment' });
+			const lock = adjustment.getByRole('button', {
+				name: 'Reconciled: Reconciliation Adjustment, edit Transaction to unlock',
+				exact: true
+			});
 
 			await step('open Card, which was never reconciled', async () => {
 				await page.goto('/');
@@ -49,10 +55,10 @@ export const reconciliation = {
 			await step("Reconcile follows the Account's actions in tab order", async () => {
 				await page.getByRole('button', { name: 'Card actions' }).focus();
 				await page.keyboard.press('Tab');
-				await expect(page.getByRole('button', { name: 'Reconcile' })).toBeFocused();
+				await expect(reconcile).toBeFocused();
 			});
 
-			await step(
+			const reconciledOn = await step(
 				'a bank balance $1.00 more owed shows the difference; Enter records it',
 				async () => {
 					await page.keyboard.press('Enter');
@@ -70,7 +76,9 @@ export const reconciliation = {
 					await expect(dialog).toBeVisible();
 					await input.clear();
 					preview.release();
-					await expect(dialog.getByLabel('Reconciliation date')).toBeVisible();
+					const date = dialog.getByLabel('Reconciliation date');
+					await expect(date).toBeVisible();
+					const selectedDate = await date.inputValue();
 					const clearedText = dialog.getByTestId('cleared-balance');
 					await expect(clearedText).toHaveText(/\$/);
 					const cardsClearedBalanceInTheInputsTerms = 'Cleared amount owed';
@@ -87,6 +95,7 @@ export const reconciliation = {
 					).toHaveAccessibleDescription('Locks all Cleared Transactions');
 					await page.keyboard.press('Enter');
 					await expect(dialog).toBeHidden();
+					return formatDate(selectedDate);
 				}
 			);
 
@@ -107,31 +116,58 @@ export const reconciliation = {
 				}
 			);
 
+			await step('the adjustment opens with its amount locked and Delete unavailable', async () => {
+				await adjustment
+					.getByRole('button', {
+						name: `Reconciliation Adjustment, edit Transaction on ${reconciledOn}`,
+						exact: true
+					})
+					.click();
+				await expect(dialog.getByLabel('Amount')).toBeDisabled();
+				await expect(dialog.getByRole('button', { name: 'Delete' })).toHaveCount(0);
+				await page.keyboard.press('Escape');
+				await expect(dialog).toBeHidden();
+			});
+
 			await step(
-				"opening it shows the lock; its amount can't be edited until an Unlock is confirmed, which keeps focus in the Transaction",
+				'its lock opens the same adjustment; only confirming Unlock enables edits and keeps focus in the Transaction',
 				async () => {
-					await adjustment.getByRole('button', { name: /^Reconciliation Adjustment/ }).click();
-					await expect(dialog.getByLabel('Amount')).toBeDisabled();
-					await expect(dialog.getByRole('button', { name: 'Delete' })).toHaveCount(0);
-					await dialog.getByRole('button', { name: 'Unlock' }).click();
-					const confirm = page.getByRole('alertdialog', { name: 'Unlock this Transaction?' });
-					await confirm.getByRole('button', { name: 'Keep it locked' }).click();
-					await expect(dialog.getByLabel('Amount')).toBeDisabled();
-					await dialog.getByRole('button', { name: 'Unlock' }).click();
+					await lock.click();
+					await expect(dialog.getByLabel('Payee', { exact: true })).toHaveValue(
+						'Reconciliation Adjustment'
+					);
+					const amount = dialog.getByLabel('Amount', { exact: true });
+					await expect(amount).toHaveValue('1.00');
+					await expect(amount).toBeDisabled();
+					const unlock = dialog.getByRole('button', { name: 'Unlock', exact: true });
+					await unlock.click();
+					const confirm = page.getByRole('alertdialog', {
+						name: 'Unlock this Transaction?',
+						exact: true
+					});
+					await confirm.getByRole('button', { name: 'Keep it locked', exact: true }).click();
+					await expect(confirm).toBeHidden();
+					await expect(amount).toBeDisabled();
+					await unlock.click();
 					await confirm.getByRole('button', { name: 'Unlock now', exact: true }).click();
-					await expect(dialog.getByLabel('Amount')).toBeEnabled();
+					await expect(amount).toBeEnabled();
 					await expect(dialog.getByRole('status').filter({ hasText: /^Unlocked/ })).toBeVisible();
 					await expect(dialog.and(page.locator(':focus-within'))).toBeVisible();
 					await page.keyboard.press('Escape');
 					await expect(dialog).toBeHidden();
-					await expect(adjustment.getByRole('checkbox', { name: /^Cleared/ })).toBeChecked();
+					await expect(
+						adjustment.getByRole('checkbox', {
+							name: `Cleared: Reconciliation Adjustment, ${reconciledOn}`,
+							exact: true
+						})
+					).toBeChecked();
 				}
 			);
 
 			await step(
 				'when the bank shows the cleared balance, one tap reconciles with no new adjustment',
 				async () => {
-					await page.getByRole('button', { name: 'Reconcile' }).click();
+					await reconcile.click();
 					await expect(dialog.getByTestId('cleared-balance')).toHaveText(/\$/);
 					await dialog
 						.getByRole('button', { name: /^The bank shows the same: reconcile at/ })
@@ -141,6 +177,7 @@ export const reconciliation = {
 						page.getByRole('status').filter({ hasText: 'Reconciled. The balances matched.' })
 					).toBeVisible();
 					await expect(adjustment).toHaveCount(1);
+					await expect(lock).toBeVisible();
 				}
 			);
 		}
