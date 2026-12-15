@@ -1,3 +1,4 @@
+import { scopesOf } from './scopes.mjs';
 import { plugin } from '@shadcn/lint';
 import { resolve } from 'node:path';
 
@@ -64,33 +65,10 @@ function adapt(node) {
 		children: node.fragment.nodes
 	};
 }
-function define(scope, id, node, parent, type) {
-	if (id?.type !== 'Identifier') return;
-	scope.set.set(id.name, {
-		name: id.name,
-		defs: [{ type, node, parent, name: id }],
-		identifiers: [id],
-		references: []
-	});
-}
-function indexScope(node, parent, scope) {
-	if (node.type === 'VariableDeclarator') define(scope, node.id, node, parent, 'Variable');
-	if (node.type.startsWith('Import')) define(scope, node.local, node, parent, 'ImportBinding');
-	if (/Function|BlockStatement|EachBlock|SnippetBlock/.test(node.type)) {
-		scope = { set: new Map(), upper: scope };
-		for (const arg of node.params ?? node.parameters ?? [])
-			define(scope, arg, node, parent, 'Parameter');
-		define(scope, node.context, node, parent, 'Variable');
-	}
-	return scope;
-}
 function programOf(root, text, locate) {
 	const nodes = [];
-	const scopes = new WeakMap();
-	const visit = (original, parent, scope) => {
+	const visit = (original, parent) => {
 		const node = adapt(original);
-		scope = indexScope(node, parent, scope);
-		scopes.set(node, scope);
 		nodes.push(node);
 		Object.defineProperty(node, 'parent', { value: parent, configurable: true });
 		if (typeof node.start === 'number') {
@@ -100,8 +78,8 @@ function programOf(root, text, locate) {
 		for (const [key, child] of Object.entries(node)) {
 			if (['loc', 'range', 'leadingComments', 'trailingComments'].includes(key)) continue;
 			if (Array.isArray(child))
-				node[key] = child.map((item) => (item?.type ? visit(item, node, scope) : item));
-			else if (typeof child?.type === 'string') node[key] = visit(child, node, scope);
+				node[key] = child.map((item) => (item?.type ? visit(item, node) : item));
+			else if (typeof child?.type === 'string') node[key] = visit(child, node);
 		}
 		return node;
 	};
@@ -116,32 +94,18 @@ function programOf(root, text, locate) {
 				...root.fragment.nodes
 			]
 		},
-		null,
-		{ set: new Map() }
+		null
 	);
-	for (const id of nodes.filter((n) => n.type === 'Identifier')) {
-		for (let scope = scopes.get(id); scope; scope = scope.upper) {
-			const variable = scope.set.get(id.name);
-			if (!variable) continue;
-			variable.references.push({
-				identifier: id,
-				init: variable.identifiers.includes(id),
-				isRead: () => id.parent?.left !== id,
-				isWrite: () => id.parent?.left === id
-			});
-			break;
-		}
-	}
-	return { program, nodes, scopes };
+	return { program, nodes };
 }
 export function lintStyle(root, text, file, locate, report) {
-	const { program, nodes, scopes } = programOf(root, text, locate);
+	const { program, nodes } = programOf(root, text, locate);
 	const sourceCode = {
 		text,
 		ast: program,
 		parserServices: { isSvelte: true },
 		getText: (n) => text.slice(n.start, n.end),
-		getScope: (n) => scopes.get(n)
+		getScope: scopesOf(nodes).getScope
 	};
 	const visitors = rules.map((name) => {
 		const rule = plugin.rules[name];

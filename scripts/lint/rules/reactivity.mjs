@@ -84,38 +84,93 @@ function checkEffect(node, states, warn) {
 	)
 		warn('prefer-writable-derived', node, 'Use a writable $derived value.');
 }
-function checkAccess(node, stores, mutable, warn) {
+const factories = new Set(['writable', 'readable', 'derived']);
+function storeFactory(callee, variableOf) {
+	if (!callee) return false;
+	const id = callee.object ?? callee;
+	const def = variableOf(id)?.defs[0].node;
+	if (!def) return factories.has(callee.name);
+	if (def.parent.source?.value !== 'svelte/store') return false;
+	if (def.type === 'ImportNamespaceSpecifier')
+		return factories.has(callee.property?.name ?? callee.property?.value);
+	return id === callee && factories.has(def.imported?.name);
+}
+const operand = new Set([
+	'BinaryExpression',
+	'UnaryExpression',
+	'LogicalExpression',
+	'UpdateExpression',
+	'SpreadElement',
+	'TemplateLiteral',
+	'AwaitExpression',
+	'SpreadAttribute',
+	'ClassDirective',
+	'OnDirective',
+	'HtmlTag'
+]);
+function storeRead(node) {
 	const parent = node.parent;
-	if (
-		stores.has(node.name) &&
-		[
-			'ExpressionTag',
-			'BinaryExpression',
-			'UnaryExpression',
-			'IfBlock',
-			'LogicalExpression'
-		].includes(parent.type)
-	)
+	if (operand.has(parent.type) || parent.test === node || parent.callee === node) return true;
+	if (parent.type === 'ExpressionTag') return readsAttribute(parent.parent);
+	if (parent.type === 'BindDirective')
+		return parent.name === 'this' || parent.parent.type !== 'Component';
+	if (parent.type === 'EachBlock' || parent.type === 'AwaitBlock')
+		return parent.expression === node;
+	if (parent.type === 'AssignmentExpression') return parent.operator !== '=';
+	if (parent.type === 'ForOfStatement' || parent.type === 'ForInStatement')
+		return parent.right === node;
+	return (
+		parent.discriminant === node || parent.tag === node || (parent.computed && parent.key === node)
+	);
+}
+function readsAttribute(attr) {
+	return (
+		attr.type !== 'Attribute' ||
+		attr.parent.type !== 'Component' ||
+		attr.name.startsWith('--') ||
+		attr.value.length > 1
+	);
+}
+function storesIn(nodes, variableOf, warn) {
+	const stores = new Set();
+	for (const node of nodes) {
+		if (node.type !== 'CallExpression' || !storeFactory(node.callee, variableOf)) continue;
+		if (node.arguments.some((arg) => arg.async))
+			warn('no-store-async', node, 'Keep store initialization synchronous.');
+		const { parent } = node;
+		if (parent.type === 'VariableDeclarator' && parent.id.type === 'Identifier')
+			stores.add(variableOf(parent.id));
+	}
+	return stores;
+}
+function checkAccess(node, stores, mutable, variableOf, warn) {
+	const parent = node.parent;
+	if (stores.has(variableOf(node)) && (node.type !== 'Identifier' || storeRead(node)))
 		warn('require-store-reactive-access', node, 'Use the $ prefix to read this store.');
 	if (!mutable.has(node.name) || parent.object !== node) return;
 	if (/^(?:set\w*|add|clear|delete|append|sort)$/.test(parent.property.name))
 		warn('prefer-svelte-reactivity', node, 'Use the reactive class from svelte/reactivity.');
 }
-export function reactivity(nodes, file, warn) {
+function access(node) {
+	return (
+		['Identifier', 'UseDirective', 'AnimateDirective', 'TransitionDirective'].includes(node.type) ||
+		(node.type === 'StyleDirective' && node.value === true)
+	);
+}
+export function reactivity(nodes, file, warn, variableOf) {
 	const states = new Set(),
-		stores = new Set(),
+		stores = storesIn(nodes, variableOf, warn),
 		mutable = new Set();
 	for (const node of nodes) {
 		if (node.type !== 'VariableDeclarator') continue;
 		const name = node.init?.callee?.name;
 		if (name === '$props') props(node, file, warn);
 		if (name === '$state') states.add(node.id.name);
-		if (['writable', 'readable', 'derived'].includes(name)) stores.add(node.id.name);
 		if (node.init?.type === 'NewExpression' && /^(Date|Set|Map|URL|URLSearchParams)$/.test(name))
 			mutable.add(node.id.name);
 	}
 	for (const node of nodes) {
-		if (node.type === 'Identifier') checkAccess(node, stores, mutable, warn);
+		if (access(node)) checkAccess(node, stores, mutable, variableOf, warn);
 		if (node.type === 'CallExpression' && node.callee.name === '$effect')
 			checkEffect(node, states, warn);
 	}

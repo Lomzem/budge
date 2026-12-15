@@ -245,6 +245,31 @@ test.each([
 		'<script>const count=writable(0)</script>{$count}'
 	],
 	[
+		'require-store-reactive-access',
+		'<script>import {writable as makeStore} from "svelte/store";const active=makeStore(false)</script>{active}',
+		'<script lang="ts">import {writable} from "svelte/store";const count=writable(0);function increment(count:number){return count+1}</script><p>{$count} {increment(2)}</p>'
+	],
+	[
+		'require-store-reactive-access',
+		'<script>import {readable} from "svelte/store";const active=readable(false)</script><div class:hidden={active}/>',
+		'<script>import {writable} from "svelte/store";const active=writable(false)</script>{#each rows as {active,id} (id)}<div class:hidden={active}>{active}</div>{/each}'
+	],
+	[
+		'require-store-reactive-access',
+		'<script>import * as stores from "svelte/store";const name=stores.writable("")</script><input bind:value={name}/>',
+		'<script>import {writable} from "svelte/store";const name=writable("")</script><Editor value={name}/>'
+	],
+	[
+		'require-store-reactive-access',
+		'<script>import {derived as map} from "svelte/store";const count=map(rows, r=>r.length);if(count) save()</script>',
+		'<script>import {writable} from "./helpers";const count=writable(1)</script>{count}'
+	],
+	[
+		'require-store-reactive-access',
+		'<script>import {writable} from "svelte/store";const color=writable("red")</script><div style:color/>',
+		'<script>import {writable} from "svelte/store";const color=writable("red")</script><div style:color={$color}/>'
+	],
+	[
 		'require-event-dispatcher-types',
 		'<script>const d=createEventDispatcher()</script>',
 		'<script lang="ts">const d=createEventDispatcher<{event:number}>()</script>'

@@ -1,3 +1,4 @@
+import { scopesOf } from './scopes.mjs';
 import { reactivity, styleDirectives, unusedIgnores } from './reactivity.mjs';
 import { parse } from 'svelte/compiler';
 import { parseSync } from 'oxc-parser';
@@ -108,8 +109,6 @@ function checkScript(node, warn, file) {
 	checkModule(node, warn, file);
 }
 function checkReactive(node, warn, name) {
-	if (['writable', 'readable', 'derived'].includes(name) && node.arguments.some((n) => n.async))
-		warn('no-store-async', node, 'Keep store initialization synchronous.');
 	if (
 		name === '$state' &&
 		/^Svelte(?:Map|Date|Set|URL|URLSearchParams)$/.test(node.arguments[0]?.callee?.name)
@@ -140,7 +139,7 @@ function checkExpression(node, warn) {
 }
 function syntax(nodes, source, file, report) {
 	const warn = (id, node, message) => report('svelte/' + id, node.start, message);
-	reactivity(nodes, file, warn);
+	reactivity(nodes, file, warn, scopesOf(nodes).variableOf);
 	const dom = new Set(
 		nodes
 			.filter((n) => n.type === 'BindDirective' && n.name === 'this')
