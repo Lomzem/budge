@@ -61,7 +61,7 @@ export interface BudgetInput<C extends string, G extends string, A extends strin
 
 export type AvailableStatus = 'funded' | 'underfunded' | 'overspent' | 'empty';
 
-export interface CategoryBudget<C extends string> {
+export interface CategoryBudget<C extends string, A extends string = string> {
 	id: C;
 	name: string;
 
@@ -72,26 +72,27 @@ export interface CategoryBudget<C extends string> {
 	status: AvailableStatus;
 	target: TargetProgress | null;
 
-	payment: PaymentBudget<C> | null;
+	payment: PaymentBudget<C, A> | null;
 }
 
-export interface PaymentBudget<C extends string> {
+export interface PaymentBudget<C extends string, A extends string> {
+	accountId: A;
 	waitingOn: { id: C; name: string; amount: number }[];
 
 	uncovered: number;
 }
 
-export interface GroupBudget<C extends string, G extends string> {
+export interface GroupBudget<C extends string, G extends string, A extends string> {
 	id: G;
 	name: string;
 	kind: 'normal' | 'creditCardPayments';
 	assigned: number;
 	activity: number;
 	available: number;
-	categories: CategoryBudget<C>[];
+	categories: CategoryBudget<C, A>[];
 }
 
-export interface Budget<C extends string, G extends string> {
+export interface Budget<C extends string, G extends string, A extends string = string> {
 	month: string;
 
 	firstMonth: string | null;
@@ -104,9 +105,9 @@ export interface Budget<C extends string, G extends string> {
 
 	uncategorizedCount: number;
 
-	groups: GroupBudget<C, G>[];
+	groups: GroupBudget<C, G, A>[];
 
-	hidden: CategoryBudget<C>[];
+	hidden: CategoryBudget<C, A>[];
 
 	overspent: { id: C; name: string; available: number }[];
 
@@ -209,7 +210,7 @@ const byPosition = (a: { position: number }, b: { position: number }) => a.posit
 
 export function computeBudget<C extends string, G extends string, A extends string>(
 	input: BudgetInput<C, G, A>
-): Budget<C, G> {
+): Budget<C, G, A> {
 	const { month } = input;
 	const paymentCategoryOf = paymentCategories(input.categories);
 
@@ -242,7 +243,7 @@ export function computeBudget<C extends string, G extends string, A extends stri
 	const budgetOf = (
 		c: BudgetInput<C, G, A>['categories'][number],
 		viewed = month
-	): CategoryBudget<C> => {
+	): CategoryBudget<C, A> => {
 		const sums = sumsIn(viewed);
 		const a = sums.assigned.get(c.id) ?? { now: 0, through: 0 };
 		const t = sums.activity.get(c.id) ?? { now: 0, through: 0 };
@@ -276,7 +277,7 @@ export function computeBudget<C extends string, G extends string, A extends stri
 		const { available } = budgetOf(c);
 		if (available < 0) shortOf.set(c.id, -available);
 	}
-	const paymentOf = (accountId: A, available: number): PaymentBudget<C> => {
+	const paymentOf = (accountId: A, available: number): PaymentBudget<C, A> => {
 		let balance = 0;
 		const spentIn = new Map<string, number>();
 		for (const row of input.monthlyTotals) {
@@ -284,7 +285,7 @@ export function computeBudget<C extends string, G extends string, A extends stri
 			balance += row.amount;
 			spentIn.set(row.bucket, (spentIn.get(row.bucket) ?? 0) - row.amount);
 		}
-		const waitingOn: PaymentBudget<C>['waitingOn'] = [];
+		const waitingOn: PaymentBudget<C, A>['waitingOn'] = [];
 		for (const c of input.categories.filter((c) => c.kind === 'normal').toSorted(byTableOrder)) {
 			const short = shortOf.get(c.id) ?? 0;
 			const amount = Math.min(short, spentIn.get(c.id) ?? 0);
@@ -292,7 +293,7 @@ export function computeBudget<C extends string, G extends string, A extends stri
 			shortOf.set(c.id, short - amount);
 			waitingOn.push({ id: c.id, name: c.name, amount });
 		}
-		return { waitingOn, uncovered: Math.max(0, -balance - available) };
+		return { accountId, waitingOn, uncovered: Math.max(0, -balance - available) };
 	};
 
 	const windowEnd = addDays(input.today, UPCOMING_DAYS);
@@ -314,14 +315,14 @@ export function computeBudget<C extends string, G extends string, A extends stri
 		};
 	};
 
-	const groups: GroupBudget<C, G>[] = [];
-	const hidden: CategoryBudget<C>[] = [];
-	const upcoming: Budget<C, G>['upcoming'] = [];
-	const overspent: Budget<C, G>['overspent'] = [];
+	const groups: GroupBudget<C, G, A>[] = [];
+	const hidden: CategoryBudget<C, A>[] = [];
+	const upcoming: Budget<C, G, A>['upcoming'] = [];
+	const overspent: Budget<C, G, A>['overspent'] = [];
 	for (const group of input.groups.toSorted(byPosition)) {
 		if (group.kind === 'readyToAssign') continue;
-		const shownAndHidden: CategoryBudget<C>[] = [];
-		const shown: CategoryBudget<C>[] = [];
+		const shownAndHidden: CategoryBudget<C, A>[] = [];
+		const shown: CategoryBudget<C, A>[] = [];
 		for (const c of input.categories
 			.filter((c) => c.groupId === group.id && c.kind !== 'readyToAssign')
 			.toSorted(byPosition)) {
@@ -412,11 +413,11 @@ export type BudgetChange<C extends string> =
 	| { kind: 'assignNeeded' | 'cover'; categoryId: C }
 	| { kind: 'moveMoney'; fromCategoryId: C; toCategoryId: C; amount: number };
 
-function projectedCategory<C extends string>(
-	row: CategoryBudget<C>,
+function projectedCategory<C extends string, A extends string>(
+	row: CategoryBudget<C, A>,
 	month: string,
 	assigned: number
-): CategoryBudget<C> | undefined {
+): CategoryBudget<C, A> | undefined {
 	const available = row.available + (assigned - row.assigned);
 	if (row.payment || row.assigned < 0 || assigned < 0 || available < 0) return;
 	if (![assigned, available].every(Number.isSafeInteger)) return;
@@ -428,11 +429,11 @@ function projectedCategory<C extends string>(
 	return { ...row, assigned, available, target, status: statusOf(available, target) };
 }
 
-function projectAssignment<C extends string, G extends string>(
-	view: Budget<C, G>,
+function projectAssignment<C extends string, G extends string, A extends string>(
+	view: Budget<C, G, A>,
 	id: C,
-	amount: (row: CategoryBudget<C>) => number
-): Budget<C, G> | undefined {
+	amount: (row: CategoryBudget<C, A>) => number
+): Budget<C, G, A> | undefined {
 	const group = view.groups.find(
 		(g) => g.kind === 'normal' && g.categories.some((c) => c.id === id)
 	);
@@ -460,11 +461,11 @@ function projectAssignment<C extends string, G extends string>(
 	};
 }
 
-export function applyAssignedDelta<C extends string, G extends string>(
-	view: Budget<C, G>,
+export function applyAssignedDelta<C extends string, G extends string, A extends string>(
+	view: Budget<C, G, A>,
 	today: string,
 	change: BudgetChange<C>
-): Budget<C, G> | undefined {
+): Budget<C, G, A> | undefined {
 	if (view.month !== monthOf(today) || !view.firstMonth || view.month < view.firstMonth) return;
 	if (change.kind === 'moveMoney') {
 		const { fromCategoryId, toCategoryId, amount } = change;

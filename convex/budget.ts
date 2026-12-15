@@ -47,6 +47,7 @@ const categoryBudget = v.object({
 	),
 	payment: v.union(
 		v.object({
+			accountId: v.id('accounts'),
 			waitingOn: v.array(
 				v.object({ id: v.id('categories'), name: v.string(), amount: v.number() })
 			),

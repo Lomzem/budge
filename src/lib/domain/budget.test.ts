@@ -537,6 +537,7 @@ describe('a Credit Card Account', () => {
 			);
 
 			expect(category(result, 'Discover').payment).toEqual({
+				accountId: 'discover',
 				waitingOn: [{ id: 'groceries', name: 'Groceries', amount: 2_000 }],
 				uncovered: 60_000
 			});
