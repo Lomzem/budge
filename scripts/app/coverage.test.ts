@@ -15,9 +15,9 @@ const {
 	settings,
 	transactions
 } = api;
-type Coverage = Record<string, FunctionReference<'query' | 'mutation' | 'action'>[]>;
+type ReferenceRegistry = Record<string, FunctionReference<'query' | 'mutation' | 'action'>[]>;
 
-const covers: Coverage = {
+const byJourney: ReferenceRegistry = {
 	'accounts/savings-budget': [accounts.create, accounts.list],
 	'accounts/start-edit': [accounts.setStartingBalance, accounts.startingBalance],
 	'accounts/held-map': [heldAccounts.list, heldAccounts.map],
@@ -73,7 +73,7 @@ const covers: Coverage = {
 	'transfers/import-link': [transactions.transferCandidates]
 };
 
-const tests: Coverage = {
+const bySuite: ReferenceRegistry = {
 	'accounts.test.ts': [accounts.rename, accounts.reorder],
 	'bankChanges.test.ts': [transactions.bankChangeCount],
 	'budget.test.ts': [budget.fundTargets],
@@ -85,18 +85,19 @@ const tests: Coverage = {
 	'transactions.test.ts': [transactions.setCleared]
 };
 
-test('coverage refers to runnable journeys, fixtures and Convex suites', () => {
+test('the registry names existing journeys, fixtures and Convex test files', () => {
 	const names = new Set(journeys.map(({ name }) => name));
 	expect(names.size).toBe(journeys.length);
 	for (const { fixture } of journeys) expect(findFixture(fixture), fixture).toBeDefined();
-	for (const name of Object.keys(covers)) expect(names.has(name), name).toBe(true);
+	for (const name of Object.keys(byJourney)) expect(names.has(name), name).toBe(true);
 	const suites = import.meta.glob('../../convex/**/*.test.ts');
-	for (const file of Object.keys(tests)) expect(suites['../../convex/' + file], file).toBeDefined();
+	for (const file of Object.keys(bySuite))
+		expect(suites['../../convex/' + file], file).toBeDefined();
 });
 
-test('every public Convex function has coverage and no reference is stale', async () => {
+test('the registry contains exactly the public Convex function references', async () => {
 	const registered = new Set(
-		[...Object.values(covers), ...Object.values(tests)].flat().map(getFunctionName)
+		[...Object.values(byJourney), ...Object.values(bySuite)].flat().map(getFunctionName)
 	);
 	const modules = import.meta.glob<Record<string, unknown>>([
 		'../../convex/**/*.ts',
