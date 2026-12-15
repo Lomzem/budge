@@ -973,7 +973,7 @@
 	<AlertDialog.Content returnFocus={confirmFocus}>
 		<AlertDialog.Header>
 			<AlertDialog.Title>
-				{confirmReplace?.edit.expectedTransfer
+				{confirmReplace?.edit.expectedTransfer?.intent === 'replace'
 					? 'Replace this Transfer?'
 					: 'Remove these split lines?'}
 			</AlertDialog.Title>
