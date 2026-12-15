@@ -240,18 +240,24 @@ const Fx = E;
 <button onclick={(event: MouseEvent) => E.fail(event)}>Save</button>
 {#each items as fatal (fatal.id)}<button onclick={() => fatal()}>Save</button>{/each}
 <Button>{loading ? 'Loading…' : search ? 'Search more Transactions' : 'Show more'}</Button>
-<Button>{search ? 'Search more Transactions' : 'Show more'}</Button>`
+<Button>{search ? 'Search more Transactions' : 'Show more'}</Button>
+<h2>Budget</h2><p class="text-muted-foreground">Your monthly spending at a glance</p>
+<p>Choose an account to start.</p>
+<h2>Budget</h2><p class="text-muted-foreground">Net balance {total}</p>
+<p>Choose at most {limit} accounts.</p>`
 		);
 		const result = spawnSync('bun', ['scripts/lint/svelte-lint.ts', file], { encoding: 'utf8' });
 		expect(result.status, result.stderr).toBe(1);
 		const lines = result.stderr.trim().split('\n');
-		expect(lines).toHaveLength(6);
+		expect(lines).toHaveLength(8);
 		expect(lines[0]).toMatch(/Handlers\.svelte:6:26 local\/result-errors /);
 		expect(lines[1]).toMatch(/Handlers\.svelte:7:26 local\/no-effect-defects /);
 		expect(lines[2]).toMatch(/Handlers\.svelte:8:27 typescript\/no-explicit-any /);
 		expect(lines[3]).toMatch(/Handlers\.svelte:9:\d+ local\/no-effect-defects /);
 		expect(lines[4]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
 		expect(lines[5]).toMatch(/Handlers\.svelte:14:10 no-nested-ternary /);
+		expect(lines[6]).toMatch(/Handlers\.svelte:16:16 local\/no-ui-prose /);
+		expect(lines[7]).toMatch(/Handlers\.svelte:17:1 local\/no-ui-prose /);
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
 	}

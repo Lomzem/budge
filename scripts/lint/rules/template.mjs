@@ -9,21 +9,33 @@ const normalized = (text) => text.trim().replace(/\s+/g, ' ');
 const titleKey = (text) => normalized(text.replace(/[.!?]+\s*$/, '')).toLowerCase();
 
 const instruction = /^(?:Enter .+ to (?:see|show) .+|Here(?: is| are|['’]s) your\b)/i;
+const action = /^(?:Use|Choose|Select|Add|Pick|Enter|View|Manage|See|Set|Track)\b/i;
+const interaction = /^(?:Type|Tap|Click|Press|Open|Start|Review|Connect|Create|Drag|Swipe)\b/i;
+const subtitle =
+	/\b(?:your|you|how|where|what|overview of|breakdown of|summary of|at a glance|in one place|over time|shows?|helps?|lets?)\b/i;
+const limit =
+	/\b(?:at most|at least|between|up to|(?:more|less|greater|fewer) than|before|after|positive|negative|nonzero)\b/i;
 const consequence =
 	/^(?:Only some |Not all |(?:\w+ )?(?:at most|at least|between) |(?:You |\w+ )?(?:must|cannot|can't|couldn't) )/i;
 const sentence = /[\p{L}\d][.!?]["”’')\]]?(?=\s|$)/u;
-function prose(text, { description, muted, subordinate, protectedText }) {
+function guidance(text, secondary) {
+	if (limit.test(text)) return false;
+	if (action.test(text) || interaction.test(text))
+		return sentence.test(text) || /\b(?:an?|the|your|to|below|above|here)\b/i.test(text);
+	return (
+		secondary && subtitle.test(text) && !/(?:\bX|\d%?)$/.test(text) && text.split(' ').length >= 4
+	);
+}
+function prose(text, { description, muted, subordinate, protectedText, label }) {
 	if (EMPTY_STATE.test(text)) return true;
 	if (protectedText || !text.replaceAll('X', '').match(/\p{L}/u)) return false;
 	if (instruction.test(text)) return true;
 	if (consequence.test(text.replace(/^(?:X\s*)+/, ''))) return false;
 	if (description) return true;
-	if (
-		subordinate &&
-		/^(?:Use|Choose|Select|Add|Pick|Enter|View|Manage|See|Set|Track|This|Here|You)\b/i.test(text)
-	)
-		return true;
-	return (muted || subordinate) && sentence.test(text);
+	if (subordinate && (action.test(text) || /^(?:This|Here|You)\b/i.test(text))) return true;
+	const secondary = muted || subordinate;
+	if (secondary && sentence.test(text)) return true;
+	return !label && guidance(text, secondary);
 }
 function descendantText(node) {
 	if (node.type === 'Text') return Boolean(node.data.trim());
@@ -208,7 +220,11 @@ function inspectText(item, confirmed, report) {
 	const muted = sets.some((tokens) => tokens.includes('text-muted-foreground'));
 	const subordinate = control.test(item.previousRole);
 	const protectedText = confirmed || item.warning;
-	if (texts.some((text) => prose(text, { description, muted, subordinate, protectedText })))
+	const label =
+		item.label ||
+		control.test(role) ||
+		node.fragment.nodes.every((n) => n.name === 'a' || (n.type === 'Text' && !n.data.trim()));
+	if (texts.some((text) => prose(text, { description, muted, subordinate, protectedText, label })))
 		report(
 			'local/no-ui-prose',
 			node.start,
@@ -244,6 +260,7 @@ function scopeOf(item, items) {
 		if (!outer) continue;
 		if (boundary.test(outer.role)) return outer;
 		if (outer.warning) item.warning = true;
+		if (control.test(outer.role) || outer.role === 'a') item.label = true;
 		if (/^Dialog\.(Header|Footer)$/.test(outer.role)) item.section ??= outer;
 	}
 	return null;

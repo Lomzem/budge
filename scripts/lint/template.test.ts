@@ -124,6 +124,57 @@ test.each([
 	],
 	[
 		'no-ui-prose',
+		'<Card.Title>Accounts</Card.Title><div>All your <strong>accounts</strong> in one place</div>',
+		'<Card.Title>Accounts</Card.Title><div>Available to spend {total}</div>'
+	],
+	[
+		'no-ui-prose',
+		'<h3>Spending</h3>{#if open}<small>Where your money goes</small>{/if}',
+		'<h3>Spending</h3><small>Last saved totals</small>'
+	],
+	[
+		'no-ui-prose',
+		'<span class:text-muted-foreground={quiet}>An overview of recent activity</span>',
+		'<span class="text-muted-foreground">Starting balance not confirmed</span>'
+	],
+	[
+		'no-ui-prose',
+		'<p>{ready ? "Select an account to continue" : "Loading…"}</p>',
+		'<p role="alert">Select an account to continue.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<div>Use the filters to narrow the results.</div>',
+		'<Button><span>Use the filters to narrow the results</span></Button>'
+	],
+	[
+		'no-ui-prose',
+		'<small>Pick a date.</small>',
+		'<small>Pick a date between {start} and {end}.</small>'
+	],
+	[
+		'no-ui-prose',
+		'<span>Tap a row to edit it</span>',
+		'<p><a href={link}>Choose an account</a></p>'
+	],
+	[
+		'no-ui-prose',
+		'<p>Choose an account</p>',
+		'<h2>Accounts</h2><p class="text-muted-foreground">Your current balance is {amount}</p>'
+	],
+	[
+		'no-ui-prose',
+		'<h2>Activity</h2><p>A breakdown of recent transactions</p>',
+		'<h2>Activity</h2><span>Start date</span>'
+	],
+	[
+		'no-ui-prose',
+		'<h2>Accounts</h2><p>Everything you need to manage accounts</p>',
+		'<h2>Delete</h2><p>Deletes the account and all its transactions</p>'
+	],
+	['no-ui-prose', '<p>Enter an amount.</p>', '<p>Enter an amount greater than zero.</p>'],
+	[
+		'no-ui-prose',
 		'<Card.Description>Monthly totals</Card.Description>',
 		'<p class="text-muted-foreground">Net balance {total}</p>'
 	],
