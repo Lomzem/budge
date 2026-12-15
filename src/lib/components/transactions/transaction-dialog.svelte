@@ -11,6 +11,7 @@
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import SignedInput from '$lib/components/signed-input.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import CategoryPicker from '$lib/components/category-picker.svelte';
@@ -418,11 +419,10 @@
 						</div>
 						<div class="flex w-28 flex-col gap-1">
 							<Label for={`split-amount-${String(line.key)}`}>Line {number} amount</Label>
-							<Input
+							<SignedInput
 								id={`split-amount-${String(line.key)}`}
 								bind:value={line.amount}
 								{...marked(`split-amount-${String(line.key)}`)}
-								inputmode="decimal"
 								placeholder="0.00"
 								autocomplete="off"
 								required

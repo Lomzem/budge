@@ -5,6 +5,7 @@
 	import type { Account } from '$lib/accounts.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import SignedInput from '$lib/components/signed-input.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { DialogSession } from '$lib/dialogSession.svelte';
@@ -136,10 +137,9 @@
 				<Label for="reconcile-balance">
 					{isCard ? 'Amount owed, per the bank' : 'Balance, per the bank'}
 				</Label>
-				<Input
+				<SignedInput
 					id="reconcile-balance"
 					bind:value={balance}
-					inputmode="decimal"
 					placeholder="0.00"
 					autocomplete="off"
 					required

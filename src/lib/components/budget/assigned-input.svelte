@@ -4,10 +4,13 @@
 
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getBudgetMonth } from '$lib/budget.svelte';
+	import NumericAccessoryBar from '$lib/components/numeric-accessory-bar.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import {
 		formatAssignmentIntent,
 		formatCents,
+		insertOperator,
+		type Operator,
 		parseAssigned,
 		parseAssignmentIntent
 	} from '$lib/domain/money';
@@ -36,7 +39,8 @@
 	const pending = $derived(pendingMutation || queued !== undefined);
 	const busy = $derived(edit?.status === 'saving' || pending);
 
-	let draft: string | null = $state(null);
+	let draft: { text: string; absolute: boolean | undefined } | null = $state(null);
+	let focused = $state(false);
 	let invalid = $state(false);
 	const touch = new MediaQuery('(pointer: coarse)', false);
 	const invalidMessage = $derived(
@@ -50,22 +54,64 @@
 	const errorId = $props.id();
 	let field: HTMLInputElement | null = $state(null);
 
-	const read = () => draft ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
+	const read = () =>
+		draft?.text ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
 	const write = (typed: string) => {
-		draft = typed;
+		draft = { text: typed, absolute: draft?.absolute };
 	};
 
+	const preview = $derived.by(() => {
+		if (!draft || pending || !/[+−-]/.test(draft.text)) return undefined;
+		return parseAssigned(draft.text, base, draft.absolute);
+	});
+
+	function beginEdit(target: HTMLInputElement, replace: boolean) {
+		if (replace) {
+			if (draft) draft.absolute = undefined;
+			return;
+		}
+		if (draft !== null) return;
+		draft = {
+			text: target.value,
+			absolute: queued === undefined ? base < 0 : queued.kind === 'set'
+		};
+		if (queued !== undefined) budget.cancelQueuedAssignment(month, categoryId);
+	}
+
+	async function operator(op: Operator) {
+		const target = field;
+		if (!target) return;
+		beginEdit(target, false);
+		const { value, caret } = insertOperator(
+			target.value,
+			target.selectionStart ?? 0,
+			target.selectionEnd ?? 0,
+			op
+		);
+		write(value);
+		await tick();
+		target.setSelectionRange(caret, caret);
+	}
+
 	function beforeInput(event: InputEvent) {
-		if (draft !== null || queued === undefined) return;
 		const target = event.currentTarget as HTMLInputElement;
 		const allSelected = target.selectionStart === 0 && target.selectionEnd === target.value.length;
-		if (!allSelected) {
-			draft = target.value;
-			budget.cancelQueuedAssignment(month, categoryId);
+		const op = event.data;
+		if (
+			!allSelected &&
+			event.cancelable &&
+			event.inputType === 'insertText' &&
+			(op === '+' || op === '-' || op === '−')
+		) {
+			event.preventDefault();
+			void operator(op);
+			return;
 		}
+		beginEdit(target, allSelected);
 	}
 
 	function start(event: FocusEvent) {
+		focused = true;
 		(event.currentTarget as HTMLInputElement).select();
 	}
 
@@ -73,7 +119,7 @@
 		if (draft === null && !(retry && refused)) return base;
 		if (pending) {
 			if (draft === null) return undefined;
-			const intent = parseAssignmentIntent(draft);
+			const intent = parseAssignmentIntent(draft.text, base, draft.absolute);
 			if (intent === undefined || !budget.queueAssignment(month, categoryId, intent, base)) {
 				invalid = true;
 				return undefined;
@@ -81,7 +127,7 @@
 			invalid = false;
 			return base;
 		}
-		const cents = draft === null ? base : parseAssigned(draft, base);
+		const cents = draft === null ? base : parseAssigned(draft.text, base, draft.absolute);
 		if (cents === undefined) {
 			invalid = true;
 			return undefined;
@@ -96,6 +142,7 @@
 	}
 
 	function commit() {
+		focused = false;
 		if (settle() !== undefined) draft = null;
 	}
 
@@ -119,7 +166,8 @@
 		target.select();
 	}
 
-	function following(target: HTMLInputElement, step: 1 | -1, scope: ParentNode | null) {
+	function following(target: HTMLInputElement, step: 1 | -1) {
+		const scope = target.closest('table, [role="dialog"]');
 		if (scope === null) return undefined;
 		const all = [...scope.querySelectorAll<HTMLInputElement>('input[data-assigned]')].filter(
 			(other) => other.checkVisibility()
@@ -137,7 +185,7 @@
 				void reselect(target);
 				return;
 			}
-			const next = following(target, 1, target.closest('table'));
+			const next = following(target, 1);
 			if (next === undefined) {
 				draft = null;
 				void reselect(target);
@@ -147,7 +195,7 @@
 			next.focus();
 		}
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-			const next = following(target, event.key === 'ArrowDown' ? 1 : -1, document);
+			const next = following(target, event.key === 'ArrowDown' ? 1 : -1);
 			if (next === undefined) return;
 			event.preventDefault();
 			if (draft !== null) {
@@ -199,6 +247,9 @@
 			</span>
 		{/if}
 	</div>
+	{#if focused && touch.current && field}
+		<NumericAccessoryBar {field} onoperator={operator} {preview} />
+	{/if}
 	{#if invalid}
 		<span id={errorId} role="alert" class="sr-only">{invalidMessage}</span>
 		<span

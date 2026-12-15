@@ -8,7 +8,7 @@
 	import type { Id } from '$convex/_generated/dataModel';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
-	import { Input } from '$lib/components/ui/input';
+	import SignedInput from '$lib/components/signed-input.svelte';
 	import { Label } from '$lib/components/ui/label';
 	import { getBankConnections } from '$lib/bankConnections.svelte';
 	import { labelOf } from '$lib/components/bank/held';
@@ -184,11 +184,10 @@
 				? `Amount owed on ${since ?? 'the cutover date'}`
 				: `Starting balance on ${since ?? 'the cutover date'}`}
 		</Label>
-		<Input
+		<SignedInput
 			id="starting-balance"
 			bind:ref={field}
 			bind:value={balance}
-			inputmode="decimal"
 			placeholder={suggesting && synced ? 'Asking the bank…' : undefined}
 			autocomplete="off"
 			aria-invalid={invalid === '' ? undefined : true}

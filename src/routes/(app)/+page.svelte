@@ -258,7 +258,7 @@
 	}
 
 	function openUpcoming(row: BudgetView['upcoming'][number]) {
-		budget.goTo(monthOf(row.dueDate));
+		budget.goTo(monthOf(row.overdue ? budget.today : row.dueDate));
 		upcomingSelection = { month: budget.month, id: row.id };
 	}
 

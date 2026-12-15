@@ -7,6 +7,7 @@
 	import CutoverDate from '$lib/components/settings/cutover-date.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import SignedInput from '$lib/components/signed-input.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import * as RadioGroup from '$lib/components/ui/radio-group';
@@ -100,10 +101,9 @@
 							cutoverDate
 						)}
 					</Label>
-					<Input
+					<SignedInput
 						id="account-balance"
 						bind:value={balance}
-						inputmode="decimal"
 						placeholder="0.00"
 						autocomplete="off"
 					/>
