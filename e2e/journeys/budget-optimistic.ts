@@ -1,0 +1,328 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+
+import { formatCents } from '../../src/lib/domain/money';
+import { failFirstCallTo } from '../heldResponse';
+import {
+	cents,
+	centsIn,
+	choose,
+	expectTapTargetHeight,
+	openBudget,
+	reloadOnceSaved,
+	tap,
+	typed,
+	useATouchScreen,
+	type Journey
+} from './journey';
+
+const save = 'budget:setAssigned';
+const move = 'budget:moveMoney';
+
+async function assign(field: Locator, text: string) {
+	await field.fill(text);
+	await field.blur();
+	await expect(field).not.toHaveAttribute('aria-busy', 'true');
+}
+
+async function changeMonth(page: Page, direction: 'Previous' | 'Next', field: Locator) {
+	const picker = page.getByRole('button', { name: /, choose a month$/ });
+	const currentMonth = await picker.getAttribute('aria-label');
+	await page.getByRole('button', { name: `${direction} month`, exact: true }).click();
+	await expect(picker).not.toHaveAccessibleName(currentMonth ?? '');
+	await expect(page.locator('[aria-busy="false"]').filter({ has: field })).toBeVisible();
+}
+
+function mobile(viewport: { width: number; height: number }): Journey {
+	return {
+		title:
+			'touch arithmetic keeps focus, updates the Budget before confirmation and persists the result',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			await page.setViewportSize(viewport);
+			const stop = await useATouchScreen(page);
+			const groceries = page.getByRole('textbox', { name: 'Assigned for Groceries', exact: true });
+			const cell = page.getByRole('cell').filter({ has: groceries });
+			const ready = page.getByTestId('ready-to-assign');
+			const group = page
+				.getByRole('row')
+				.filter({ has: page.getByRole('rowheader', { name: /^Everyday/ }) })
+				.getByRole('cell')
+				.first();
+			const subtract = page.getByRole('button', { name: 'Subtract', exact: true });
+			const add = page.getByRole('button', { name: 'Add', exact: true });
+			const selection = (field: Locator) =>
+				field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]);
+			try {
+				await step(
+					'Give Groceries enough carryover to cover all seeded card spending and assign $100 this month',
+					async () => {
+						await openBudget(page);
+						await changeMonth(page, 'Previous', groceries);
+						await assign(groceries, '2000');
+						await expect(groceries).toHaveValue('2,000.00');
+						await changeMonth(page, 'Next', groceries);
+						await expect(groceries).toHaveValue('380.00');
+						await assign(groceries, '100');
+					}
+				);
+				const writes = await failFirstCallTo(page, save);
+				await reloadOnceSaved(page);
+				await expect(groceries).toHaveValue('100.00');
+				const amountIn = async (field: Locator) =>
+					cents(/−?\$[\d,]+\.\d{2}/.exec(await field.innerText())?.[0] ?? '');
+				const available = await amountIn(cell);
+				const assigned = await amountIn(group);
+				const before = await centsIn(ready);
+				const totals = async (delta: number) => {
+					await expect(cell).toContainText(formatCents(available + delta));
+					await expect.poll(() => amountIn(group)).toBe(assigned + delta);
+					await expect(ready).toHaveText(formatCents(before - delta));
+				};
+				await step(
+					'Tap Subtract on the full selection, replace the operator twice, then enter 100',
+					async () => {
+						await tap(page, groceries);
+						await expect(groceries).toHaveAttribute('inputmode', 'decimal');
+						await expect.poll(() => selection(groceries)).toEqual([0, 6]);
+						await expectTapTargetHeight(subtract, 44);
+						await expectTapTargetHeight(add, 44);
+						for (const key of [subtract, add, subtract]) {
+							await tap(page, key);
+							await expect(groceries).toBeFocused();
+							await expect(groceries).toHaveValue(key === add ? '100.00+' : '100.00−');
+							expect(await selection(groceries)).toEqual([7, 7]);
+						}
+						await page.keyboard.insertText('100');
+						await expect(page.getByText('= $0.00', { exact: true })).toBeVisible();
+						await totals(0);
+						expect(writes.callsTo(save)).toBe(0);
+					}
+				);
+				await step(
+					'Before the server sees the write, Available falls by $100 and Ready to Assign rises by $100',
+					async () => {
+						await page.keyboard.press('Enter');
+						await writes.called(save);
+						await expect(groceries).toHaveAttribute('aria-busy', 'true');
+						await expect(groceries).toHaveValue('0.00');
+						await totals(-10000);
+						writes.forward(save);
+						await reloadOnceSaved(page);
+						expect(writes.callsTo(save)).toBe(1);
+						await expect(groceries).toHaveValue('0.00');
+						await totals(-10000);
+					}
+				);
+				await step(
+					'The inspector keeps arrow focus and adds $5 to a saved negative $20',
+					async () => {
+						await tap(page, page.getByRole('button', { name: 'Groceries', exact: true }));
+						const dialog = page.getByRole('dialog', { name: 'Groceries', exact: true });
+						const editor = dialog.getByRole('textbox', { name: 'Assigned this month' });
+						await tap(page, editor);
+						await expect(editor).toBeFocused();
+						for (const key of ['ArrowUp', 'ArrowDown']) {
+							await page.keyboard.press(key);
+							await expect(editor).toBeFocused();
+						}
+						await tap(page, subtract);
+						await expect(editor).toHaveValue('0.00−');
+						await page.keyboard.insertText('20');
+						await editor.blur();
+						await expect(editor).toHaveValue('−20.00');
+						await expect(editor).not.toHaveAttribute('aria-busy', 'true');
+						await expect(subtract).toBeHidden();
+						await tap(page, editor);
+						await expect(editor).toBeFocused();
+						await tap(page, add);
+						await expect(editor).toBeFocused();
+						await expect(editor).toHaveValue('−20.00+');
+						await page.keyboard.insertText('5');
+						await expect(dialog.getByText('= −$15.00', { exact: true })).toBeVisible();
+						await page.keyboard.press('Enter');
+						await expect(editor).toHaveValue('−15.00');
+						await reloadOnceSaved(page);
+						await expect(groceries).toHaveValue('−15.00');
+						await totals(-11500);
+						expect(writes.callsTo(save)).toBe(3);
+					}
+				);
+			} finally {
+				await stop();
+			}
+		}
+	};
+}
+
+export const optimisticBudget = {
+	'arithmetic-320': mobile({ width: 320, height: 640 }),
+	'arithmetic-390': mobile({ width: 390, height: 844 }),
+	'optimistic-move': {
+		title:
+			'a refused move rolls back both sides and queued touch arithmetic uses the confirmed base once',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			await page.setViewportSize({ width: 390, height: 844 });
+			const stop = await useATouchScreen(page);
+			const writes = await failFirstCallTo(page, move, save);
+			try {
+				await openBudget(page);
+				const phone = page.getByRole('textbox', { name: 'Assigned for Phone', exact: true });
+				const internet = page.getByRole('textbox', { name: 'Assigned for Internet', exact: true });
+				const before = await centsIn(page.getByTestId('ready-to-assign'));
+				const dialog = page.getByRole('dialog', { name: 'Phone', exact: true });
+				const editor = dialog.getByRole('textbox', { name: 'Assigned this month' });
+				await step(
+					'Move $10 from Internet and append +7 then −2 to the pending Phone assignment',
+					async () => {
+						await tap(page, page.getByRole('button', { name: 'Phone', exact: true }));
+						await tap(page, dialog.getByRole('button', { name: 'Move money', exact: true }));
+						await choose(dialog.getByRole('button', { name: 'From', exact: true }), /^Internet \(/);
+						await dialog.getByLabel('Amount', { exact: true }).fill('10');
+						await dialog.getByLabel('Amount', { exact: true }).press('Enter');
+						await writes.called(move);
+						await expect(editor).toHaveValue('55.00');
+						await expect(editor).toHaveAttribute('aria-busy', 'true');
+						for (const [op, value, queued] of [
+							['Add', '7', '+7.00'],
+							['Subtract', '2', '+5.00']
+						] as const) {
+							await editor.evaluate((input: HTMLInputElement) => {
+								input.scrollIntoView({ block: 'center' });
+							});
+							await tap(page, editor);
+							await expect(editor).toBeFocused();
+							await tap(page, dialog.getByRole('button', { name: op, exact: true }));
+							await expect(editor).toBeFocused();
+							await page.keyboard.insertText(value);
+							await editor.blur();
+							await expect(editor).toHaveValue(queued);
+						}
+						expect(writes.callsTo(save)).toBe(0);
+						await tap(page, dialog.getByRole('button', { name: 'Close Phone' }));
+						await expect(internet).toHaveValue('50.00');
+						await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(before);
+					}
+				);
+				await step(
+					'Refuse the move and queued assignment, then retry only the $5 edit',
+					async () => {
+						writes.failWithServerError(move);
+						await writes.called(save);
+						await expect(internet).toHaveValue('60.00');
+						await expect(phone).toHaveValue('50.00');
+						const ready = page.getByTestId('ready-to-assign');
+						await expect(ready).toHaveText(formatCents(before - 500));
+						writes.failWithServerError(save);
+						await expect(phone).toHaveAttribute('aria-invalid', 'true');
+						await expect(ready).toHaveText(formatCents(before));
+						await expect(phone).toHaveValue('50.00');
+						await tap(
+							page,
+							page.getByRole('button', { name: 'Retry Assigned for Phone', exact: true })
+						);
+						await expect(phone).not.toHaveAttribute('aria-invalid', 'true');
+						await reloadOnceSaved(page);
+						await expect(internet).toHaveValue('60.00');
+						await expect(phone).toHaveValue('50.00');
+						expect(await centsIn(page.getByTestId('ready-to-assign'))).toBe(before - 500);
+						expect(writes.callsTo(move)).toBe(1);
+						expect(writes.callsTo(save)).toBe(2);
+					}
+				);
+			} finally {
+				await stop();
+			}
+		}
+	},
+	'optimistic-funding': {
+		title:
+			'cash cover and target funding update totals immediately and a keyboard retry funds the target once',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			const cover = 'budget:cover';
+			const fund = 'budget:assignNeeded';
+			const writes = await failFirstCallTo(page, cover, fund);
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await openBudget(page);
+			const rent = page.getByRole('textbox', { name: 'Assigned for Rent', exact: true });
+			const inspector = page.getByRole('region', { name: 'Rent', exact: true });
+			const ready = page.getByTestId('ready-to-assign');
+			const row = page.getByRole('row').filter({ has: rent });
+			const available = row.getByRole('cell').last();
+			const initial = await centsIn(ready);
+			const totals = async (amount: number) => {
+				await expect(rent).toHaveValue(typed(amount));
+				await expect(available).toHaveText(formatCents(amount - 145000));
+				await expect(ready).toHaveText(formatCents(initial + 145000 - amount));
+			};
+			const button = inspector.getByRole('button', { name: 'Assign $25.00', exact: true });
+			const error = inspector.getByRole('alert');
+			const setTarget = async (action: 'Add Target' | 'Edit Target', amount: string) => {
+				await inspector.getByRole('button', { name: action }).click();
+				const dialog = page.getByRole('dialog');
+				await dialog.getByLabel('Amount', { exact: true }).fill(amount);
+				await dialog.getByLabel('Set aside the amount', { exact: true }).check();
+				await dialog.getByRole('button', { name: 'Save' }).click();
+				await expect(dialog).toBeHidden();
+			};
+			await step('Cover a $5 cash shortfall in Rent', async () => {
+				await assign(rent, '1445');
+				await page.getByRole('button', { name: 'Rent', exact: true }).click();
+				await inspector.getByRole('button', { name: 'Cover $5.00 from Ready to Assign' }).click();
+				await writes.called(cover);
+				await expect(rent).toHaveAttribute('aria-busy', 'true');
+				await totals(145000);
+				writes.forward(cover);
+				await expect(rent).not.toHaveAttribute('aria-busy', 'true');
+				await totals(145000);
+			});
+			await step('A table refusal stays with its month and clears on a target edit', async () => {
+				await setTarget('Add Target', '1480');
+				const fromTable = row.getByRole('button', { name: 'Assign $30.00 to Rent' });
+				await fromTable.press('Enter');
+				await writes.called(fund);
+				await totals(148000);
+				writes.failWithServerError(fund);
+				await totals(145000);
+				await expect(fromTable).toBeFocused();
+				await expect(row.getByRole('alert')).toBeVisible();
+				await expect(error).toBeHidden();
+				await changeMonth(page, 'Previous', rent);
+				await expect(fromTable).toBeVisible();
+				await expect(row.getByRole('alert')).toBeHidden();
+				await changeMonth(page, 'Next', rent);
+				await setTarget('Edit Target', '1475');
+				await expect(button).toBeVisible();
+				await expect(row.getByRole('alert')).toBeHidden();
+			});
+			await step('Reject the $25 target assignment and roll back all totals', async () => {
+				writes.failNext(fund);
+				await button.press('Enter');
+				await writes.called(fund);
+				await expect(rent).toHaveAttribute('aria-busy', 'true');
+				await totals(147500);
+				await expect(button).toBeHidden();
+				writes.failWithServerError(fund);
+				await expect(rent).not.toHaveAttribute('aria-busy', 'true');
+				await totals(145000);
+				await expect(button).toBeVisible();
+				await expect(error).toBeVisible();
+				await expect(error).toContainText(/couldn't assign/i);
+				await expect(button).toHaveAccessibleDescription(/couldn't assign/i);
+				await expect(button).toBeFocused();
+			});
+			await step('Retry with Enter and reload with exactly $25 more assigned', async () => {
+				await page.keyboard.press('Enter');
+				await expect(error).toBeHidden();
+				await expect(rent).not.toHaveAttribute('aria-busy', 'true');
+				await totals(147500);
+				await reloadOnceSaved(page);
+				expect(writes.callsTo(fund)).toBe(3);
+				await expect(rent).toHaveValue('1,475.00');
+				await expect(available).toHaveText('$25.00');
+				await expect(ready).toHaveText(formatCents(initial - 2500));
+			});
+		}
+	}
+} satisfies Record<string, Journey>;

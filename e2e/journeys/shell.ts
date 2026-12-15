@@ -1,8 +1,9 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 import { failQueryResult, withholdQueryResult } from '../heldResponse';
-import { expectNothingPastTheRightEdge, openBudget, type Journey } from './journey';
+import { centerOf, expectNothingPastTheRightEdge, openBudget, type Journey } from './journey';
 
+const PHONE = { width: 390, height: 844 };
 const SECTIONS = ['Budget', 'Transactions', 'Bank', 'Settings'] as const;
 
 const SECTION_CONTENT = {
@@ -31,6 +32,14 @@ function watchForLoading() {
 function scrolledToTheEnd() {
 	const { scrollTop, scrollHeight } = document.documentElement;
 	return scrollTop + window.innerHeight >= scrollHeight - 1;
+}
+
+async function expectPhonePage(page: Page, heading: string) {
+	await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	await page.mouse.wheel(0, 20_000);
+	await page.waitForLoadState('networkidle');
+	await expect.poll(() => page.evaluate(scrolledToTheEnd)).toBe(true);
 }
 
 function sawLoading() {
@@ -121,7 +130,7 @@ export const shell = {
 						await expectNothingPastTheRightEdge(page);
 					}
 					await tabs.getByRole('link', { name: /^Transactions/ }).click();
-					await page.getByText('Your Accounts').click();
+					await page.getByRole('button', { name: 'Switch Account, Transactions' }).click();
 					await page
 						.getByRole('navigation', { name: 'Accounts' })
 						.getByRole('link', { name: /^Checking/ })
@@ -135,6 +144,63 @@ export const shell = {
 					);
 				}
 			);
+		}
+	},
+	'bank-count': {
+		title: 'the sidebar links and each Transactions count stay in place as the other count changes',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			const changes = await withholdQueryResult(page, 'transactions:bankChangeCount');
+			const sidebar = page.getByRole('navigation', { name: 'Sections and Accounts' });
+			const links = SECTIONS.map((name) =>
+				sidebar.getByRole('link', { name: new RegExp(`^${name}`) })
+			);
+			const positions = () => Promise.all(links.map((link) => link.boundingBox()));
+			const before = await step('open Bank before the count arrives', async () => {
+				await page.goto('/bank');
+				await changes.received(0);
+				await expect(
+					sidebar.getByRole('link', { name: 'Transactions', exact: true })
+				).toBeVisible();
+				return positions();
+			});
+
+			const transactions = sidebar.getByRole('link', { name: /^Transactions/ });
+			const name = 'Transactions 3 bank changes 4 Unapproved';
+			const bankCount = transactions.getByText('3 changes', { exact: true });
+			const unapproved = transactions.getByText(/^4\s*Unapproved$/);
+			await step('show both counts and keep each link in place', async () => {
+				changes.release();
+				await expect(transactions).toHaveAccessibleName(name);
+				await expect(bankCount).toBeVisible();
+				await expect(unapproved).toBeVisible();
+				expect(await positions()).toEqual(before);
+				await page.setViewportSize({ width: 320, height: 640 });
+				const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
+				await expect(tabs.getByRole('link', { name, exact: true })).toBeVisible();
+				await expectNothingPastTheRightEdge(page);
+			});
+
+			await step('Approve all and Undo leave the bank count in place', async () => {
+				await page.setViewportSize({ width: 1280, height: 800 });
+				await transactions.click();
+				const bankPosition = await centerOf(bankCount);
+				await page.getByRole('button', { name: 'Approve all 4' }).click();
+				await expect(transactions).toHaveAccessibleName('Transactions 3 bank changes');
+				expect(await centerOf(bankCount)).toEqual(bankPosition);
+				await page.getByRole('button', { name: 'Undo', exact: true }).click();
+				await expect(transactions).toHaveAccessibleName(name);
+				expect(await centerOf(bankCount)).toEqual(bankPosition);
+			});
+
+			await step('resolving the bank changes leaves the Unapproved count in place', async () => {
+				const unapprovedPosition = await centerOf(unapproved);
+				for (const payee of ['GARDEN CENTER', 'STREAMING', 'GYM']) {
+					await page.getByRole('button', { name: `Keep mine: SAMPLE ${payee}` }).click();
+				}
+				await expect(transactions).toHaveAccessibleName('Transactions 4 Unapproved');
+				expect(await centerOf(unapproved)).toEqual(unapprovedPosition);
+			});
 		}
 	},
 	'cold-start': {
@@ -200,44 +266,48 @@ export const shell = {
 		}
 	},
 	'phone-pages': {
-		title: 'on a 390 px phone every Section and an Account register load and scroll without moving',
+		title: 'on a 390 px phone Budget and Transactions load and scroll without moving',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			await page.setViewportSize({ width: 390, height: 844 });
-			const pages = [
-				['/', 'Budget'],
-				['/transactions', 'Transactions'],
-				['/bank', 'Bank'],
-				['/settings', 'Settings']
-			] as const;
-
-			for (const [path, heading] of pages) {
-				await step(`${heading} loads in place and scrolls to its end`, async () => {
-					await page.goto(path);
-					await expect(
-						page.getByRole('heading', { level: 1, name: heading, exact: true })
-					).toBeVisible();
-					await page.waitForLoadState('networkidle');
-					await page.mouse.wheel(0, 20_000);
-					await page.waitForLoadState('networkidle');
-					await expect.poll(() => page.evaluate(scrolledToTheEnd)).toBe(true);
-				});
-			}
-
+			await page.setViewportSize(PHONE);
+			await step('Budget loads in place and scrolls to its end', async () => {
+				await page.goto('/');
+				await expectPhonePage(page, 'Budget');
+			});
+			await step('Transactions loads in place and scrolls to its end', async () => {
+				await page.goto('/transactions');
+				await expectPhonePage(page, 'Transactions');
+			});
+		}
+	},
+	'phone-bank-settings': {
+		title: 'on a 390 px phone Bank and Settings load and scroll without moving',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			await page.setViewportSize(PHONE);
+			await step('Bank loads in place and scrolls to its end', async () => {
+				await page.goto('/bank');
+				await expectPhonePage(page, 'Bank');
+			});
+			await step('Settings loads in place and scrolls to its end', async () => {
+				await page.goto('/settings');
+				await expectPhonePage(page, 'Settings');
+			});
+		}
+	},
+	'phone-register': {
+		title: 'on a 390 px phone an Account register loads and scrolls without moving',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			await page.setViewportSize(PHONE);
 			await step('the Checking register loads in place and scrolls to its end', async () => {
 				await page.goto('/transactions');
-				await page.getByText('Your Accounts').click();
+				await page.getByRole('button', { name: 'Switch Account, Transactions' }).click();
 				await page
 					.getByRole('navigation', { name: 'Accounts' })
 					.getByRole('link', { name: /^Checking/ })
 					.click();
-				await expect(
-					page.getByRole('heading', { level: 1, name: 'Checking', exact: true })
-				).toBeVisible();
-				await page.waitForLoadState('networkidle');
-				await page.mouse.wheel(0, 20_000);
-				await page.waitForLoadState('networkidle');
-				await expect.poll(() => page.evaluate(scrolledToTheEnd)).toBe(true);
+				await expectPhonePage(page, 'Checking');
 			});
 		}
 	}

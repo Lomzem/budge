@@ -5,6 +5,13 @@ import { internal } from './_generated/api';
 const crons = cronJobs();
 
 crons.cron(
+	'expire assignment receipts',
+	'41 3 * * *',
+	internal.agentBudget.clearExpiredRequests,
+	{}
+);
+
+crons.cron(
 	'sync every Bank Connection in case a webhook was lost',
 	'17 9 * * *',
 	internal.bankConnections.syncAll,

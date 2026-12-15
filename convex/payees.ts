@@ -7,14 +7,26 @@ import { publicError } from './lib/publicError';
 import { refreshPayeeSearchText } from './lib/transactions';
 
 const PAYEE_LIST_LIMIT = 1_000;
+const payeeChoice = v.object({ _id: v.id('payees'), name: v.string() });
 
 export const list = query({
 	args: {},
-	returns: v.array(v.object({ _id: v.id('payees'), name: v.string() })),
+	returns: v.array(payeeChoice),
 	handler: async (ctx) => {
 		await requireOwner(ctx);
 		const payees = await ctx.db.query('payees').withIndex('by_name').take(PAYEE_LIST_LIMIT);
 		return payees.map(({ _id, name }) => ({ _id, name }));
+	}
+});
+
+export const get = query({
+	args: { payeeId: v.string() },
+	returns: v.union(payeeChoice, v.null()),
+	handler: async (ctx, { payeeId }) => {
+		await requireOwner(ctx);
+		const id = ctx.db.normalizeId('payees', payeeId);
+		const payee = id === null ? null : await ctx.db.get('payees', id);
+		return payee === null ? null : { _id: payee._id, name: payee.name };
 	}
 });
 

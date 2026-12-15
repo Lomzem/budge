@@ -7,7 +7,7 @@
 	import type { FunctionReturnType } from 'convex/server';
 	import type { ClassValue } from 'svelte/elements';
 	import { useConvexClient, useMutation, useQuery } from 'convex-svelte';
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 	import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 
 	import { page } from '$app/state';
@@ -20,10 +20,11 @@
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Checkbox } from '$lib/components/ui/checkbox';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Table from '$lib/components/ui/table';
-	import { formatDate } from '$lib/domain/dates';
+	import { formatDate, localToday } from '$lib/domain/dates';
 	import { formatCents } from '$lib/domain/money';
-	import { BANK_CHANGE_LIMIT } from '$lib/domain/bankChanges';
+	import { BANK_CHANGE_LIMIT, bankChangeLabel } from '$lib/domain/bankChanges';
 	import { BULK_CATEGORIZE_LIMIT } from '$lib/domain/bulkCategorize';
 	import { formatUnapprovedCount, UNAPPROVED_COUNT_LIMIT } from '$lib/domain/unapproved';
 	import { DialogSession } from '$lib/dialogSession.svelte';
@@ -36,7 +37,8 @@
 		optionOf,
 		rowChoiceFor,
 		rowTransferAccounts,
-		savedOptionOf
+		savedOptionOf,
+		transferToReplace
 	} from '$lib/transactionEditor';
 
 	import { categoryChoices, labelOf, rememberCopy, transferChoices } from './categoryChoices';
@@ -55,6 +57,8 @@
 		filtersFromUrl,
 		noFilters,
 		offeredFilters,
+		payeesForFilter,
+		registerPage,
 		UNAPPROVED,
 		UNCATEGORIZED,
 		urlWithFilters
@@ -69,19 +73,17 @@
 		| { kind: 'undone' }
 	);
 
-	let { accountId }: { accountId?: Id<'accounts'> | undefined } = $props();
+	let {
+		accountId,
+		header
+	}: { accountId?: Id<'accounts'> | undefined; header: Snippet<[Snippet | undefined]> } = $props();
 
 	const PAGE_SIZE = 50;
 	const compactActions = new MediaQuery('(max-width: 639px)', false);
-	const actionSize = $derived(compactActions.current ? 'sm' : 'default');
 
-	function bankFlag(row: Row) {
-		if (row.bankRows.some((bankRow) => bankRow.state === 'removed')) return 'Bank removed this';
-		const changed = row.bankRows.filter((bankRow) => bankRow.state === 'changed');
-		if (changed.length === 1 && changed[0])
-			return `Bank changed this to ${formatCents(changed[0].amount)}`;
-		if (changed.length > 0) return 'Bank changed this';
-		return undefined;
+	const currentYear = localToday().slice(0, 4);
+	function registerDate(date: string) {
+		return formatDate(date, date.slice(0, 4) === currentYear ? 'day' : 'long');
 	}
 
 	function bankChangeOf(row: Row) {
@@ -95,7 +97,7 @@
 		return { categoryId: value as Id<'categories'> };
 	}
 
-	const SEARCH_PAUSE_MS = 300;
+	const SEARCH_PAUSE_MS = 120;
 	const GROUP_PARAM = 'group';
 	const BY_PAYEE = 'payee';
 	const groupedIn = (url: URL) => url.searchParams.get(GROUP_PARAM) === BY_PAYEE;
@@ -106,15 +108,21 @@
 	}
 	let filterValues = $state(filtersFromUrl(page.url));
 	let byPayee = $state(groupedIn(page.url));
+	let search = $state(untrack(() => filterValues.search.trim()));
 	let arrivedAt = page.url;
+	function submitSearch() {
+		search = filterValues.search.trim();
+	}
 	$effect(() => {
 		const url = page.url;
 		if (url === arrivedAt) return;
 		arrivedAt = url;
 		filterValues = filtersFromUrl(url);
+		submitSearch();
 		byPayee = groupedIn(url);
 	});
 	$effect(() => {
+		if (filterValues.search.trim() !== search) return;
 		const kept = urlGrouped(urlWithFilters(new URL(location.href), filterValues), byPayee);
 		keepInUrl(kept);
 	});
@@ -125,6 +133,19 @@
 	function idsOf<T>(query: { data: T | undefined }, ids: (data: T) => string[]) {
 		return query.data === undefined ? undefined : ids(query.data);
 	}
+	const missingPayee = $derived(
+		filterValues.payeeId !== '' &&
+			payeeChoices.data &&
+			!payeeChoices.data.some((item) => item._id === filterValues.payeeId)
+			? filterValues.payeeId
+			: undefined
+	);
+	const savedPayee = useQuery(api.payees.get, () =>
+		missingPayee === undefined ? 'skip' : { payeeId: missingPayee }
+	);
+	const payees = $derived(
+		payeesForFilter(payeeChoices.data, filterValues.payeeId, savedPayee.data)
+	);
 	const offered = $derived(
 		offeredFilters(filterValues, {
 			accountIds: accounts.loaded ? accounts.all.map((account) => account._id) : undefined,
@@ -132,7 +153,7 @@
 				...(data.readyToAssignId === null ? [] : [data.readyToAssignId]),
 				...data.groups.flatMap((group) => group.categories.map((category) => category._id))
 			]),
-			payeeIds: idsOf(payeeChoices, (data) => data.map((payee) => payee._id))
+			payeeIds: payees?.map((payee) => payee._id)
 		})
 	);
 	const applied = $derived(offered ?? noFilters);
@@ -144,9 +165,9 @@
 		if (dropped) filterValues = offered;
 	});
 
-	let search = $state('');
 	$effect(() => {
 		const typed = filterValues.search.trim();
+		if (typed === search) return;
 		if (typed === '') {
 			search = '';
 			return;
@@ -223,8 +244,27 @@
 	const categorizeMany = useMutation(api.transactions.categorizeMany);
 	const undoCategorizeMany = useMutation(api.transactions.undoCategorizeMany);
 	const convex = useConvexClient();
-	const picked = new SvelteMap<Id<'transactions'>, string>();
-	const latestPick = new SvelteMap<Id<'transactions'>, number>();
+	interface PendingPick {
+		option: string;
+		accountId: Id<'accounts'>;
+		approved: boolean;
+		approves: boolean;
+		phase: 'category' | 'lookup' | 'transfer';
+	}
+	const picked = new SvelteMap<Id<'transactions'>, PendingPick>();
+	const clearing = new SvelteMap<
+		Id<'transactions'>,
+		{ accountId: Id<'accounts'>; cleared: boolean }
+	>();
+	type Replacement = NonNullable<ReturnType<typeof transferToReplace>>;
+	let replacement = $state<{
+		row: Row;
+		option: string;
+		remember: boolean;
+		payee: string;
+		other: Replacement;
+	} | null>(null);
+	let replacementOpener: HTMLElement | undefined;
 	let preset = $state<string | undefined>();
 	const resolveBankChange = useMutation(api.imports.resolveBankChange);
 	let resolving = $state(false);
@@ -242,10 +282,6 @@
 		claimedUndoRevision = undoRevision;
 	});
 	const rowApprovals = new SvelteMap<Id<'transactions'>, Id<'accounts'>>();
-	const pendingTransferLookups = new SvelteMap<
-		Id<'transactions'>,
-		{ pick: number; accountId: Id<'accounts'>; approved: boolean }
-	>();
 	let pendingBulkApprove = $state<{
 		scopeAccountId: Id<'accounts'> | undefined;
 		ids: ReadonlySet<Id<'transactions'>> | null;
@@ -257,7 +293,12 @@
 	const approvingAll = $derived(pendingBulkApprove !== null);
 	const categorizingMany = $derived(pendingBulkCategorize !== null);
 	function rowMutating(row: Row) {
-		if (rowApprovals.has(row._id)) return true;
+		if (
+			rowApprovals.has(row._id) ||
+			clearing.has(row._id) ||
+			picked.get(row._id)?.phase === 'transfer'
+		)
+			return true;
 		if (pendingBulkCategorize?.has(row._id)) return true;
 		if (pendingBulkApprove === null) return false;
 		if (pendingBulkApprove.ids !== null) return pendingBulkApprove.ids.has(row._id);
@@ -268,7 +309,11 @@
 		);
 	}
 	function rowBusy(row: Row) {
-		return rowMutating(row) || pendingTransferLookups.has(row._id);
+		return rowMutating(row) || picked.has(row._id);
+	}
+	function approvingRow(row: Row) {
+		const pick = picked.get(row._id);
+		return rowApprovals.has(row._id) || (pick?.phase === 'category' && pick.approves);
 	}
 	const scopeKey = $derived(JSON.stringify([scope, filters]));
 	const undo = $derived(
@@ -339,11 +384,16 @@
 	const undoBlocked = $derived(
 		undo !== null &&
 			undo.kind !== 'undone' &&
-			touchedBy(undo).some((id) => pendingTransferLookups.has(id) || picked.has(id))
+			touchedBy(undo).some((id) => picked.has(id) || clearing.has(id))
 	);
+	const secondShown = $derived(first.status === 'Exhausted' && hasSecond);
+	const loading = $derived(
+		offered === undefined || first.isLoading || (secondShown && second.isLoading)
+	);
+	const rowsReady = $derived(!loading && !first.error && !second.error);
 	const selection = new SelectionPerScope(
 		() => scopeKey,
-		() => (loading || first.error || second.error ? undefined : rows.map((row) => row._id))
+		() => (rowsReady ? rows.map((row) => row._id) : undefined)
 	);
 
 	const approveAllLabel = $derived.by(() => {
@@ -365,12 +415,12 @@
 
 	const problem = $derived.by(() => {
 		if (rowError !== '') return rowError;
+		if (missingPayee && savedPayee.error)
+			return "Budge couldn't load the Payee. Reload or clear the filter.";
 		if (first.error ?? second.error)
 			return "Budge couldn't load Transactions. Try reloading the page.";
 		return '';
 	});
-
-	const secondShown = $derived(first.status === 'Exhausted' && hasSecond);
 
 	const rows = $derived(
 		[...first.results, ...(secondShown ? second.results : [])].filter(
@@ -403,8 +453,34 @@
 	]);
 	const NOTHING_PICKED = 'nothing-picked';
 	let bulkPick = $state(NOTHING_PICKED);
+	const filtersPending = $derived(offered === undefined || filterValues.search.trim() !== search);
+	const bulkBlocked = $derived(filtersPending || !rowsReady);
+	let press: { control: EventTarget | null; rows: Row[]; selected: Row[] } | undefined;
+	const bulkPress = {
+		onpointerdowncapture(event: PointerEvent) {
+			press = bulkBlocked ? undefined : { control: event.currentTarget, rows, selected };
+		},
+		onpointercancel() {
+			press = undefined;
+		},
+		onclickcapture(event: MouseEvent) {
+			if (event.detail === 0) return;
+			const start = press;
+			press = undefined;
+			if (
+				start &&
+				start.control === event.currentTarget &&
+				start.rows === rows &&
+				start.selected === selected
+			)
+				return;
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	};
 	const bulkCategoryBlocked = $derived(
-		categorizable.length === 0 ||
+		bulkBlocked ||
+			categorizable.length === 0 ||
 			tooManyToCategorize ||
 			categorizingMany ||
 			categorizable.some((row) => rowBusy(row))
@@ -441,13 +517,36 @@
 			byPayee ? section.payees.flatMap((group) => group.rows) : section.rows
 		)
 	);
-	const loading = $derived(
-		offered === undefined || first.isLoading || (secondShown && second.isLoading)
-	);
 	const more = $derived(secondShown ? second : first);
-	const canShowMore = $derived(more.status === 'CanLoadMore' || more.status === 'LoadingMore');
+	let requested: {
+		before: Set<Id<'transactions'>>;
+		scope: string;
+		button: EventTarget | null;
+	} | null = null;
+	let advances = $state(0);
+	$effect.pre(() => {
+		if (requested?.scope !== scopeKey) requested = null;
+		advances = 0;
+	});
+	const paging = $derived(registerPage(more.status, filtering, rows.length, advances));
+	const canShowMore = $derived(
+		paging === 'more' || paging === 'search' || more.status === 'LoadingMore'
+	);
+	$effect(() => {
+		if (paging !== 'advance' || more.error || filtersPending) return;
+		untrack(() => {
+			advances++;
+			more.loadMore(PAGE_SIZE);
+		});
+	});
+	const incomplete = $derived.by(() => {
+		if (first.error || second.error || savedPayee.error) return '';
+		if (loading || paging === 'loading' || paging === 'advance' || filtersPending)
+			return compactActions.current ? 'Loading…' : 'Loading Transactions…';
+		return paging === 'done' ? undefined : '';
+	});
 	const result = $derived.by(() => {
-		if (rows.length === 0 && loading) return 'Loading Transactions…';
+		if (rows.length === 0 && incomplete !== undefined) return incomplete;
 		if (bankChangesCut) {
 			const newest = `the newest ${String(BANK_CHANGE_LIMIT)} bank changes`;
 			const rest = 'Resolve them to see the rest.';
@@ -455,12 +554,25 @@
 			return `${countedTransactions(rows.length, filterValues)}, from ${newest}. ${rest}`;
 		}
 		if (rows.length === 0 && filters.bankChanges) return 'No bank changes.';
-		if (rows.length === 0) return filtering ? 'No Transactions match.' : 'No Transactions yet.';
+		if (rows.length === 0 && filtering) return '0 matches';
+		if (compactActions.current) return `${String(rows.length)} shown`;
 		const counted = countedTransactions(rows.length, filterValues);
 		return canShowMore ? `${counted} shown, more below` : counted;
 	});
 	let announcement = $state('');
+	let receiptScope = $state('');
+	let receiptTimeout: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => {
+		clearTimeout(receiptTimeout);
+	});
+	function receipt(message: string) {
+		announce(message);
+		receiptScope = scopeKey;
+		clearTimeout(receiptTimeout);
+		receiptTimeout = setTimeout(() => (receiptScope = ''), 3000);
+	}
 	function announce(message: string) {
+		receiptScope = '';
 		announcement = announcement === message ? `${message}\u00a0` : message;
 		return announcement;
 	}
@@ -515,7 +627,8 @@
 				(id) =>
 					rowApprovals.has(id) ||
 					pendingBulkCategorize?.has(id) === true ||
-					pendingTransferLookups.has(id)
+					picked.has(id) ||
+					clearing.has(id)
 			);
 		}
 		const inScope = (account: Id<'accounts'>) =>
@@ -529,12 +642,12 @@
 		) {
 			return true;
 		}
-		return [...pendingTransferLookups.values()].some(
-			(target) => !target.approved && inScope(target.accountId)
-		);
+		if ([...clearing.values()].some((target) => inScope(target.accountId))) return true;
+		return [...picked.values()].some((target) => !target.approved && inScope(target.accountId));
 	}
 	const approveAllBlocked = $derived(
-		approvingAll ||
+		bulkBlocked ||
+			approvingAll ||
 			(approving?.length ?? unapprovedCount.data ?? 0) === 0 ||
 			bulkApproveOverlapsBusy()
 	);
@@ -610,15 +723,10 @@
 	const categoryPickerOf = (row: Row | undefined) =>
 		row === undefined ? undefined : shownOf(`[data-category="${row._id}"]`);
 
-	async function linksAnImport(row: Row, option: string, pick: number) {
+	async function linksAnImport(row: Row, option: string) {
 		const choice = rowChoiceFor(option);
 		if (choice?.kind !== 'transfer' || row.bankRows.length === 0) return false;
 		if (row.transfer?.accountId === choice.accountId) return false;
-		pendingTransferLookups.set(row._id, {
-			pick,
-			accountId: row.accountId,
-			approved: row.approved
-		});
 		const found = await attempt(() =>
 			convex.query(api.transactions.transferCandidates, {
 				transferAccountId: choice.accountId,
@@ -626,7 +734,7 @@
 				amount: row.amount
 			})
 		);
-		if (pendingTransferLookups.get(row._id)?.pick === pick) pendingTransferLookups.delete(row._id);
+
 		return !found.ok || found.value.length > 0;
 	}
 
@@ -644,47 +752,91 @@
 		const found = rowChoiceFor(option);
 		if (found === undefined) return undefined;
 		const remembers = remember && found.kind === 'category';
-		const unchanged = option === (picked.get(row._id) ?? savedOptionOf(row));
+		const unchanged = option === (picked.get(row._id)?.option ?? savedOptionOf(row));
 		const approves = !row.approved && found.kind !== 'uncategorized';
 		if (unchanged && !approves && (!remembers || option === row.rememberedCategoryId)) {
 			return undefined;
 		}
-		return { choice: remembers ? { ...found, remember } : found, remembers, approves };
+		const pending: PendingPick = {
+			option,
+			accountId: row.accountId,
+			approved: row.approved,
+			approves,
+			phase: row.transfer || found.kind === 'transfer' ? 'lookup' : 'category'
+		};
+		return { choice: remembers ? { ...found, remember } : found, remembers, pending };
 	}
 
-	async function pickCategory(row: Row, option: string, payee: string, remember: boolean) {
+	function pickCategory(row: Row, option: string, payee: string, remember: boolean) {
 		if (rowMutating(row)) return;
 		const change = changeOf(row, option, remember);
 		if (change === undefined) return;
-		const { choice, remembers, approves } = change;
-		rowError = '';
-		const started = ++undoRevision;
-		const pick = (latestPick.get(row._id) ?? 0) + 1;
-		latestPick.set(row._id, pick);
-		pendingTransferLookups.delete(row._id);
-		picked.set(row._id, option);
+		const { choice } = change;
+		const other = transferToReplace(row, {
+			accountId: row.accountId,
+			amount: row.amount,
+			...(choice.kind === 'transfer' && { transferAccountId: choice.accountId })
+		});
+		if (other) {
+			replacementOpener = categoryPickerOf(row);
+			replacement = { row, option, payee, remember, other };
+			return;
+		}
+		void saveCategory(row, payee, change);
+	}
+
+	function replaceTransfer() {
+		if (!replacement) return;
+		const { row, option, payee, remember, other } = replacement;
+		replacement = null;
+		const change = changeOf(row, option, remember);
+		if (change && !rowMutating(row)) void saveCategory(row, payee, change, other.expected);
+	}
+
+	async function saveCategory(
+		row: Row,
+		payee: string,
+		change: NonNullable<ReturnType<typeof changeOf>>,
+		replaceTransfer?: Replacement['expected']
+	) {
+		const { choice, pending, remembers } = change;
+		const { approves, option } = pending;
+		const op = beginOperation();
+		picked.set(row._id, pending);
 		const at = listed.findIndex((other) => other._id === row._id);
 		const waiting = [...listed.slice(at + 1), ...listed.slice(0, at).reverse()].filter(
 			(other) => !other.approved
 		);
-		const handOff = await linksAnImport(row, option, pick);
-		if (latestPick.get(row._id) !== pick) return;
-		if (handOff) {
-			picked.delete(row._id);
-			handOffToDialog(row, option, waiting);
-			return;
+		let current = pending;
+		if (pending.phase === 'lookup') {
+			const handOff = await linksAnImport(row, option);
+			if (picked.get(row._id) !== pending) return;
+			if (handOff) {
+				picked.delete(row._id);
+				if (op.inView()) handOffToDialog(row, option, waiting);
+				return;
+			}
+			current = { ...pending, phase: 'transfer' };
+			picked.set(row._id, current);
 		}
-		const saved = await attempt(() => categorize({ transactionId: row._id, choice }));
-		if (saved.ok) retireAt([row._id], started);
-		if (latestPick.get(row._id) !== pick) return;
+		const saved = await attempt(() =>
+			categorize({
+				transactionId: row._id,
+				choice,
+				...(replaceTransfer ? { replaceTransfer } : {})
+			})
+		);
+		if (saved.ok) op.retireOverlapping([row._id]);
+		if (picked.get(row._id) !== current) return;
 		picked.delete(row._id);
+		if (!op.inView()) return;
 		if (!saved.ok) {
-			rowError = "Budge couldn't change the Category. Try again.";
+			rowError = saved.error?.message ?? "Budge couldn't change the Category. Try again.";
 			return;
 		}
 		const label = labelOf(choicesFor(row), option) ?? 'Category';
 		const kept = remembers ? ' and remembered' : '';
-		announce(
+		receipt(
 			approves ? `Approved ${payee} as ${label}${kept}` : `${label} saved${kept} for ${payee}`
 		);
 		await tick();
@@ -722,10 +874,16 @@
 		(target ?? addButton)?.focus();
 	}
 
-	async function toggleCleared(row: Row, cleared: boolean) {
-		rowError = '';
+	async function toggleCleared(row: Row, cleared: boolean, payee: string) {
+		if (rowBusy(row)) return;
+		const op = beginOperation();
+		clearing.set(row._id, { accountId: row.accountId, cleared });
 		const changed = await attempt(() => setCleared({ transactionId: row._id, cleared }));
-		if (!changed.ok) rowError = "Budge couldn't change Cleared. Try again.";
+		clearing.delete(row._id);
+		if (!op.inView()) return;
+		if (!changed.ok)
+			rowError = changed.error?.message ?? "Budge couldn't change Cleared. Try again.";
+		else receipt(`${cleared ? 'Cleared' : 'Uncleared'} ${payee}`);
 	}
 
 	async function approveRow(row: Row, payee: string) {
@@ -755,11 +913,12 @@
 				text: `Approved ${payee}.`
 			})
 		) {
-			if (op.inView()) announce(`Approved ${payee}`);
+			if (op.inView()) receipt(`Approved ${payee}`);
 			else if (announcement === pendingAnnouncement) announcement = '';
 			return;
 		}
-		announce(`Approved ${payee}`);
+		if (selecting) receipt(`Approved ${payee}`);
+		else announce(`Approved ${payee}`);
 		await tick();
 		if (op.ownsUndo()) focusAfterApproval(waiting, button);
 	}
@@ -811,24 +970,39 @@
 		return addButton ?? undefined;
 	}
 
-	let loadedBefore: Set<Id<'transactions'>> | null = null;
-	function showMore() {
+	function showMore(event: MouseEvent) {
 		if (more.status !== 'CanLoadMore') return;
-		loadedBefore = new Set(rows.map((row) => row._id));
+		requested = {
+			before: new Set(rows.map((row) => row._id)),
+			scope: scopeKey,
+			button: event.currentTarget
+		};
 		more.loadMore(PAGE_SIZE);
 	}
 	$effect(() => {
 		const shown = rows;
-		const before = loadedBefore;
-		if (before === null || more.status === 'LoadingMore') return;
-		const loaded = shown.filter((row) => !before.has(row._id)).map((row) => row._id);
-		if (loaded.length === 0) return;
-		loadedBefore = null;
-		void tick().then(() => firstShown(loaded, editButtonOf)?.focus());
+		const request = requested;
+		if (request === null || more.status === 'LoadingMore' || loading) return;
+		requested = null;
+		const loaded = shown.filter((row) => !request.before.has(row._id)).map((row) => row._id);
+		if (!loaded.length) return;
+		void tick().then(() => {
+			if (request.scope !== scopeKey || destroyed) return;
+			if (document.activeElement === request.button || document.activeElement === document.body)
+				firstShown(loaded, editButtonOf)?.focus();
+		});
 	});
+
+	function stillAt(trigger: HTMLElement | null) {
+		return (
+			document.activeElement === trigger ||
+			(!trigger?.isConnected && document.activeElement === document.body)
+		);
+	}
 
 	async function approveEvery() {
 		if (approveAllBlocked) return;
+		const trigger = approveAllButton;
 		const op = beginOperation(true);
 		const transactionIds = approving;
 		pendingBulkApprove = {
@@ -863,12 +1037,7 @@
 			return;
 		}
 		await tick();
-		if (
-			approved.value.length > 0 &&
-			op.ownsUndo() &&
-			document.activeElement === approveAllButton &&
-			undoButton?.isConnected
-		) {
+		if (approved.value.length > 0 && op.ownsUndo() && stillAt(trigger) && undoButton?.isConnected) {
 			undoButton.focus();
 		}
 	}
@@ -933,7 +1102,7 @@
 	function clearSelection() {
 		selection.clear();
 		announce('Selection cleared');
-		approveAllButton?.focus();
+		(approveAllButton ?? addButton)?.focus();
 	}
 
 	function keptText(label: string, kept: number, restored: number) {
@@ -983,18 +1152,20 @@
 		if (!op.ownsUndo()) return;
 		const control = entry.kind === 'approved' ? 'data-approve' : 'data-category';
 		const back = firstShown(touchedBy(entry), (row) => shownOf(`[${control}="${row._id}"]`));
-		(back ?? approveAllButton)?.focus();
+		(back ?? approveAllButton ?? addButton)?.focus();
 	}
 </script>
 
 {#snippet transactionRow(row: (typeof rows)[number])}
 	{@const payee = row.payeeName ?? (row.transfer ? 'Transfer' : 'No Payee')}
-	{@const flag = bankFlag(row)}
+
 	{@const bankChange = bankChangeOf(row)}
+	{@const looksApproved = row.approved || approvingRow(row)}
 	{@const categoryClass =
 		row.categoryName === null && !row.transfer && !row.splits ? 'text-warning' : undefined}
 	<Table.Row
-		weight={row.approved ? 'normal' : 'strong'}
+		weight={looksApproved ? 'normal' : 'strong'}
+		aria-busy={rowBusy(row)}
 		opens
 		data-state={selection.has(row._id) ? 'selected' : undefined}
 		onclick={(event: MouseEvent) => {
@@ -1014,7 +1185,9 @@
 		</Table.Cell>
 		{#if !byPayee}
 			<Table.Cell numeric showFrom="2xl">
-				<time datetime={row.date} class="block truncate">{formatDate(row.date)}</time>
+				<time datetime={row.date} class="block truncate font-normal text-muted-foreground">
+					{registerDate(row.date)}
+				</time>
 			</Table.Cell>
 		{/if}
 		{#if allAccounts}
@@ -1023,97 +1196,108 @@
 			</Table.Cell>
 		{/if}
 		<Table.Cell>
-			<button
-				data-edit={row._id}
-				aria-disabled={rowBusy(row)}
-				aria-label="{payee}, {row.approved ? '' : 'Unapproved, '}edit Transaction on {formatDate(
-					row.date
-				)}"
-				class="relative block max-w-full rounded-sm text-left hover:underline pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-2.5"
-				onclick={() => {
-					edit(row);
-				}}
-			>
-				{#if byPayee}
-					<time datetime={row.date} class="tabular-nums">{formatDate(row.date)}</time>
-				{:else}
+			<div class="@max-lg:-my-1.5">
+				<button
+					data-edit={row._id}
+					aria-disabled={rowBusy(row)}
+					aria-label="{payee}, {looksApproved ? '' : 'Unapproved, '}edit Transaction on {formatDate(
+						row.date
+					)}"
+					class="block max-w-full min-w-11 rounded-sm text-left hover:underline active:bg-pressed @max-lg:min-h-11 @max-lg:leading-5 pointer-coarse:min-h-11"
+					onclick={() => {
+						edit(row);
+					}}
+				>
+					{#if byPayee}
+						<time datetime={row.date} class="font-normal text-muted-foreground tabular-nums">
+							{registerDate(row.date)}
+						</time>
+					{:else}
+						<span
+							class={[
+								'break-words whitespace-normal @4xl:line-clamp-1',
+								row.payeeName === null && !row.transfer && 'text-muted-foreground'
+							]}
+						>
+							{payee}
+						</span>
+					{/if}
+				</button>
+				{#each row.bankRows as bankRow (bankRow._id)}
+					{#if bankRow.state !== 'linked'}
+						<span class="block text-xs font-normal break-words whitespace-normal text-warning">
+							{bankRow.state === 'removed' ? 'Bank removed this' : bankChangeLabel(row, bankRow)}
+						</span>
+					{/if}
+				{/each}
+				<span class="flex min-w-0 flex-wrap gap-x-2 text-xs font-normal text-muted-foreground">
+					{#if !byPayee}
+						<time datetime={row.date} class="hidden shrink-0 tabular-nums @lg:block @2xl:hidden">
+							{registerDate(row.date)}
+						</time>
+					{/if}
+					{@render rowCategory(row, payee, ['@4xl:hidden', categoryClass])}
+				</span>
+				{#if allAccounts}
 					<span
-						class={[
-							'break-words whitespace-normal @4xl:line-clamp-1',
-							row.payeeName === null && !row.transfer && 'text-muted-foreground'
-						]}
+						class="hidden text-xs font-normal break-words text-muted-foreground @lg:block @5xl:hidden"
 					>
-						{payee}
+						{row.accountName}
 					</span>
 				{/if}
-			</button>
-			{#if flag}
-				<span class="block text-xs font-normal break-words text-warning">{flag}</span>
-			{/if}
-			<span class="flex min-w-0 flex-wrap gap-x-2 text-xs font-normal text-muted-foreground">
-				{#if !byPayee}
-					<time datetime={row.date} class="shrink-0 tabular-nums @2xl:hidden">
-						{formatDate(row.date, 'short')}
-					</time>
-				{/if}
-				{@render rowCategory(row, payee, ['@4xl:hidden', categoryClass])}
-			</span>
-			{#if allAccounts}
-				<span class="block text-xs font-normal break-words text-muted-foreground @5xl:hidden">
-					{row.accountName}
-				</span>
-			{/if}
-			{#if row.memo}
-				<span
-					class={[
-						'block truncate text-xs font-normal text-muted-foreground',
-						allAccounts ? '@8xl:hidden' : '@6xl:hidden'
-					]}
-				>
-					{row.memo}
-				</span>
-			{/if}
-			{#if bankChange}
-				<span class="mt-2 mb-1 flex flex-wrap gap-2 font-normal">
-					{#if bankChange.state === 'changed'}
-						<Button
-							data-bank-action={row._id}
-							size="sm"
-							variant="outline"
-							aria-disabled={resolving}
-							aria-label="Use the bank's {formatCents(bankChange.amount)}: {payee}, {formatDate(
-								row.date
-							)}"
-							onclick={async () => (await resolveRow(row, bankChange._id, 'bank', payee))?.focus()}
-						>
-							Use the bank's
-						</Button>
-					{:else}
-						<Button
-							data-bank-action={row._id}
-							size="sm"
-							variant="outline"
-							aria-disabled={resolving}
-							aria-label="Delete it: {payee}, {formatDate(row.date)}"
-							onclick={() => {
-								afterRemoval = undefined;
-								removal.open({ row, importId: bankChange._id, payee });
-							}}
-						>
-							Delete it
-						</Button>
-					{/if}
-					<Button
-						size="sm"
-						variant="outline"
-						aria-disabled={resolving}
-						aria-label="Keep mine: {payee}, {formatDate(row.date)}"
-						onclick={async () => (await resolveRow(row, bankChange._id, 'mine', payee))?.focus()}
+				{#if row.memo}
+					<span
+						class={[
+							'block truncate text-xs font-normal text-muted-foreground',
+							allAccounts ? '@8xl:hidden' : '@6xl:hidden'
+						]}
 					>
-						Keep mine
-					</Button>
-				</span>
-			{/if}
+						{row.memo}
+					</span>
+				{/if}
+				{#if bankChange}
+					<span class="mt-2 mb-1 flex flex-wrap gap-2 font-normal">
+						{#if bankChange.state === 'changed'}
+							<Button
+								data-bank-action={row._id}
+								size="sm"
+								variant="outline"
+								aria-disabled={resolving}
+								aria-label="Use the bank's {bankChange.amount !== row.amount
+									? formatCents(bankChange.amount)
+									: formatDate(bankChange.date)}: {payee}, {formatDate(row.date)}"
+								onclick={async () =>
+									(await resolveRow(row, bankChange._id, 'bank', payee))?.focus()}
+							>
+								Use the bank's
+							</Button>
+						{:else}
+							<Button
+								data-bank-action={row._id}
+								size="sm"
+								variant="outline"
+								aria-disabled={resolving}
+								aria-label="Delete it: {payee}, {formatDate(row.date)}"
+								onclick={() => {
+									afterRemoval = undefined;
+									removal.open({ row, importId: bankChange._id, payee });
+								}}
+							>
+								Delete it
+							</Button>
+						{/if}
+						<Button
+							size="sm"
+							variant="outline"
+							aria-disabled={resolving}
+							aria-label="Keep mine: {payee}, {formatDate(row.date)}"
+							onclick={async () => (await resolveRow(row, bankChange._id, 'mine', payee))?.focus()}
+						>
+							Keep mine
+						</Button>
+					</span>
+				{/if}
+			</div>
 		</Table.Cell>
 		<Table.Cell showFrom="4xl">
 			{@render rowCategory(row, payee, categoryClass)}
@@ -1122,21 +1306,40 @@
 			<span class="block truncate">{row.memo ?? ''}</span>
 		</Table.Cell>
 		<Table.Cell align="end" numeric>
-			{formatCents(row.amount)}
-			<span
-				class={[
-					'mt-2 flex items-center justify-end gap-3 pr-1',
-					row.approved ? '@lg:hidden' : '@2xl:hidden'
-				]}
-			>
-				{#if !row.approved}
-					{@render rowApprove(row, payee)}
+			<div class="@max-lg:-my-1.5">
+				{formatCents(row.amount)}
+				{#if allAccounts}
+					<span class="block truncate text-xs font-normal text-muted-foreground @lg:hidden">
+						{row.accountName}
+					</span>
 				{/if}
-				<span class="flex @lg:hidden">{@render cleared(row, payee)}</span>
-			</span>
+				{#if !byPayee}
+					<time
+						datetime={row.date}
+						class="block text-xs font-normal text-muted-foreground @lg:hidden"
+					>
+						{registerDate(row.date)}
+					</time>
+				{/if}
+				<span
+					class={[
+						'flex items-center justify-end @max-lg:-mx-2 @lg:mt-2',
+						row.approved ? '@lg:hidden' : '@2xl:hidden'
+					]}
+				>
+					{#if !row.approved}
+						{@render rowApprove(row, payee)}
+					{/if}
+					<span class="flex h-11 w-12 shrink-0 items-center justify-center @lg:hidden">
+						{@render cleared(row, payee)}
+					</span>
+				</span>
+			</div>
 		</Table.Cell>
 		<Table.Cell align="center" showFrom="lg">
-			<span class="flex justify-center">{@render cleared(row, payee)}</span>
+			<span class="flex h-6 items-center justify-center pointer-coarse:h-7">
+				{@render cleared(row, payee)}
+			</span>
 		</Table.Cell>
 		<Table.Cell showFrom="2xl">
 			{#if !row.approved}
@@ -1147,18 +1350,24 @@
 {/snippet}
 
 {#snippet rowApprove(row: Row, payee: string)}
-	{@const pending = rowApprovals.has(row._id)}
+	{@const pending = approvingRow(row)}
 	{@const busy = rowBusy(row)}
-	<Button
+	<button
+		type="button"
 		data-approve={row._id}
-		size="sm"
-		variant="outline"
+		class="min-h-11 min-w-11 rounded-md font-medium text-primary hover:bg-accent active:bg-pressed aria-disabled:opacity-60 @max-lg:w-16 @max-lg:text-xs @lg:min-h-8 @lg:border @lg:border-input @lg:bg-card @lg:px-2 pointer-coarse:min-h-11"
 		aria-disabled={busy}
 		onclick={() => approveRow(row, payee)}
 		aria-label="{pending ? 'Approving' : 'Approve'} {payee}, {formatDate(row.date)}"
 	>
-		{pending ? 'Approving…' : 'Approve'}
-	</Button>
+		{#if !pending}
+			Approve
+		{:else if compactActions.current}
+			Saving…
+		{:else}
+			Approving…
+		{/if}
+	</button>
 {/snippet}
 
 {#snippet sectionHeading(label: string)}
@@ -1193,6 +1402,8 @@
 					}
 				}
 				indeterminate={chosen > 0 && chosen < ids.length}
+				disabled={bulkBlocked}
+				{...bulkPress}
 				aria-label="Select the {shown} from {group.label}"
 			/>
 		</Table.Cell>
@@ -1221,7 +1432,14 @@
 {#snippet rowCategory(row: Row, payee: string, className: ClassValue | undefined)}
 	{@const category = categoryOf(row)}
 	{#if row.splits}
-		<span class={['min-w-0 break-words', className]}>{category}</span>
+		<span class={['min-w-0 break-words whitespace-normal', className]}>
+			{category}
+			{#each row.splits as line, index (index)}
+				{#if line.categoryId === filters.categoryId}
+					<span class="block tabular-nums">{line.categoryName} {formatCents(line.amount)}</span>
+				{/if}
+			{/each}
+		</span>
 	{:else}
 		{@const pending = picked.get(row._id)}
 		<span class={['min-w-0', className]}>
@@ -1233,12 +1451,13 @@
 					? category
 					: 'Saving'}, Category of {payee} on {formatDate(row.date)}"
 				searchLabel={row.startingBalance ? 'Search Categories' : 'Search Categories and Transfers'}
-				value={pending ?? savedOptionOf(row)}
-				shown={pending === undefined ? category : undefined}
+				value={pending?.phase === 'category' ? pending.option : savedOptionOf(row)}
+				shown={pending?.phase === 'category' ? undefined : category}
 				choices={choicesFor(row)}
 				optIn={rememberingFor(row)}
-				onValueChange={(option: string, remember: boolean) =>
-					pickCategory(row, option, payee, remember)}
+				onValueChange={(option: string, remember: boolean) => {
+					pickCategory(row, option, payee, remember);
+				}}
 			/>
 		</span>
 	{/if}
@@ -1246,35 +1465,83 @@
 
 {#snippet cleared(row: (typeof rows)[number], payee: string)}
 	{#if row.reconciled}
-		<LockIcon aria-hidden="true" class="size-4 text-muted-foreground" />
-		<span class="sr-only">Reconciled</span>
+		<button
+			type="button"
+			class="grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-accent active:bg-pressed @lg:h-10 @lg:pointer-coarse:h-11"
+			aria-label="Reconciled: {payee}, edit Transaction to unlock"
+			aria-disabled={rowBusy(row)}
+			onclick={() => {
+				edit(row);
+			}}
+		>
+			<LockIcon aria-hidden="true" class="size-4" />
+			<span class="sr-only">Reconciled</span>
+		</button>
 	{:else}
 		<Checkbox
-			bind:checked={() => row.cleared, (checked: boolean) => void toggleCleared(row, checked)}
+			bind:checked={
+				() => clearing.get(row._id)?.cleared ?? row.cleared,
+				(checked: boolean) => void toggleCleared(row, checked, payee)
+			}
+			disabled={rowBusy(row)}
+			aria-busy={clearing.has(row._id)}
 			aria-label="Cleared: {payee}, {formatDate(row.date)}"
 		/>
 	{/if}
 {/snippet}
 
-<div class="flex flex-col gap-3">
-	<div class="flex flex-wrap items-center gap-2">
-		<Button bind:ref={addButton} disabled={accountFilterPending} onclick={add} size={actionSize}>
-			<PlusIcon aria-hidden="true" />
-			Add Transaction
-		</Button>
+{#snippet selectAll()}
+	<Checkbox
+		bind:checked={
+			() => rows.length > 0 && selected.length === rows.length,
+			(checked: boolean) => {
+				selection.set(
+					rows.map((row) => row._id),
+					checked
+				);
+			}
+		}
+		indeterminate={selecting && selected.length < rows.length}
+		disabled={bulkBlocked || rows.length === 0}
+		{...bulkPress}
+		id="transaction-select-all"
+		aria-label="Select all {String(rows.length)} shown"
+	/>
+{/snippet}
+
+{#snippet mobileActions()}
+	<DropdownMenu.Item disabled={accountFilterPending} onSelect={() => (importOpen = true)}>
+		Import file
+	</DropdownMenu.Item>
+	<DropdownMenu.CheckboxItem bind:checked={byPayee} closeOnSelect>
+		<span class="flex min-h-9 items-center">Group by Payee</span>
+	</DropdownMenu.CheckboxItem>
+{/snippet}
+
+<div class="flex flex-col gap-1.5 sm:gap-3">
+	{@render header(compactActions.current ? mobileActions : undefined)}
+	<TransactionFilters
+		bind:values={filterValues}
+		showAccount={allAccounts}
+		payees={payees ?? payeeChoices.data ?? []}
+		{submitSearch}
+	>
 		<Button
-			variant="outline"
+			bind:ref={addButton}
 			disabled={accountFilterPending}
-			onclick={() => {
-				if (!accountFilterPending) importOpen = true;
-			}}
-			size={actionSize}
+			onclick={add}
+			size={compactActions.current ? 'icon-lg' : 'default'}
 		>
-			<UploadIcon aria-hidden="true" />
-			<span>Import <span class="max-sm:sr-only">file</span></span>
+			<PlusIcon aria-hidden="true" />
+			<span class="max-sm:sr-only">Add Transaction</span>
 		</Button>
-	</div>
-	<TransactionFilters bind:values={filterValues} showAccount={allAccounts} />
+		{#if !compactActions.current}
+			<Button variant="outline" disabled={accountFilterPending} onclick={() => (importOpen = true)}>
+				<UploadIcon aria-hidden="true" />
+				Import file
+			</Button>
+		{/if}
+	</TransactionFilters>
 	<p
 		role="alert"
 		class={problem === ''
@@ -1283,43 +1550,62 @@
 	>
 		{problem}
 	</p>
-	<p role="status" class="sr-only">{announcement}</p>
+	<p
+		role="status"
+		class={receiptScope === scopeKey && !problem
+			? 'pointer-events-none fixed inset-x-4 bottom-20 z-30 mx-auto max-w-sm rounded-md border bg-popover px-4 py-2 text-sm break-words shadow-lg lg:bottom-6'
+			: 'sr-only'}
+	>
+		{announcement}
+	</p>
 	<div
 		data-selection-bar={selecting ? '' : undefined}
 		bind:clientHeight={selectionBarHeight}
 		class={['@container', selecting && 'sticky top-0 z-20 border-b bg-background py-2']}
 	>
 		<div
-			class="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+			class={[
+				'flex items-center gap-2 sm:gap-3',
+				selecting && 'max-sm:flex-col max-sm:items-start'
+			]}
 		>
-			<p
-				aria-live="polite"
-				class="flex min-h-6 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
-			>
-				{#if selecting}
-					<span class="truncate font-medium text-foreground">{selected.length} selected</span>
-					<button
-						type="button"
-						aria-label="Clear selection"
-						class={linkButton}
-						onclick={clearSelection}>Clear</button
-					>
-				{:else if undo}
-					<span class="break-words">{undo.text}</span>
-					{#if undo.kind !== 'undone'}
-						<button
-							bind:this={undoButton}
-							type="button"
-							disabled={undoBlocked}
-							class={[linkButton, 'disabled:pointer-events-none disabled:opacity-50']}
-							onclick={undoLast}>Undo</button
-						>
-					{/if}
-				{:else}
-					<span class="break-words">{result}</span>
+			<div class="mr-auto flex min-w-0 items-center">
+				{#if compactActions.current}
+					<span class="flex size-11 shrink-0 items-center pl-2">{@render selectAll()}</span>
 				{/if}
-			</p>
-			<div class="flex max-w-full flex-wrap items-center gap-2">
+				<p
+					aria-live="polite"
+					class="flex min-h-6 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground max-sm:leading-5"
+				>
+					{#if selecting}
+						<span class="truncate font-medium text-foreground">{selected.length} selected</span>
+						<button
+							type="button"
+							aria-label="Clear selection"
+							class={linkButton}
+							onclick={clearSelection}
+						>
+							Clear
+						</button>
+					{:else if undo}
+						<span class="break-words">{undo.text}</span>
+						{#if undo.kind !== 'undone'}
+							<button
+								bind:this={undoButton}
+								type="button"
+								disabled={undoBlocked}
+								class={[linkButton, 'disabled:pointer-events-none disabled:opacity-50']}
+								onclick={undoLast}
+							>
+								Undo
+							</button>
+						{/if}
+					{:else}
+						<span class="break-words">{result}</span>
+					{/if}
+				</p>
+			</div>
+			<div class={selecting ? 'flex max-w-full flex-wrap items-center gap-2' : 'contents'}>
 				{#if selecting}
 					<div class="w-32 sm:w-40">
 						<CategoryPicker
@@ -1335,35 +1621,43 @@
 								accepts: () => true
 							}}
 							onValueChange={(option: string, approveToo: boolean) =>
-								categorizeSelected(option, approveToo)}
+								void categorizeSelected(option, approveToo)}
 						/>
 					</div>
 				{/if}
-				<Button
-					variant={byPayee ? 'secondary' : 'outline'}
-					aria-pressed={byPayee}
-					onclick={() => (byPayee = !byPayee)}
-				>
-					<ListTreeIcon aria-hidden="true" />
-					<span class="max-sm:sr-only">Group by Payee</span>
-				</Button>
-				<Button
-					bind:ref={approveAllButton}
-					variant="outline"
-					aria-disabled={approveAllBlocked}
-					onclick={approveEvery}
-				>
-					<CheckCheckIcon aria-hidden="true" />
-					{#if approvingAll}
-						<span class={['text-left', !selecting && 'min-w-36']}>Approving…</span>
-					{:else if selecting && selectedUnapproved.length > 0}
-						<span class="text-left">
-							Approve {selectedUnapproved.length}<span class="max-sm:sr-only">&nbsp;selected</span>
-						</span>
-					{:else}
-						<span class={['text-left', !selecting && 'min-w-36']}>{approveAllLabel}</span>
-					{/if}
-				</Button>
+				{#if approvingAll || approving !== null || (unapprovedCount.data ?? 0) > 0}
+					<Button
+						bind:ref={approveAllButton}
+						variant="outline"
+						size={compactActions.current ? 'sm' : 'default'}
+						aria-disabled={approveAllBlocked}
+						{...bulkPress}
+						onclick={approveEvery}
+					>
+						<CheckCheckIcon aria-hidden="true" class="max-sm:hidden" />
+						{#if approvingAll}
+							<span class={['text-left', !selecting && 'sm:min-w-36']}>Approving…</span>
+						{:else if selecting && selectedUnapproved.length > 0}
+							<span class="text-left">
+								Approve {selectedUnapproved.length}<span class="max-sm:sr-only">
+									&nbsp;selected
+								</span>
+							</span>
+						{:else}
+							<span class={['text-left', !selecting && 'sm:min-w-36']}>{approveAllLabel}</span>
+						{/if}
+					</Button>
+				{/if}
+				{#if !compactActions.current}
+					<Button
+						variant={byPayee ? 'secondary' : 'outline'}
+						aria-pressed={byPayee}
+						onclick={() => (byPayee = !byPayee)}
+					>
+						<ListTreeIcon aria-hidden="true" />
+						<span class="max-sm:sr-only">Group by Payee</span>
+					</Button>
+				{/if}
 			</div>
 		</div>
 		{#if unselectedNote !== '' || keptNote !== '' || tooManyToCategorize}
@@ -1377,26 +1671,16 @@
 
 	<div class={['@container', rows.length === 0 && 'hidden']}>
 		<Table.Root layout="fixed">
-			<colgroup><col class="w-8 sm:w-12" /></colgroup>
-			<Table.Header>
+			<colgroup>
+				<col class="w-8 sm:w-12" />
+				{#if compactActions.current}
+					<col /><col class="@max-lg:w-28" />
+				{/if}
+			</colgroup>
+			<Table.Header labels={compactActions.current ? 'lg' : 'always'}>
 				<Table.Row>
 					<Table.Head width="select">
-						<Checkbox
-							bind:checked={
-								() => rows.length > 0 && selected.length === rows.length,
-								(checked: boolean) => {
-									selection.set(
-										rows.map((row) => row._id),
-										checked
-									);
-								}
-							}
-							indeterminate={selecting && selected.length < rows.length}
-							disabled={rows.length === 0}
-							id="transaction-select-all"
-							aria-label="Select all {rows.length} shown"
-							title="Select all shown"
-						/>
+						{#if !compactActions.current}{@render selectAll()}{/if}
 					</Table.Head>
 					{#if !byPayee}
 						<Table.Head width="date" showFrom="2xl">Date</Table.Head>
@@ -1406,9 +1690,14 @@
 					{/if}
 					<Table.Head>
 						<span class="@max-lg:sr-only">{byPayee ? 'Date' : 'Payee'}</span>
-						<label for="transaction-select-all" aria-hidden="true" class="cursor-pointer @lg:hidden"
-							>All {rows.length} shown</label
+						<label
+							for="transaction-select-all"
+							aria-hidden="true"
+							class="cursor-pointer @lg:hidden"
+							{...bulkPress}
 						>
+							All {rows.length} shown
+						</label>
 					</Table.Head>
 					<Table.Head width="name" showFrom="4xl">Category</Table.Head>
 					<Table.Head width="note" showFrom={memoFrom}>Memo</Table.Head>
@@ -1416,14 +1705,14 @@
 						<span class="@max-lg:sr-only">Amount</span>
 					</Table.Head>
 					<Table.Head width="check" align="center" showFrom="lg">Cleared</Table.Head>
-					<Table.Head width="action" showFrom="2xl"
-						><span class="sr-only">Approval</span></Table.Head
-					>
+					<Table.Head width="action" showFrom="2xl">
+						<span class="sr-only">Approval</span>
+					</Table.Head>
 				</Table.Row>
 			</Table.Header>
 			{#each sections as section (section.label)}
 				{#if byPayee}
-					{#if section.label !== ''}
+					{#if section.label !== '' && (!compactActions.current || section.label === 'Approved')}
 						<Table.Body>{@render sectionHeading(section.label)}</Table.Body>
 					{/if}
 					{#each section.payees as group (group.key)}
@@ -1436,7 +1725,7 @@
 					{/each}
 				{:else}
 					<Table.Body>
-						{#if section.label !== ''}
+						{#if section.label !== '' && (!compactActions.current || section.label === 'Approved')}
 							{@render sectionHeading(section.label)}
 						{/if}
 						{#each section.rows as row (row._id)}
@@ -1450,11 +1739,47 @@
 	{#if canShowMore}
 		<div>
 			<Button variant="outline" aria-disabled={more.status === 'LoadingMore'} onclick={showMore}>
-				{more.status === 'LoadingMore' ? 'Loading…' : 'Show more'}
+				{#if more.status === 'LoadingMore'}
+					Loading…
+				{:else if paging === 'search'}
+					Search more Transactions
+				{:else}
+					Show more
+				{/if}
 			</Button>
 		</div>
 	{/if}
 </div>
+
+<AlertDialog.Root
+	open={replacement !== null}
+	onOpenChange={(open) => {
+		if (!open) replacement = null;
+	}}
+>
+	<AlertDialog.Content returnFocus={{ opener: () => replacementOpener, fallback: mainRegion }}>
+		<AlertDialog.Header>
+			<AlertDialog.Title>Replace this Transfer?</AlertDialog.Title>
+			<AlertDialog.Description>
+				{#if replacement}
+					{@const { row, other } = replacement}
+					{row.accountName} keeps {formatCents(row.amount)}.
+					{#if other.action === 'moves'}
+						This moves {formatCents(other.expected.amount)} from {other.accountName}.
+					{:else}
+						This deletes {formatCents(other.expected.amount)} in {other.accountName}.
+					{/if}
+				{/if}
+			</AlertDialog.Description>
+		</AlertDialog.Header>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel>Keep Transfer</AlertDialog.Cancel>
+			<AlertDialog.Action variant="destructive" onclick={replaceTransfer}>
+				Replace Transfer
+			</AlertDialog.Action>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
 
 <TransactionDialog
 	bind:open={dialogOpen}
@@ -1509,8 +1834,10 @@
 					if (!removed.ok) return;
 					afterRemoval = removed.value;
 					removal.close(opening);
-				}}>Delete</AlertDialog.Action
+				}}
 			>
+				Delete
+			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>

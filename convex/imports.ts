@@ -1,7 +1,7 @@
 import { v } from 'convex/values';
 
 import type { Doc, Id } from './_generated/dataModel';
-import { mutation, query } from './_generated/server';
+import { mutation, query, type QueryCtx } from './_generated/server';
 import { resolveBankChange as resolve } from './lib/bankChanges';
 import { applyBankRows, fileRow, fileSource, importedFields, planImport } from './lib/imports';
 import { requireOwner } from './lib/owner';
@@ -34,31 +34,38 @@ const previewRow = v.union(
 
 const fileArgs = { accountId: v.id('accounts'), source: fileSource, rows: v.array(fileRow) };
 
+function describeTransactions(
+	ctx: QueryCtx,
+	read: (id: Id<'transactions'>) => Promise<Doc<'transactions'> | null | undefined>
+) {
+	const payees = new Map<Id<'payees'>, Promise<Doc<'payees'> | null>>();
+	const payeeOf = (payeeId: Id<'payees'>) => {
+		const known = payees.get(payeeId);
+		if (known !== undefined) return known;
+		const loading = ctx.db.get('payees', payeeId);
+		payees.set(payeeId, loading);
+		return loading;
+	};
+	return async (transactionId: Id<'transactions'>) => {
+		const transaction = await read(transactionId);
+		if (!transaction) throw publicError('NOT_FOUND');
+		return {
+			_id: transaction._id,
+			date: transaction.date,
+			amount: transaction.amount,
+			payeeName: await payeeNameOf(ctx, transaction, payeeOf),
+			memo: transaction.memo ?? null
+		};
+	};
+}
+
 export const preview = query({
 	args: fileArgs,
 	returns: v.array(previewRow),
 	handler: async (ctx, { accountId, source, rows }) => {
 		await requireOwner(ctx);
 		const plan = await planImport(ctx, accountId, source, rows);
-		const payees = new Map<Id<'payees'>, Promise<Doc<'payees'> | null>>();
-		const payeeOf = (payeeId: Id<'payees'>) => {
-			const known = payees.get(payeeId);
-			if (known !== undefined) return known;
-			const loading = ctx.db.get('payees', payeeId);
-			payees.set(payeeId, loading);
-			return loading;
-		};
-		const describe = async (transactionId: Id<'transactions'>) => {
-			const transaction = plan.candidates.get(transactionId);
-			if (transaction === undefined) throw publicError('NOT_FOUND');
-			return {
-				_id: transaction._id,
-				date: transaction.date,
-				amount: transaction.amount,
-				payeeName: await payeeNameOf(ctx, transaction, payeeOf),
-				memo: transaction.memo ?? null
-			};
-		};
+		const describe = describeTransactions(ctx, (id) => Promise.resolve(plan.candidates.get(id)));
 		const describeAll = async (candidates: Id<'transactions'>[] | undefined) =>
 			candidates === undefined ? {} : { candidates: await Promise.all(candidates.map(describe)) };
 		const describeAlike = async (alike: Id<'transactions'> | undefined) =>
@@ -92,21 +99,29 @@ export const preview = query({
 });
 
 export const commit = mutation({
-	args: fileArgs,
-	returns: v.object({ added: v.number(), matched: v.number(), skipped: v.number() }),
-	handler: async (ctx, { accountId, source, rows: input }) => {
+	args: { ...fileArgs, includeReview: v.optional(v.boolean()) },
+	returns: v.object({
+		added: v.number(),
+		matched: v.number(),
+		skipped: v.number(),
+		review: v.optional(v.array(candidate))
+	}),
+	handler: async (ctx, { accountId, source, rows: input, includeReview }) => {
 		await requireOwner(ctx);
 		const { rows, decisions, candidates } = await planImport(ctx, accountId, source, input);
 		if (decisions.some((decision) => decision.kind === 'ask')) {
 			throw publicError('INVALID_INPUT', 'Pick a Match for every row that has more than one.');
 		}
-		return await applyBankRows(
+		const { transactionIds, ...counts } = await applyBankRows(
 			ctx,
 			accountId,
 			source,
 			{ rows, decisions, candidates },
 			new ImportedPayees()
 		);
+		if (!includeReview) return counts;
+		const describe = describeTransactions(ctx, (id) => ctx.db.get('transactions', id));
+		return { ...counts, review: await Promise.all(transactionIds.map(describe)) };
 	}
 });
 

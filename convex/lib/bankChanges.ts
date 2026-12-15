@@ -49,13 +49,13 @@ export async function applyBankChange(
 ) {
 	const bankTextChanged = bankRow.bankText !== row.bankText;
 	const datedOrAmountChanged = row.date !== bankRow.date || row.amount !== bankRow.amount;
-	if (!bankTextChanged && !datedOrAmountChanged) return;
+	if (!bankTextChanged && !datedOrAmountChanged) return false;
 	const values = { date: row.date, amount: row.amount, bankText: row.bankText };
 	const transaction = await linkedTransaction(ctx, bankRow);
 	if (transaction === null) {
 		const flagged = datedOrAmountChanged && bankRow.state === 'linked';
 		await updateBankRow(ctx, bankRow, { ...values, ...(flagged ? { state: 'changed' } : {}) });
-		return;
+		return true;
 	}
 	if (await changesQuietly(ctx, bankRow, transaction)) {
 		await followBank(ctx, transaction, row, bankTextChanged, payees);
@@ -65,6 +65,7 @@ export async function applyBankChange(
 		const state = differs ? ('changed' as const) : ('linked' as const);
 		await updateBankRow(ctx, bankRow, { ...values, ...(datedOrAmountChanged ? { state } : {}) });
 	}
+	return true;
 }
 
 async function followBank(
@@ -103,12 +104,13 @@ async function linkedTransaction(ctx: MutationCtx, bankRow: Doc<'imports'>) {
 }
 
 export async function applyBankRemoval(ctx: MutationCtx, bankRow: Doc<'imports'>) {
-	if (bankRow.state === 'removed') return;
+	if (bankRow.state === 'removed') return false;
 	const transaction = await linkedTransaction(ctx, bankRow);
 	if (transaction !== null && (await changesQuietly(ctx, bankRow, transaction))) {
 		await deleteTransaction(ctx, transaction);
 	}
 	await updateBankRow(ctx, bankRow, { state: 'removed' });
+	return true;
 }
 
 export async function resolveBankChange(

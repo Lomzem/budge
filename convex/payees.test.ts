@@ -27,6 +27,20 @@ async function budgetWithChecking() {
 	return { ...backend, checking, dining, groceries, rows, importCsv, lastCategory };
 }
 
+test('a saved filter can resolve a Payee beyond the first 1,000 choices', async () => {
+	const { owner, t } = await budgetWithChecking();
+	const payeeId = await t.run(async (ctx) => {
+		for (let i = 0; i < 1000; i++) await ctx.db.insert('payees', { name: 'Shop ' + String(i) });
+		return await ctx.db.insert('payees', { name: 'Zebra' });
+	});
+	expect(await owner.query(api.payees.list, {})).not.toContainEqual({
+		_id: payeeId,
+		name: 'Zebra'
+	});
+	expect(await owner.query(api.payees.get, { payeeId })).toEqual({ _id: payeeId, name: 'Zebra' });
+	expect(await owner.query(api.payees.get, { payeeId: 'bad-id' })).toBeNull();
+});
+
 const lunch = { date: '2026-08-10', amount: -1_850, payee: 'Sample Noodle Bar', memo: '' };
 
 type Budget = Awaited<ReturnType<typeof budgetWithChecking>>;

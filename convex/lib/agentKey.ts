@@ -1,16 +1,21 @@
 const BEARER = /^Bearer (\S+)$/;
 
-export async function admitsAgentKey(
+export async function authenticatedFingerprint(
 	authorization: string | null,
 	fingerprint: string | undefined
 ) {
-	if (fingerprint === undefined || fingerprint === '' || authorization === null) return false;
+	if (fingerprint === undefined || fingerprint === '' || authorization === null) return null;
 	const key = BEARER.exec(authorization)?.[1];
-	if (key === undefined) return false;
-	return sameText(await sha256Hex(key), fingerprint.trim().toLowerCase());
+	if (key === undefined) return null;
+	const actual = await sha256Hex(key);
+	return sameText(actual, fingerprint.trim().toLowerCase()) ? actual : null;
 }
 
-async function sha256Hex(text: string) {
+export function assignmentKeyId(fingerprint: string) {
+	return sha256Hex(`budge_assign_money:${fingerprint.trim().toLowerCase()}`);
+}
+
+export async function sha256Hex(text: string) {
 	const digest = new Uint8Array(
 		await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
 	);

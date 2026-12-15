@@ -2,6 +2,9 @@
 	import { SignIn } from 'svelte-clerk';
 
 	import BrandMark from '$lib/components/shell/brand-mark.svelte';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
 </script>
 
 <svelte:head>
@@ -14,6 +17,6 @@
 		<h1 class="text-3xl font-bold tracking-tight">Budge</h1>
 	</div>
 	<div class="flex min-h-112 w-full justify-center">
-		<SignIn routing="hash" />
+		<SignIn routing="hash" forceRedirectUrl={data.returnTo} />
 	</div>
 </main>

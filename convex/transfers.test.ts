@@ -2,7 +2,7 @@ import { assert, describe, expect, test } from 'vitest';
 
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
+import { publicErrorCode, reviewedTransfer, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
 
@@ -37,7 +37,7 @@ describe('a Transfer', () => {
 	test('appears in both Accounts with opposite amounts, each naming the other', async () => {
 		const { owner, checking, savings, balances, rows } = await budgetWithThreeAccounts();
 
-		await owner.mutation(api.transactions.create, {
+		const fromChecking = await owner.mutation(api.transactions.create, {
 			accountId: checking,
 			transferAccountId: savings,
 			...toSavings
@@ -59,7 +59,7 @@ describe('a Transfer', () => {
 				amount: 25_000,
 				categoryId: null,
 				memo: 'Rainy day',
-				transfer: { accountId: checking, accountName: 'Checking' }
+				transfer: { transactionId: fromChecking, accountId: checking, accountName: 'Checking' }
 			}
 		]);
 	});
@@ -177,14 +177,176 @@ describe('changing one side of a Transfer', () => {
 		});
 		const [intoSavings] = await backend.rows(savings);
 		assert(intoSavings !== undefined, 'The Transfer has no Savings side.');
-		return { ...backend, fromChecking, intoSavings: intoSavings._id };
+		const withdrawal = reviewedTransfer((await backend.rows(checking))[0]);
+		const deposit = reviewedTransfer(intoSavings);
+		return { ...backend, fromChecking, intoSavings: intoSavings._id, withdrawal, deposit };
 	}
 
+	test('inline categorization requires consent to remove the other side', async () => {
+		const {
+			owner,
+			fromChecking,
+			rows,
+			savings,
+			wallet,
+			intoSavings,
+			withdrawal: replaceTransfer
+		} = await transferred();
+		await owner.mutation(api.transactions.categorize, {
+			transactionId: fromChecking,
+			choice: { kind: 'transfer', accountId: savings }
+		});
+		const change = { transactionId: fromChecking, choice: { kind: 'uncategorized' } as const };
+		expect(await publicErrorCode(owner.mutation(api.transactions.categorize, change))).toBe(
+			'INVALID_INPUT'
+		);
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.categorize, {
+					...change,
+					replaceTransfer: { ...replaceTransfer, accountId: wallet }
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect(await rows(savings)).toMatchObject([{ _id: intoSavings, amount: 25_000 }]);
+		await owner.mutation(api.transactions.categorize, { ...change, replaceTransfer });
+		expect(await rows(savings)).toEqual([]);
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.categorize, {
+					...change,
+					replaceTransfer,
+					choice: { kind: 'transfer', accountId: wallet }
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect(await rows(wallet)).toEqual([]);
+	});
+
+	test.each([-40_000, 25_000])(
+		'rejects inline consent after the amount changes to %i',
+		async (amount) => {
+			const { owner, fromChecking, withdrawal, checking, savings, rows, balances } =
+				await transferred();
+			const change = {
+				transactionId: fromChecking,
+				choice: { kind: 'uncategorized' } as const,
+				replaceTransfer: withdrawal
+			};
+			await owner.mutation(api.transactions.update, {
+				...toSavings,
+				expectedTransfer: { ...withdrawal, intent: 'keep' },
+				transactionId: fromChecking,
+				accountId: checking,
+				transferAccountId: savings,
+				amount
+			});
+			const state = () => Promise.all([rows(checking), rows(savings), balances()]);
+			const before = await state();
+			expect(await publicErrorCode(owner.mutation(api.transactions.categorize, change))).toBe(
+				'INVALID_INPUT'
+			);
+			expect(await state()).toEqual(before);
+			await owner.mutation(api.transactions.categorize, {
+				...change,
+				replaceTransfer: { ...change.replaceTransfer, amount: -amount }
+			});
+			expect(await rows(savings)).toEqual([]);
+		}
+	);
+
+	test.each([
+		['date', { date: '2026-09-02' }],
+		['memo', { memo: '' }]
+	] as const)(
+		'a %s change on the deposit invalidates pending edits of the withdrawal',
+		async (_, revision) => {
+			const {
+				owner,
+				checking,
+				savings,
+				fromChecking,
+				intoSavings,
+				rows,
+				balances,
+				withdrawal: replaceTransfer,
+				deposit
+			} = await transferred();
+			const withdrawal = { ...toSavings, accountId: checking, transactionId: fromChecking };
+			await owner.mutation(api.transactions.update, {
+				...toSavings,
+				expectedTransfer: { ...deposit, intent: 'keep' },
+				transactionId: intoSavings,
+				accountId: savings,
+				amount: 25_000,
+				transferAccountId: checking,
+				...revision
+			});
+			const state = () => Promise.all([rows(checking), rows(savings), balances()]);
+			const before = await state();
+			for (const edit of [
+				{ ...withdrawal, transferAccountId: savings, amount: -10_000 },
+				{
+					...withdrawal,
+					transferAccountId: savings,
+					amount: -10_000,
+					expectedTransfer: { ...replaceTransfer, intent: 'keep' as const }
+				},
+				{ ...withdrawal, expectedTransfer: { ...replaceTransfer, intent: 'replace' as const } }
+			]) {
+				expect(await publicErrorCode(owner.mutation(api.transactions.update, edit))).toBe(
+					'INVALID_INPUT'
+				);
+				expect(await state()).toEqual(before);
+			}
+			expect(
+				await publicErrorCode(
+					owner.mutation(api.transactions.categorize, {
+						transactionId: fromChecking,
+						choice: { kind: 'uncategorized' },
+						replaceTransfer
+					})
+				)
+			).toBe('INVALID_INPUT');
+			expect(await state()).toEqual(before);
+		}
+	);
+
+	test('a plain edit cannot remove a Transfer linked after the editor opened', async () => {
+		const { owner, checking, savings, rows, balances } = await budgetWithThreeAccounts();
+		const account = { ...toSavings, accountId: checking };
+		const transactionId = await owner.mutation(api.transactions.create, account);
+		const edit = { ...account, transactionId, memo: 'Edited before linking' };
+		await owner.mutation(api.transactions.categorize, {
+			transactionId,
+			choice: { kind: 'transfer', accountId: savings }
+		});
+		const state = () => Promise.all([rows(checking), rows(savings), balances()]);
+		const before = await state();
+		expect(await publicErrorCode(owner.mutation(api.transactions.update, edit))).toBe(
+			'INVALID_INPUT'
+		);
+		expect(await state()).toEqual(before);
+		const [other] = await rows(savings);
+		assert(other);
+		const pair = reviewedTransfer((await rows(checking))[0]);
+		expect(pair.transactionId).toBe(other._id);
+		await owner.mutation(api.transactions.update, {
+			...edit,
+			expectedTransfer: { ...pair, intent: 'replace' }
+		});
+		expect(await rows(savings)).toEqual([]);
+		expect(await rows(checking)).toMatchObject([
+			{ _id: transactionId, memo: edit.memo, transfer: null }
+		]);
+	});
+
 	test('editing the amount and date on one side changes the other', async () => {
-		const { owner, checking, savings, intoSavings, balances, rows } = await transferred();
+		const { owner, checking, savings, intoSavings, balances, rows, deposit } = await transferred();
 
 		await owner.mutation(api.transactions.update, {
 			transactionId: intoSavings,
+			expectedTransfer: { ...deposit, intent: 'keep' },
 			accountId: savings,
 			transferAccountId: checking,
 			...toSavings,
@@ -198,18 +360,30 @@ describe('changing one side of a Transfer', () => {
 	});
 
 	test('moving either side to another Account moves that side, still linked', async () => {
-		const { owner, checking, savings, wallet, intoSavings, balances, rows } = await transferred();
-		const intoSavingsFrom = (accountId: Id<'accounts'>, transferAccountId: Id<'accounts'>) =>
-			owner.mutation(api.transactions.update, {
-				transactionId: intoSavings,
-				accountId,
-				transferAccountId,
-				...toSavings,
-				amount: 25_000
-			});
-
-		const moveTheOtherSideFromCheckingToTheWallet = () => intoSavingsFrom(savings, wallet);
-		await moveTheOtherSideFromCheckingToTheWallet();
+		const { owner, checking, savings, wallet, intoSavings, deposit, balances, rows } =
+			await transferred();
+		const move = {
+			...toSavings,
+			transactionId: intoSavings,
+			accountId: savings,
+			transferAccountId: wallet,
+			amount: 25_000
+		};
+		expect(await publicErrorCode(owner.mutation(api.transactions.update, move))).toBe(
+			'INVALID_INPUT'
+		);
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.update, {
+					...move,
+					expectedTransfer: { ...deposit, intent: 'keep' }
+				})
+			)
+		).toBe('INVALID_INPUT');
+		await owner.mutation(api.transactions.update, {
+			...move,
+			expectedTransfer: { ...deposit, intent: 'replace' }
+		});
 		expect(await balances()).toMatchObject({
 			Checking: 100_000,
 			Savings: 525_000,
@@ -220,8 +394,11 @@ describe('changing one side of a Transfer', () => {
 			{ amount: -25_000, transfer: { accountId: savings, accountName: 'Savings' } }
 		]);
 
-		const moveThisSideFromSavingsToChecking = () => intoSavingsFrom(checking, wallet);
-		await moveThisSideFromSavingsToChecking();
+		await owner.mutation(api.transactions.update, {
+			...move,
+			accountId: checking,
+			expectedTransfer: { ...reviewedTransfer((await rows(savings))[0]), intent: 'keep' }
+		});
 		expect(await balances()).toMatchObject({
 			Checking: 125_000,
 			Savings: 500_000,
@@ -234,18 +411,30 @@ describe('changing one side of a Transfer', () => {
 	});
 
 	test('keeps whether each side is Cleared', async () => {
-		const { owner, checking, savings, fromChecking, rows } = await transferred();
+		const { owner, checking, savings, fromChecking, rows, withdrawal } = await transferred();
 		await owner.mutation(api.transactions.setCleared, {
 			transactionId: fromChecking,
 			cleared: true
 		});
 
-		await owner.mutation(api.transactions.update, {
+		const edit = {
 			transactionId: fromChecking,
 			accountId: checking,
 			transferAccountId: savings,
 			...toSavings,
 			memo: 'Moved early'
+		};
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.update, {
+					...edit,
+					expectedTransfer: { ...withdrawal, intent: 'keep' }
+				})
+			)
+		).toBe('INVALID_INPUT');
+		await owner.mutation(api.transactions.update, {
+			...edit,
+			expectedTransfer: { ...reviewedTransfer((await rows(checking))[0]), intent: 'keep' }
 		});
 
 		expect(await rows(checking)).toMatchObject([{ cleared: true, memo: 'Moved early' }]);
@@ -269,7 +458,8 @@ describe('changing one side of a Transfer', () => {
 	});
 
 	test('giving one side a Category makes it an ordinary Transaction and deletes the other', async () => {
-		const { owner, checking, fromChecking, balances, rows, savings } = await transferred();
+		const { owner, checking, fromChecking, withdrawal, balances, rows, savings } =
+			await transferred();
 		const readyToAssignId = (await owner.query(api.categories.list, {})).readyToAssignId;
 		assert(readyToAssignId !== null, 'Ready to Assign is missing.');
 
@@ -277,6 +467,7 @@ describe('changing one side of a Transfer', () => {
 			transactionId: fromChecking,
 			accountId: checking,
 			...toSavings,
+			expectedTransfer: { ...withdrawal, intent: 'replace' },
 			categoryId: readyToAssignId
 		});
 
@@ -326,6 +517,63 @@ describe('a Transfer and file imports', () => {
 		return { ...backend, fromChecking, intoSavings: intoSavings._id };
 	}
 
+	test('a split import cannot be offered or linked on either side of a transfer', async () => {
+		const { owner, checking, savings, rows, readyToAssignId } = await budgetWithThreeAccounts();
+		await owner.mutation(api.imports.commit, {
+			accountId: savings,
+			source: 'csv',
+			rows: [bankRow]
+		});
+		const [imported] = await rows(savings);
+		assert(imported);
+		const lookup = { transferAccountId: savings, date: toSavings.date, amount: toSavings.amount };
+		expect(await owner.query(api.transactions.transferCandidates, lookup)).toMatchObject([
+			{ _id: imported._id }
+		]);
+		const splits = [10000, 15000].map((amount) => ({
+			categoryId: readyToAssignId,
+			amount,
+			memo: 'Part'
+		}));
+		const edit = {
+			transactionId: imported._id,
+			accountId: savings,
+			date: bankRow.date,
+			amount: bankRow.amount,
+			payee: '',
+			memo: ''
+		};
+		await owner.mutation(api.transactions.update, { ...edit, splits });
+		expect(await owner.query(api.transactions.transferCandidates, lookup)).toEqual([]);
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.create, {
+					...toSavings,
+					accountId: checking,
+					transferAccountId: savings,
+					transferTransactionId: imported._id
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect(
+			await publicErrorCode(
+				owner.mutation(api.transactions.update, {
+					...edit,
+					expectedSplit: {
+						accountId: savings,
+						date: bankRow.date,
+						memo: '',
+						payee: '',
+						lines: splits
+					},
+					transferAccountId: checking
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect(await rows(savings)).toMatchObject([{ splits }]);
+		expect(await rows(checking)).toEqual([]);
+	});
+
 	test('an import Matches the other side, which stays linked and Unapproved', async () => {
 		const { owner, checking, savings, balances, rows } = await importedIntoSavings();
 
@@ -348,6 +596,7 @@ describe('a Transfer and file imports', () => {
 
 		await owner.mutation(api.transactions.update, {
 			transactionId: fromChecking,
+			expectedTransfer: { ...reviewedTransfer((await rows(checking))[0]), intent: 'keep' },
 			accountId: checking,
 			transferAccountId: savings,
 			...toSavings,
@@ -359,6 +608,7 @@ describe('a Transfer and file imports', () => {
 
 		await owner.mutation(api.transactions.update, {
 			transactionId: intoSavings,
+			expectedTransfer: { ...reviewedTransfer((await rows(savings))[0]), intent: 'keep' },
 			accountId: savings,
 			transferAccountId: checking,
 			...toSavings,

@@ -1,16 +1,25 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { formatCents } from '../../src/lib/domain/money';
-import { holdResponseTo } from '../heldResponse';
 import {
+	answerInsteadOfServer,
+	holdRequestTo,
+	holdResponseTo,
+	withholdQueryResult
+} from '../heldResponse';
+import {
+	bringBack,
 	cents,
 	centsIn,
 	choicesOf,
 	choose,
+	expectClearOf,
+	expectNothingPastTheRightEdge,
 	openAccount,
 	openBudget,
-	typed,
 	reloadOnceSaved,
+	typed,
+	useATouchScreen,
 	type Journey
 } from './journey';
 
@@ -57,6 +66,17 @@ function feedOf(page: Page, connection: string, bankAccount: string) {
 
 const unconfirmed = 'Starting balance not confirmed';
 
+async function balanceControls(dialog: Locator) {
+	const controls = [
+		dialog.getByLabel('Starting balance'),
+		dialog.getByText('What it’s based on', { exact: true }),
+		dialog.getByRole('button', { name: 'Suggest again' }),
+		dialog.getByRole('button', { name: /^(Skip|Cancel)$/ }),
+		dialog.getByRole('button', { name: 'Confirm' })
+	];
+	return Promise.all(controls.map((control) => control.boundingBox()));
+}
+
 async function confirmStartingBalance(page: Page, label: string | RegExp, amount: string) {
 	const dialog = page.getByRole('dialog', { name: 'Starting balance' });
 	await expect(dialog.getByRole('button', { name: 'Suggest again' })).toBeEnabled();
@@ -84,7 +104,7 @@ export const accounts = {
 
 			await step('increase the Savings Starting Balance by $100', async () => {
 				const dialog = await openStartingBalance(page, 'Savings');
-				const field = dialog.getByLabel('Starting balance', { exact: true });
+				const field = dialog.getByLabel(/^Starting balance on .+$/);
 				await expect(field).not.toHaveValue('');
 				const start = cents(await field.inputValue());
 				await field.fill(typed(start + 10_000));
@@ -119,6 +139,26 @@ export const accounts = {
 				await expect.poll(readyToAssign).toBe(before.ready + 10_000);
 				await reloadOnceSaved(page);
 				await expect.poll(readyToAssign).toBe(before.ready + 10_000);
+			});
+			await step('replacing a Transfer requires consent to remove the Checking entry', async () => {
+				await openAccount(page, 'Checking');
+				const checking = await centsIn(page.getByTestId('account-balance'));
+				await openAccount(page, 'Savings');
+				const transfer = page.getByRole('button', { name: /^To Checking, Category of / });
+				await choose(transfer, 'Groceries');
+				const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
+				await expect(confirm).toContainText('deletes $25.00 in Checking');
+				await confirm.getByRole('button', { name: 'Keep Transfer' }).click();
+				await expect(transfer).toHaveText('To Checking');
+				await openAccount(page, 'Checking');
+				await expect(page.getByTestId('account-balance')).toHaveText(formatCents(checking));
+				await openAccount(page, 'Savings');
+				await choose(transfer, 'Groceries');
+				await confirm.getByRole('button', { name: 'Replace Transfer' }).click();
+				await expect(transfer).toHaveCount(0);
+				await expect.poll(savingsBalance).toBe(before.savings + 7_500);
+				await openAccount(page, 'Checking');
+				await expect(page.getByTestId('account-balance')).toHaveText(formatCents(checking - 2500));
 			});
 		}
 	},
@@ -241,6 +281,7 @@ export const accounts = {
 			await step(
 				'bring Sample Savings Plus into Savings with a $1,000.00 Starting Balance',
 				async () => {
+					const suggestion = await holdRequestTo(page, 'heldAccounts:suggestStartingBalance');
 					const held = await openHeld(
 						page,
 						'Sample Savings Plus ending 4417',
@@ -254,6 +295,19 @@ export const accounts = {
 					);
 					await savings.check();
 					await choose.getByRole('button', { name: 'Import its transactions' }).click();
+					await suggestion.held;
+					const starting = page.getByRole('dialog', { name: 'Starting balance for Savings' });
+					await expect(starting.getByTestId('current-starting-balance')).toHaveText(
+						'Now $8,150.00'
+					);
+					const field = starting.getByLabel('Starting balance');
+					await field.fill('1,000');
+					const before = await balanceControls(starting);
+					suggestion.release();
+					await expect(starting.getByRole('button', { name: 'Suggest again' })).toBeEnabled();
+					await expect(field).toBeFocused();
+					await expect(field).toHaveValue('1,000');
+					expect(await balanceControls(starting)).toEqual(before);
 					await confirmStartingBalance(page, 'Starting balance', '1,000.00');
 					await expect(held).toBeHidden();
 				}
@@ -427,9 +481,6 @@ export const accounts = {
 					await expect(dialog.getByRole('button', { name: 'Suggest again' })).toBeEnabled();
 					await expect(dialog.getByLabel('Starting balance')).toHaveValue('');
 					await expect(dialog.getByLabel('Starting balance')).not.toHaveAttribute('placeholder');
-					await expect(dialog).toHaveAccessibleDescription(
-						/^Budge records it on [A-Z][a-z]{2} 1, \d{4}, the cutover date\. Confirm or correct it\./
-					);
 					await dialog.getByText('What it’s based on').click();
 					await expect(dialog).toContainText(
 						'Sample Statement Savings ending 6604 at Sample Community Bank'
@@ -442,7 +493,10 @@ export const accounts = {
 						.getByText(/^Every Transaction since .+ arrived\?$/)
 						.textContent();
 					const date = /since (.+) arrived/.exec(since ?? '')?.[1] ?? '';
-					expect(date).toMatch(/\d{4}$/);
+					expect(date).toMatch(/^[A-Z][a-z]{2} 1, \d{4}$/);
+					await expect(dialog.getByLabel('Starting balance')).toHaveAccessibleName(
+						`Starting balance on ${date}`
+					);
 					await expect(dialog).toContainText(
 						`Check your bank statement for the balance at the start of ${date}.`
 					);
@@ -508,6 +562,58 @@ export const accounts = {
 			);
 		}
 	},
+	'setup-check-estimate': {
+		title: 'a late bank estimate respects edits, including a cleared starting balance',
+		fixture: 'bank-sync',
+		run: async (page) => {
+			const path = 'heldAccounts:suggestStartingBalance';
+			const bank = await answerInsteadOfServer(page, path);
+			const estimate = {
+				kind: 'suggested',
+				bankBalance: 120_00,
+				startingBalance: 120_00,
+				source: {
+					bankName: 'Sample Statement Savings',
+					mask: '6604',
+					connectionName: 'Sample Community Bank'
+				},
+				imported: { count: 0, total: 0, first: null, last: null }
+			};
+			await page.setViewportSize({ width: 320, height: 640 });
+			await page.goto('/bank');
+			const check = page.getByRole('button', { name: "Check Savings's starting balance" });
+			await check.click();
+			const dialog = page.getByRole('dialog', { name: 'Starting balance for Savings' });
+			const field = dialog.getByLabel('Starting balance');
+			const retry = dialog.getByRole('button', { name: 'Suggest again' });
+			await bank.called(path);
+			await field.click();
+			await field.fill('75');
+			await field.clear();
+			const before = await balanceControls(dialog);
+			await bank.answer(path, estimate);
+			await expect(retry).toBeEnabled();
+			await expect(field).toHaveValue('');
+			await expect(field).toBeFocused();
+			await expect(dialog.getByRole('status')).toContainText('120.00');
+			expect(await balanceControls(dialog)).toEqual(before);
+			await dialog.getByText('What it’s based on').click();
+			await expect(dialog.getByTestId('bank-balance')).toHaveText('$120.00');
+			await dialog.getByText('What it’s based on').click();
+			await field.fill('75');
+			await retry.click();
+			await bank.answer(path, { kind: 'noBalance' });
+			await expect(dialog.getByRole('status')).toContainText("didn't report a balance");
+			await expect(field).toHaveValue('75');
+			expect(await balanceControls(dialog)).toEqual(before);
+			await dialog.getByRole('button', { name: 'Cancel' }).click();
+			await expect(check).toBeFocused();
+			await check.click();
+			await bank.answer(path, estimate);
+			await expect(field).toHaveValue('120.00');
+			await expect(dialog.getByRole('status')).toContainText(/estimate before confirming/);
+		}
+	},
 	'setup-correct': {
 		title:
 			'a bank Account set up in the wrong Account is moved through Stop syncing and Bring back, confirmed in its new one, and its earlier Transactions are shown still in the old one',
@@ -519,18 +625,37 @@ export const accounts = {
 			await step(
 				'at 320 px, set Sample Savings Plus up into Savings and skip its starting balance: its Check balance takes focus',
 				async () => {
+					const current = await withholdQueryResult(page, 'accounts:startingBalance');
 					await page.setViewportSize({ width: 320, height: 640 });
+					const stopTouch = await useATouchScreen(page);
 					await openHeld(page, 'Sample Savings Plus ending 4417');
 					const choose = page.getByRole('dialog', { name: 'Sample Savings Plus ending 4417' });
 					await choose.getByRole('radio', { name: 'Into Savings' }).check();
 					await choose.getByRole('button', { name: 'Import its transactions' }).click();
 					const starting = page.getByRole('dialog', { name: 'Starting balance' });
+					await current.received(0);
 					await expect(starting.getByRole('button', { name: 'Suggest again' })).toBeEnabled();
+					const field = starting.getByLabel('Starting balance');
+					await field.fill('75');
+					const before = await balanceControls(starting);
+					current.release();
+					await expect(starting.getByTestId('current-starting-balance')).toHaveText(
+						'Now $8,150.00'
+					);
+					await expect(field).toHaveValue('75');
+					await expect(field).toBeFocused();
+					expect(await balanceControls(starting)).toEqual(before);
+					const toggle = page.getByRole('button', { name: 'Toggle sign' });
+					await expect(toggle).toBeVisible();
+					await expectClearOf(starting.getByRole('button', { name: 'Skip' }), toggle);
+					await expectClearOf(starting.getByRole('button', { name: 'Confirm' }), toggle);
+					await expectNothingPastTheRightEdge(page);
 					await starting.getByRole('button', { name: 'Skip' }).click();
 					await expect(starting).toBeHidden();
 					await expect(
 						intoSavings.getByRole('button', { name: "Check Savings's starting balance" })
 					).toBeFocused();
+					await stopTouch();
 					await page.setViewportSize({ width: 1280, height: 800 });
 				}
 			);
@@ -552,9 +677,7 @@ export const accounts = {
 				await expect(creditUnion.getByRole('status')).toHaveText(
 					'Stopped syncing Sample Savings Plus ending 4417. Its Transactions stay in Savings.'
 				);
-				await creditUnion
-					.getByRole('button', { name: 'Bring back Sample Savings Plus ending 4417' })
-					.click();
+				await bringBack(creditUnion, 'Sample Savings Plus ending 4417');
 				await expect(creditUnion.getByRole('status')).toHaveText(
 					'Brought back. Set it up to choose where its new transactions go.'
 				);
@@ -661,9 +784,7 @@ export const accounts = {
 			await step(
 				'brought back on the same page, it offers Set up again, and ignoring it again hides it',
 				async () => {
-					await page
-						.getByRole('button', { name: 'Bring back Sample Holiday Club ending 1180' })
-						.click();
+					await bringBack(creditUnion, 'Sample Holiday Club ending 1180');
 					await expect(held).toBeFocused();
 					await held.click();
 					const choose = page.getByRole('dialog', { name: 'Sample Holiday Club ending 1180' });

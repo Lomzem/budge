@@ -1,0 +1,19 @@
+{
+	"useTabs": true,
+	"singleQuote": true,
+	"trailingComma": "none",
+	"printWidth": 100,
+	"svelte": true,
+	"sortImports": false,
+	"sortPackageJson": false,
+	"sortTailwindcss": { "stylesheet": "./src/app.css" },
+	"ignorePatterns": [
+		"bun.lock",
+		".svelte-kit/**",
+		"build/**",
+		".vercel/**",
+		"convex/_generated/**",
+		"test-results/**",
+		"playwright-report/**"
+	]
+}

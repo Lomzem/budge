@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 
-import { ordinal } from '../../src/lib/domain/dates';
+import { addDays, localToday, ordinal } from '../../src/lib/domain/dates';
 import { formatCents } from '../../src/lib/domain/money';
 import {
 	cents,
@@ -26,6 +26,7 @@ export const targets = {
 				cents(await page.getByRole('textbox', { name: `Assigned for ${name}` }).inputValue());
 			const region = page.getByRole('region', { name });
 			const dialog = page.getByRole('dialog');
+			const targetAmount = dialog.getByLabel('Amount', { exact: true });
 			const categoryRow = page.getByRole('row').filter({
 				has: page.getByRole('textbox', { name: `Assigned for ${name}` })
 			});
@@ -48,9 +49,7 @@ export const targets = {
 				'a Target to set aside $25 more, due today, is $25.00 short and not funded',
 				async () => {
 					await region.getByRole('button', { name: 'Add Target' }).click();
-					await dialog
-						.getByLabel('Amount', { exact: true })
-						.fill(typed(twentyFiveDollarsMoreThanAssigned));
+					await targetAmount.fill(typed(twentyFiveDollarsMoreThanAssigned));
 					await dialog.getByLabel('Set aside the amount', { exact: true }).check();
 					await choose(
 						dialog.getByLabel('Due day', { exact: true }),
@@ -58,8 +57,10 @@ export const targets = {
 					);
 					await dialog.getByRole('button', { name: 'Save' }).click();
 					await expect(dialog).toBeHidden();
-					await expect(region.getByText('$25.00 more needed')).toBeVisible();
-					await expect(categoryRow.getByText('$25.00 more needed')).toBeVisible();
+					await expect(region.getByRole('button', { name: 'Assign $25.00' })).toBeVisible();
+					await expect(
+						categoryRow.getByRole('button', { name: 'Assign $25.00 to Emergency Fund' })
+					).toBeVisible();
 					await expect
 						.poll(async () => Number(await bar.getAttribute('aria-valuenow')))
 						.toBeLessThan(100);
@@ -69,7 +70,7 @@ export const targets = {
 					await expect(row).not.toContainText(/\b(Funded|No)\b/);
 					const ready = await centsIn(page.getByTestId('ready-to-assign'));
 					await row.getByRole('button').click();
-					await expect(region).toContainText('$25.00 more needed');
+					await expect(region.getByRole('button', { name: 'Assign $25.00' })).toBeVisible();
 					await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(ready);
 				}
 			);
@@ -191,6 +192,55 @@ export const targets = {
 			});
 			await page.goto('about:blank');
 			await stopTouching();
+
+			await step('a missed dated goal stays overdue until its group is funded', async () => {
+				await page.setViewportSize({ width: 1280, height: 800 });
+				await openBudget(page);
+				const ready = await centsIn(page.getByTestId('ready-to-assign'));
+				const yesterday = addDays(localToday(), -1);
+				const vacation = page.getByRole('button', { name: 'Vacation', exact: true });
+				await vacation.click();
+				const detail = page.getByRole('region', { name: 'Vacation', exact: true });
+				await detail.getByRole('button', { name: 'Add Target' }).click();
+				await dialog.getByLabel('By date', { exact: true }).check();
+				await targetAmount.fill('500.00');
+				await dialog.getByLabel('Available by').fill(yesterday);
+				await dialog.getByRole('button', { name: 'Save' }).click();
+				await expect(detail).toContainText('Goal: $500.00');
+				await expect(
+					detail.getByRole('progressbar', { name: /This month's funding/ })
+				).toHaveAttribute('aria-valuenow', '75');
+				await vacation.click();
+				const overdue = upcoming.getByRole('listitem').filter({ hasText: 'Vacation' });
+				await expect(overdue).toContainText('Overdue');
+				await expect(overdue.locator('time')).toHaveAttribute('datetime', yesterday);
+				await overdue.getByRole('button').click();
+				await expect(detail).toBeFocused();
+				await expect(detail.getByRole('button', { name: 'Assign $50.00' })).toBeVisible();
+
+				await page.getByRole('button', { name: 'Gifts', exact: true }).click();
+				await page.getByRole('button', { name: 'Add Target' }).click();
+				await targetAmount.fill('75.00');
+				await dialog.getByLabel('Set aside the amount', { exact: true }).check();
+				await dialog.getByRole('button', { name: 'Save' }).click();
+				await expect(dialog).toBeHidden();
+				await page.getByRole('button', { name: 'Savings Goals actions' }).click();
+				await page.getByRole('menuitem', { name: 'Fund targets…' }).click();
+				await expect(dialog.getByRole('definition')).toHaveText([
+					'$50.00',
+					'$25.00',
+					'$75.00',
+					formatCents(ready - 7500)
+				]);
+				await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(ready);
+				await dialog.getByRole('button', { name: 'Fund targets' }).click();
+				await expect(dialog).toBeHidden();
+				await reloadOnceSaved(page);
+				await expect(page.getByLabel('Assigned for Vacation')).toHaveValue('200.00');
+				await expect(page.getByLabel('Assigned for Gifts')).toHaveValue('75.00');
+				await expect(overdue).toHaveCount(0);
+				await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(ready - 7500);
+			});
 		}
 	}
 } satisfies Record<string, Journey>;

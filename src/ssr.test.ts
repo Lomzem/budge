@@ -1,6 +1,6 @@
+import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createSign, generateKeyPairSync } from 'node:crypto';
-import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 
 import { createServer, preview, type PreviewServer, type ViteDevServer } from 'vite';
@@ -59,7 +59,9 @@ function startApp(env: Record<string, string>) {
 }
 
 function get(server: ViteDevServer | PreviewServer, path: string, signedIn: boolean) {
-	const { port } = server.httpServer?.address() as AddressInfo;
+	const address = server.httpServer?.address();
+	assert(address && typeof address !== 'string');
+	const { port } = address;
 	return fetch(`http://127.0.0.1:${String(port)}${path}`, {
 		redirect: 'manual',
 		headers: signedIn ? { cookie: sessionCookie(), accept: 'text/html' } : { accept: 'text/html' }

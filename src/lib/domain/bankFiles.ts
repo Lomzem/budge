@@ -13,10 +13,16 @@ export class BankFileError extends Schema.TaggedError<
 
 export type BankFileFormat = 'capitalOneCsv' | 'capitalOneCardCsv' | 'discoverCsv' | 'qfx';
 
-export interface BankFile {
+interface ParsedFile {
 	format: BankFileFormat;
 	source: 'csv' | 'qfx';
 	rows: BankRow[];
+	corrections: number;
+	pending: number;
+}
+
+export interface BankFile extends Omit<ParsedFile, 'corrections' | 'pending'> {
+	excluded: { beforeCutover: number; corrections: number; pending: number };
 }
 
 export const decodeBankFile = Effect.fnUntraced(function* (
@@ -24,7 +30,17 @@ export const decodeBankFile = Effect.fnUntraced(function* (
 	cutoverDate: string
 ): Effect.fn.Return<BankFile, BankFileError> {
 	const file = /<OFX>/i.test(text) ? yield* decodeQfx(text) : yield* decodeCsv(text);
-	return { ...file, rows: file.rows.filter((row) => row.date >= cutoverDate) };
+	const rows = file.rows.filter((row) => row.date >= cutoverDate);
+	return {
+		format: file.format,
+		source: file.source,
+		rows,
+		excluded: {
+			beforeCutover: file.rows.length - rows.length,
+			corrections: file.corrections,
+			pending: file.pending
+		}
+	};
 });
 
 function parsedString<T extends Schema.Top>(
@@ -162,7 +178,7 @@ const formatIssue = SchemaIssue.makeFormatterDefault();
 
 const decodeCsv = Effect.fnUntraced(function* (
 	text: string
-): Effect.fn.Return<Omit<BankFile, 'rows'> & { rows: BankRow[] }, BankFileError> {
+): Effect.fn.Return<ParsedFile, BankFileError> {
 	const [header = [], ...records] = yield* parseCsv(text.replace(/^\uFEFF/, ''));
 	const columns = header.map((name) => name.trim());
 	const profile = csvProfiles.find((candidate) =>
@@ -201,7 +217,7 @@ const decodeCsv = Effect.fnUntraced(function* (
 			)
 		);
 	}
-	return { format: profile.format, source: 'csv', rows };
+	return { format: profile.format, source: 'csv', rows, corrections: 0, pending: 0 };
 });
 
 function startsField(text: string, index: number) {
@@ -283,8 +299,9 @@ const QfxTransaction = Schema.Struct({
 
 const decodeQfx = Effect.fnUntraced(function* (
 	text: string
-): Effect.fn.Return<Omit<BankFile, 'rows'> & { rows: BankRow[] }, BankFileError> {
+): Effect.fn.Return<ParsedFile, BankFileError> {
 	const rows: BankRow[] = [];
+	let corrections = 0;
 	const postedBlocks = [
 		...text.matchAll(/<STMTTRN>([\s\S]*?)(?:(<\/STMTTRN>)|(?=<STMTTRN>|<\/BANKTRANLIST>|$))/gi)
 	];
@@ -302,8 +319,10 @@ const decodeQfx = Effect.fnUntraced(function* (
 				])
 				.filter(([, value]) => value !== '')
 		);
-		const correctsAnEarlierRow = 'CORRECTACTION' in tags;
-		if (correctsAnEarlierRow) continue;
+		if ('CORRECTACTION' in tags) {
+			corrections++;
+			continue;
+		}
 		const transaction = yield* Schema.decodeUnknownEffect(QfxTransaction)(tags).pipe(
 			Effect.mapError(
 				(error) =>
@@ -329,7 +348,13 @@ const decodeQfx = Effect.fnUntraced(function* (
 			sourceId: transaction.FITID
 		});
 	}
-	return { format: 'qfx', source: 'qfx', rows };
+	return {
+		format: 'qfx',
+		source: 'qfx',
+		rows,
+		corrections,
+		pending: text.match(/<STMTTRNP>/gi)?.length ?? 0
+	};
 });
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };

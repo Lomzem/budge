@@ -27,12 +27,37 @@ function parseCentsSum(text: string): number | undefined {
 
 export type AssignmentIntent = { kind: 'set'; amount: number } | { kind: 'delta'; amount: number };
 
-export function parseAssignmentIntent(text: string): AssignmentIntent | undefined {
+export type Operator = '+' | '-' | '−';
+
+export function insertOperator(value: string, start: number, end: number, operator: Operator) {
+	if (start === 0 && end === value.length) start = end;
+	if (start === end && end === value.length && /[+−-]$/.test(value)) start--;
+	return { value: value.slice(0, start) + operator + value.slice(end), caret: start + 1 };
+}
+
+export function toggleSign(value: string) {
+	return /^[-−]/.test(value) ? value.slice(1) : '−' + value;
+}
+
+function beginsWithSavedAmount(text: string, saved: number | undefined) {
+	if (saved === undefined || saved >= 0) return false;
+	const first = /^[-−][^+−-]+(?=[+−-])/.exec(text);
+	return first !== null && parseCents(first[0]) === saved;
+}
+
+export function parseAssignmentIntent(
+	text: string,
+	saved?: number,
+	absolute?: boolean,
+	prior?: AssignmentIntent
+): AssignmentIntent | undefined {
 	const trimmed = text.trim();
-	const relative = /^[+\-−]/.test(trimmed);
+	const relative = /^[+−-]/.test(trimmed) && !(absolute ?? beginsWithSavedAmount(trimmed, saved));
 	const cents = parseCentsSum(relative ? `0${trimmed}` : trimmed);
 	if (cents === undefined) return undefined;
-	return relative ? { kind: 'delta', amount: cents } : { kind: 'set', amount: cents };
+	return relative
+		? composeAssignmentIntent(prior, { kind: 'delta', amount: cents })
+		: { kind: 'set', amount: cents };
 }
 
 export function applyAssignmentIntent(intent: AssignmentIntent, saved: number): number | undefined {
@@ -56,8 +81,13 @@ export function formatAssignmentIntent(intent: AssignmentIntent): string {
 	return intent.amount < 0 ? `0${plain}` : plain;
 }
 
-export function parseAssigned(text: string, saved: number): number | undefined {
-	const intent = parseAssignmentIntent(text);
+export function parseAssigned(
+	text: string,
+	saved: number,
+	absolute?: boolean,
+	prior?: AssignmentIntent
+): number | undefined {
+	const intent = parseAssignmentIntent(text, saved, absolute, prior);
 	return intent === undefined ? undefined : applyAssignmentIntent(intent, saved);
 }
 

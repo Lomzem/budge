@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
 	MAX_APPROVAL_TRANSACTIONS,
 	MAX_ASSIGN_OPERATIONS,
+	MAX_ASSIGN_REQUEST_ID_LENGTH,
 	MAX_CATEGORY_OPERATIONS,
 	MAX_TARGETS,
 	MIN_BATCH_ITEMS
@@ -195,6 +196,7 @@ const signedDollars = z
 const dollars = signedDollars.positive().describe('dollars, at most two decimal places');
 
 const ASSIGN_MONEY_DESCRIPTION = [
+	'Send a new requestId per intended batch. Reuse it only to retry the same batch with the same Agent Key within seven days. Without it, each call applies the batch again.',
 	'Assign money in one month in one atomic batch. Budge applies the operations in order, so a later cover or assignNeeded sees the earlier ones. If any operation is refused, Budge changes nothing and answers with the refused operation and why.',
 	'setAssigned sets a Category’s Assigned to amount. moveMoney moves amount from one Category’s Assigned to another’s. cover adds what brings the Category’s Available up to $0, taken from fromCategoryId when given, else from Ready to Assign. assignNeeded adds, from Ready to Assign, what the Category’s Target still needs or what a Credit Card Payment Category leaves uncovered.',
 	'Guardrail: Budge refuses a batch that leaves Ready to Assign below $0, or leaves a Category whose Assigned it changes with Available below $0 in month or any later month, unless that amount was already that low before the batch. Moving money between Categories and unassigning stay allowed while Ready to Assign is negative.',
@@ -291,13 +293,14 @@ function registerBudgetTools(server: McpServer) {
 			description: ASSIGN_MONEY_DESCRIPTION,
 			inputSchema: z.strictObject({
 				month: isoMonth.describe('YYYY-MM'),
+				requestId: z.string().max(MAX_ASSIGN_REQUEST_ID_LENGTH).regex(/\S/).optional(),
 				operations: z.array(assignOperation).min(MIN_BATCH_ITEMS).max(MAX_ASSIGN_OPERATIONS)
 			}),
 			annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: false }
 		},
-		async ({ month, operations }) =>
+		async ({ month, requestId, operations }) =>
 			await callBudge('/agent/budget/assign', {
-				body: { month, today: localDate(), operations }
+				body: { month, today: localDate(), requestId, operations }
 			})
 	);
 

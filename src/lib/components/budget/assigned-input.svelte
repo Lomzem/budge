@@ -4,10 +4,14 @@
 
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getBudgetMonth } from '$lib/budget.svelte';
+	import NumericAccessoryBar from '$lib/components/numeric-accessory-bar.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import {
+		type AssignmentIntent,
 		formatAssignmentIntent,
 		formatCents,
+		insertOperator,
+		type Operator,
 		parseAssigned,
 		parseAssignmentIntent
 	} from '$lib/domain/money';
@@ -36,7 +40,13 @@
 	const pending = $derived(pendingMutation || queued !== undefined);
 	const busy = $derived(edit?.status === 'saving' || pending);
 
-	let draft: string | null = $state(null);
+	let draft: {
+		text: string;
+		absolute?: boolean | undefined;
+		pendingBase?: string | undefined;
+		prior?: AssignmentIntent | undefined;
+	} | null = $state(null);
+	let focused = $state(false);
 	let invalid = $state(false);
 	const touch = new MediaQuery('(pointer: coarse)', false);
 	const invalidMessage = $derived(
@@ -50,30 +60,94 @@
 	const errorId = $props.id();
 	let field: HTMLInputElement | null = $state(null);
 
-	const read = () => draft ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
-	const write = (typed: string) => {
-		draft = typed;
+	const read = () =>
+		draft?.text ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
+	const write = (text: string) => {
+		const prior = draft === null ? queued : draft.prior;
+		if (text === '') draft = { text, prior };
+		else if (prior) draft = /^[+−-]/.test(text.trimStart()) ? { text, prior } : { text };
+		else draft = { ...draft, text };
+		if (queued !== undefined) budget.cancelQueuedAssignment(month, categoryId);
 	};
 
+	const expression = $derived.by(() => {
+		if (!draft) return null;
+		const { text, pendingBase } = draft;
+		if (pendingBase && text.startsWith(pendingBase)) {
+			const suffix = text.slice(pendingBase.length);
+			if (/^[+−-]/.test(suffix)) return { text: suffix, absolute: false, prior: undefined };
+		}
+		return draft;
+	});
+	const result = $derived(
+		expression === null
+			? base
+			: parseAssigned(expression.text, base, expression.absolute, expression.prior)
+	);
+	const preview = $derived(
+		!pending && expression && /[+−-]/.test(expression.text) ? result : undefined
+	);
+
+	function beginEdit(target: HTMLInputElement, replace: boolean) {
+		if (replace) {
+			if (draft) draft = { text: target.value, prior: draft.prior };
+			return;
+		}
+		if (draft !== null) return;
+		draft = {
+			text: target.value,
+			pendingBase: pendingMutation && queued === undefined ? target.value : undefined,
+			absolute: queued === undefined ? base < 0 : queued.kind === 'set'
+		};
+	}
+
+	async function operator(op: Operator) {
+		const target = field;
+		if (!target) return;
+		beginEdit(target, false);
+		const { value, caret } = insertOperator(
+			target.value,
+			target.selectionStart ?? 0,
+			target.selectionEnd ?? 0,
+			op
+		);
+		write(value);
+		await tick();
+		target.setSelectionRange(caret, caret);
+	}
+
 	function beforeInput(event: InputEvent) {
-		if (draft !== null || queued === undefined) return;
 		const target = event.currentTarget as HTMLInputElement;
 		const allSelected = target.selectionStart === 0 && target.selectionEnd === target.value.length;
-		if (!allSelected) {
-			draft = target.value;
-			budget.cancelQueuedAssignment(month, categoryId);
+		const op = event.data;
+		if (
+			!allSelected &&
+			event.cancelable &&
+			event.inputType === 'insertText' &&
+			(op === '+' || op === '-' || op === '−')
+		) {
+			event.preventDefault();
+			void operator(op);
+			return;
 		}
+		beginEdit(target, allSelected);
 	}
 
 	function start(event: FocusEvent) {
+		focused = true;
 		(event.currentTarget as HTMLInputElement).select();
 	}
 
 	function settle(retry = false): number | undefined {
-		if (draft === null && !(retry && refused)) return base;
+		if (expression === null && !(retry && refused)) return base;
 		if (pending) {
-			if (draft === null) return undefined;
-			const intent = parseAssignmentIntent(draft);
+			if (expression === null) return undefined;
+			const intent = parseAssignmentIntent(
+				expression.text,
+				base,
+				expression.absolute,
+				expression.prior
+			);
 			if (intent === undefined || !budget.queueAssignment(month, categoryId, intent, base)) {
 				invalid = true;
 				return undefined;
@@ -81,7 +155,7 @@
 			invalid = false;
 			return base;
 		}
-		const cents = draft === null ? base : parseAssigned(draft, base);
+		const cents = result;
 		if (cents === undefined) {
 			invalid = true;
 			return undefined;
@@ -96,6 +170,7 @@
 	}
 
 	function commit() {
+		focused = false;
 		if (settle() !== undefined) draft = null;
 	}
 
@@ -119,7 +194,8 @@
 		target.select();
 	}
 
-	function following(target: HTMLInputElement, step: 1 | -1, scope: ParentNode | null) {
+	function following(target: HTMLInputElement, step: 1 | -1) {
+		const scope = target.closest('table, [role="dialog"]');
 		if (scope === null) return undefined;
 		const all = [...scope.querySelectorAll<HTMLInputElement>('input[data-assigned]')].filter(
 			(other) => other.checkVisibility()
@@ -137,7 +213,7 @@
 				void reselect(target);
 				return;
 			}
-			const next = following(target, 1, target.closest('table'));
+			const next = following(target, 1);
 			if (next === undefined) {
 				draft = null;
 				void reselect(target);
@@ -147,7 +223,7 @@
 			next.focus();
 		}
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-			const next = following(target, event.key === 'ArrowDown' ? 1 : -1, document);
+			const next = following(target, event.key === 'ArrowDown' ? 1 : -1);
 			if (next === undefined) return;
 			event.preventDefault();
 			if (draft !== null) {
@@ -199,6 +275,9 @@
 			</span>
 		{/if}
 	</div>
+	{#if focused && touch.current && field}
+		<NumericAccessoryBar {field} onoperator={operator} {preview} />
+	{/if}
 	{#if invalid}
 		<span id={errorId} role="alert" class="sr-only">{invalidMessage}</span>
 		<span
@@ -206,12 +285,14 @@
 				node.scrollIntoView({ block: 'nearest' });
 			}}
 			aria-hidden="true"
-			class="mt-1 block text-xs whitespace-normal text-destructive max-sm:px-2">{invalidHint}</span
+			class="mt-1 block text-xs whitespace-normal text-destructive max-sm:px-2"
 		>
+			{invalidHint}
+		</span>
 	{:else if refused}
-		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive max-sm:px-2"
-			>Not saved</span
-		>
+		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive max-sm:px-2">
+			Not saved
+		</span>
 		<div
 			class="flex flex-wrap justify-end gap-x-3 max-sm:px-2 pointer-coarse:flex-col pointer-coarse:items-end"
 		>
@@ -223,8 +304,10 @@
 				onpointerdown={(event) => {
 					event.preventDefault();
 				}}
-				onclick={retry}>Retry</button
+				onclick={retry}
 			>
+				Retry
+			</button>
 			<button
 				type="button"
 				aria-label="Restore {label}"
@@ -232,8 +315,10 @@
 				onpointerdown={(event) => {
 					event.preventDefault();
 				}}
-				onclick={restore}>Restore</button
+				onclick={restore}
 			>
+				Restore
+			</button>
 		</div>
 	{/if}
 </div>

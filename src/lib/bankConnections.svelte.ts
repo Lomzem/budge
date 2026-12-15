@@ -7,7 +7,7 @@ import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { attempt } from '$lib/attempt';
 import { labelOf } from '$lib/components/bank/held';
-import { openPlaidLink } from '$lib/plaidLink';
+import { openPlaidLink, type LinkExit } from '$lib/plaidLink';
 
 export type BankConnection = FunctionReturnType<typeof api.bankConnections.list>[number];
 export type HeldAccount = FunctionReturnType<typeof api.heldAccounts.list>[number];
@@ -31,7 +31,16 @@ export function feedNeedsYou(feed: Feed) {
 
 const shortDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 
-export function attentionOf(connection: BankConnection): string | null {
+export function connectionsForAccount(connections: BankConnection[], accountId: string) {
+	return connections
+		.flatMap((connection) => {
+			const feeds = connection.feeds.filter((feed) => feed.accountId === accountId);
+			return feeds.length ? [{ connection, feeds, attention: attentionOf(connection) }] : [];
+		})
+		.sort((a, b) => Number(a.attention === null) - Number(b.attention === null));
+}
+
+function attentionOf(connection: BankConnection): string | null {
 	if (connection.status === 'needsAttention') return 'Reconnect needed';
 	if (connection.lastError !== null) return 'Last sync failed';
 	if (connection.consentEndsAt !== null) {
@@ -50,14 +59,39 @@ export interface Report {
 const transactions = (count: number) =>
 	count === 1 ? '1 Transaction' : `${String(count)} Transactions`;
 
-function describeRun({ added, matched, held }: { added: number; matched: number; held: number }) {
-	const additions = added === 0 ? 'No Transactions added.' : `${transactions(added)} added.`;
-	const waiting =
-		held === 0 ? '' : ` ${String(held)} ${held === 1 ? 'waits' : 'wait'} for setup below.`;
-	const report: Report = { text: additions + waiting, failed: false };
+function describeRun({
+	added,
+	matched,
+	held,
+	updated = 0,
+	removed = 0,
+	refresh,
+	hasMore
+}: Extract<SyncOutcome, { kind: 'synced' }>): Report {
+	const parts: string[] = [];
+	if (added > 0) parts.push(`${transactions(added)} added.`);
+	if (updated || removed)
+		parts.push(`Bank rows: ${String(updated)} updated, ${String(removed)} removed.`);
+	if (!parts.length) parts.push('No Transactions added.');
+	if (held > 0) parts.push(`${String(held)} ${held === 1 ? 'waits' : 'wait'} for setup below.`);
+	if (hasMore) parts.push('More rows available. Sync again.');
+	if (refresh === 'requested') parts.push('Bank refresh requested.');
+	if (refresh === 'failed') parts.push('Bank refresh failed. Try Sync now again.');
+	const report: Report = { text: parts.join(' '), failed: refresh === 'failed' };
 	if (matched === 0) return report;
 	const entered = matched === 1 ? 'a Transaction' : 'Transactions';
 	return { ...report, detail: `${String(matched)} matched ${entered} you entered.` };
+}
+
+function linkFailure(exit: LinkExit): Report | null {
+	if (exit === 'exit') return null;
+	return {
+		failed: true,
+		text:
+			exit === 'unavailable'
+				? "Plaid Link didn't load. Try again."
+				: "Plaid couldn't finish bank verification. Try again."
+	};
 }
 
 export function describeSync(outcome: SyncOutcome): Report {
@@ -139,21 +173,20 @@ export class BankConnections {
 		const connected = await attempt(async () => {
 			const { linkToken } = await this.#client.action(api.bankConnections.connect, {});
 			const linked = await openPlaidLink(linkToken);
-			if (linked === 'exit' || linked === 'unavailable') return linked;
+			if (typeof linked === 'string') return linked;
 			await this.#client.action(api.bankConnections.finishConnect, {
 				publicToken: linked.publicToken,
 				...(linked.institutionName === undefined ? {} : { institutionName: linked.institutionName })
 			});
-			return linked.institutionName ?? 'your bank';
+			return { name: linked.institutionName ?? 'your bank' };
 		});
 		this.linking = null;
 		this.tick();
 		if (!connected.ok) {
 			return connected.error?.message ?? "Budge couldn't connect the bank. Try again.";
 		}
-		if (connected.value === 'exit') return null;
-		if (connected.value === 'unavailable') return "Plaid Link didn't load. Try again.";
-		return `Connected ${connected.value}. Choose where each bank Account's rows go.`;
+		if (typeof connected.value === 'string') return linkFailure(connected.value)?.text ?? null;
+		return `Connected ${connected.value.name}. Choose where each bank Account's rows go.`;
 	}
 
 	async reconnect(connectionId: Id<'bankConnections'>): Promise<Report | null> {
@@ -163,7 +196,7 @@ export class BankConnections {
 				connectionId
 			});
 			const linked = await openPlaidLink(linkToken);
-			if (linked === 'exit' || linked === 'unavailable') return linked;
+			if (typeof linked === 'string') return linked;
 			return await this.#client.action(api.bankConnections.syncAfterReconnect, { connectionId });
 		});
 		this.linking = null;
@@ -175,9 +208,7 @@ export class BankConnections {
 			};
 		}
 		const outcome = reconnected.value;
-		if (outcome === 'exit') return null;
-		if (outcome === 'unavailable')
-			return { text: "Plaid Link didn't load. Try again.", failed: true };
+		if (typeof outcome === 'string') return linkFailure(outcome);
 		return describeReconnect(outcome);
 	}
 

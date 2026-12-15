@@ -27,7 +27,12 @@ import {
 } from './transactions';
 
 type LaterCutoverRead =
-	BudgetRead | 'transactions' | 'bankRows' | 'splitLines' | 'accounts' | 'earlierAssignments';
+	| BudgetRead
+	| 'transactions'
+	| 'bankRows'
+	| 'splitLines'
+	| 'accounts'
+	| 'earlierAssignments';
 
 export const LATER_CUTOVER_READS = {
 	transactions: 250,
@@ -85,6 +90,7 @@ const mustResolve = v.union(
 	v.object({
 		kind: v.literal('bankChange'),
 		transactionId: v.id('transactions'),
+		accountId: v.id('accounts'),
 		accountName: v.string(),
 		date: v.string(),
 		amount: v.number(),
@@ -93,6 +99,7 @@ const mustResolve = v.union(
 	v.object({
 		kind: v.literal('transferAcrossDate'),
 		transactionId: v.id('transactions'),
+		accountId: v.id('accounts'),
 		accountName: v.string(),
 		date: v.string(),
 		amount: v.number(),
@@ -101,6 +108,7 @@ const mustResolve = v.union(
 	}),
 	v.object({
 		kind: v.literal('startingBalanceLater'),
+		accountId: v.id('accounts'),
 		accountName: v.string(),
 		date: v.string()
 	})
@@ -237,7 +245,7 @@ export async function applyLaterCutover(
 	}: { to: string; today: string; fingerprint: string; unlockReconciled: boolean }
 ): Promise<Id<'cutoverMoves'>> {
 	const last = await lastCutoverMove(ctx);
-	if (last !== null && last.to === to && last.fingerprint === fingerprint) return last._id;
+	if (last?.to === to && last.fingerprint === fingerprint) return last._id;
 	requireTodaySomewhere(today, Date.now());
 	const planned = await planLaterCutover(ctx, to, today);
 	if (!('plan' in planned)) throw publicError('INVALID_INPUT', refusalOf(planned.preview));
@@ -738,6 +746,7 @@ async function foldEarlier(
 		fold.blocked = true;
 		blockers.push({
 			kind: 'startingBalanceLater',
+			accountId: fold.account._id,
 			accountName: fold.account.name,
 			date: existing.date
 		});
@@ -799,6 +808,7 @@ async function foldTransaction(
 	});
 
 	const where = {
+		accountId: fold.account._id,
 		transactionId: transaction._id,
 		accountName: fold.account.name,
 		date: transaction.date,

@@ -3,7 +3,13 @@ import { assert, describe, expect, test } from 'vitest';
 import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/domain/unapproved';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { publicErrorCode, publicErrorMessage, startBudget, useOwnerEnv } from './test.helper';
+import {
+	publicErrorCode,
+	publicErrorMessage,
+	reviewedTransfer,
+	startBudget,
+	useOwnerEnv
+} from './test.helper';
 
 useOwnerEnv();
 
@@ -83,6 +89,27 @@ async function budgetToReconcile() {
 }
 
 describe('reconciling a Cash Account', () => {
+	test('a stale preview cannot create an adjustment or lock new spending', async () => {
+		const b = await budgetToReconcile();
+		const args = { accountId: b.checking, balance: 300000, date: '2026-08-31' };
+		await b.buy(b.checking, -1000);
+		expect(
+			await publicErrorCode(
+				b.owner.mutation(api.reconciliation.reconcile, { ...args, expectedClearedBalance: 300000 })
+			)
+		).toBe('INVALID_INPUT');
+		expect(await b.rows(b.checking)).toMatchObject([
+			{ amount: -1000, reconciled: false },
+			{ amount: 300000, reconciled: false }
+		]);
+		expect(
+			await b.owner.mutation(api.reconciliation.reconcile, {
+				...args,
+				expectedClearedBalance: 299000
+			})
+		).toBe(1000);
+	});
+
 	test('a matching balance locks the Cleared Transactions as Reconciled', async () => {
 		const b = await budgetToReconcile();
 		await b.buy(b.checking, -4_250);
@@ -347,16 +374,23 @@ describe('a Reconciled Transaction', () => {
 			cleared: true
 		});
 		await b.reconcile(b.discover, -10_000);
+		const other = reviewedTransfer((await b.rows(b.checking))[0]);
 
 		for (const attempt of [
 			b.owner.mutation(api.transactions.update, {
 				transactionId: payment,
+				expectedTransfer: { ...other, intent: 'keep' },
 				accountId: b.checking,
 				transferAccountId: b.discover,
 				date: '2026-08-20',
 				amount: -12_000,
 				payee: '',
 				memo: ''
+			}),
+			b.owner.mutation(api.transactions.categorize, {
+				transactionId: payment,
+				choice: { kind: 'uncategorized' },
+				replaceTransfer: other
 			}),
 			b.owner.mutation(api.transactions.remove, { transactionId: payment })
 		]) {
@@ -381,6 +415,12 @@ describe('a Reconciled Transaction', () => {
 		const fromChecking = (await b.rows(b.checking)).find((row) => row.amount === -10_000);
 		const intoCard = (await b.rows(b.discover)).find((row) => row.amount === 10_000);
 		assert(fromChecking !== undefined && intoCard !== undefined, 'No import');
+		const [candidate] = await b.owner.query(api.transactions.transferCandidates, {
+			transferAccountId: b.discover,
+			date: fromChecking.date,
+			amount: fromChecking.amount
+		});
+		assert(candidate?._id === intoCard._id);
 
 		expect(
 			await publicErrorCode(
@@ -389,6 +429,7 @@ describe('a Reconciled Transaction', () => {
 					accountId: b.checking,
 					transferAccountId: b.discover,
 					transferTransactionId: intoCard._id,
+					expectedCandidateRevision: candidate.revision,
 					date: '2026-08-20',
 					amount: -10_000,
 					payee: '',

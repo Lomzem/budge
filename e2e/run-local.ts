@@ -1,101 +1,160 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, cpSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { spawnAnonymousBackend, waitForAnonymousBackend } from '../scripts/local/backend';
-import { copyCheckout, findCheckout, requireInstalled } from '../scripts/local/checkout';
-import { loadCredentials } from '../scripts/local/credentials';
-import { inheritedEnvWithoutDeploymentSettings } from '../scripts/local/env-file';
-import { exitCode, stopProcessGroup } from '../scripts/local/processes';
-import { redact, redactInto } from '../scripts/local/redaction';
+import { findCheckout, requireInstalled } from '../scripts/local/checkout';
+import { loadCredentials, testUserProblem } from '../scripts/local/credentials';
+import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/local/env-file';
+import { portInUse } from '../scripts/local/processes';
+import { redact } from '../scripts/local/redaction';
+import { withTestBackend } from '../scripts/local/test-backend';
+import { partition, readPassed } from './shards';
 
-import { claimE2EPorts } from '../scripts/local/e2e-ports';
+async function finish<T extends unknown[]>(
+	tasks: [...T]
+): Promise<{ [K in keyof T]: Awaited<T[K]> }> {
+	await Promise.allSettled(tasks);
+	return Promise.all(tasks);
+}
 
 async function main() {
 	const { checkout, mainCheckout } = findCheckout();
 	requireInstalled(checkout);
-
 	const credentials = loadCredentials(mainCheckout);
-
-	const workdir = mkdtempSync(join(tmpdir(), 'budge-e2e-'));
-	console.log(`e2e-local: copying ${checkout} into ${workdir}`);
-	copyCheckout(checkout, workdir);
-
-	const logPath = join(workdir, 'convex.log');
-	const ports = await claimE2EPorts(workdir).catch((error: unknown) => {
-		rmSync(workdir, { recursive: true, force: true });
-		throw error;
-	});
-	console.log(`e2e-local: bindings: ${JSON.stringify(ports)}`);
-	const backend = spawnAnonymousBackend(workdir, logPath, ports);
-
-	let succeeded = false;
-	const cleanUp = async () => {
-		if (backend.pid !== undefined) await stopProcessGroup(backend.pid);
-		if (succeeded) rmSync(workdir, { recursive: true, force: true });
-		else
-			console.error(`e2e-local: kept ${workdir} (convex.log, playwright-report/) for debugging.`);
-	};
-	for (const [signal, code] of [
-		['SIGINT', 130],
-		['SIGTERM', 143]
-	] as const) {
-		process.once(
-			signal,
-			() =>
-				void cleanUp().finally(() => {
-					restoreCheckoutTypes();
-					process.exit(code);
-				})
-		);
+	const owners = [
+		process.env.BUDGE_OWNER_SUBJECT,
+		readEnvFile(join(mainCheckout, '.env.local')).get('BUDGE_OWNER_SUBJECT')
+	];
+	if (owners.includes(credentials.E2E_CLERK_USER_ID))
+		throw new Error('Use a separate Clerk test user.');
+	const shard = process.env.E2E_SHARD;
+	const args = process.argv.slice(2);
+	if (shard && args.length) throw new Error('CI shards cannot filter journeys.');
+	const start = performance.now();
+	let done = start;
+	let report: string | undefined;
+	function phase(name: string, since: number) {
+		if (shard) console.log('phase', name, Math.round(performance.now() - since));
 	}
-
-	try {
-		const deployment = await waitForAnonymousBackend(backend, workdir, logPath, ports, credentials);
-		console.log(
-			`e2e-local: target: local-anonymous (${deployment.name.split(':')[1] ?? ''}, ${deployment.url})`
-		);
-
-		const playwright = spawn(
-			process.execPath,
-			['x', 'playwright', 'test', ...process.argv.slice(2)],
-			{
-				cwd: workdir,
-				env: {
-					...inheritedEnvWithoutDeploymentSettings(),
-					PUBLIC_CONVEX_URL: deployment.url,
-					E2E_OWN_PREVIEW: '1',
-					E2E_PREVIEW_PORT: String(ports.preview),
-					PUBLIC_CLERK_PUBLISHABLE_KEY: credentials.PUBLIC_CLERK_PUBLISHABLE_KEY,
-					CLERK_SECRET_KEY: credentials.CLERK_SECRET_KEY,
-					CLERK_JWT_ISSUER_DOMAIN: credentials.CLERK_JWT_ISSUER_DOMAIN,
-					E2E_CLERK_USER_ID: credentials.E2E_CLERK_USER_ID,
-					E2E_CLERK_USER_EMAIL: credentials.E2E_CLERK_USER_EMAIL
-				},
-				stdio: ['inherit', 'pipe', 'pipe']
+	const purpose = shard ? 'shard' : 'e2e';
+	await withTestBackend(checkout, purpose, credentials, async (first, startSecondary) => {
+		const { dir, ports } = first;
+		phase('checkout', start);
+		const setup = performance.now();
+		const env = {
+			...inheritedEnvWithoutDeploymentSettings(),
+			...(shard
+				? {
+						PLAYWRIGHT_BROWSERS_PATH:
+							process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache', 'ms-playwright')
+					}
+				: {}),
+			PUBLIC_CONVEX_URL: shard ? '' : 'http://127.0.0.1:' + String(ports.cloud),
+			PUBLIC_CLERK_PUBLISHABLE_KEY: credentials.PUBLIC_CLERK_PUBLISHABLE_KEY
+		};
+		async function run(
+			name: string,
+			command: string[],
+			extra: NodeJS.ProcessEnv = {},
+			worker = first
+		) {
+			const before = performance.now();
+			const code = await worker.execute(command, { ...env, ...extra });
+			phase(name, before);
+			if (code !== 0) throw new Error('Failed: ' + command.slice(0, 3).join(' '));
+		}
+		const playwright = ['x', 'playwright', 'test'];
+		const reporter = '--reporter=./e2e/receipts.ts';
+		async function ready(worker: typeof first, name: string, since: number) {
+			try {
+				const { url } = await worker.ready;
+				return { ...worker, url };
+			} finally {
+				phase(name, since);
 			}
+		}
+		const primary = ready(first, 'primary-backend', setup);
+		let setupFailed = false;
+		function failSetup(error: unknown): never {
+			setupFailed = true;
+			throw error;
+		}
+		const build = run('build', ['run', 'build'], { BUDGE_PREVIEW_ONLY: '1' }).catch(failSetup);
+		const install = shard
+			? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
+					failSetup
+				)
+			: undefined;
+		async function prepare() {
+			await finish([
+				testUserProblem(credentials).then((problem) => {
+					phase('test-user', setup);
+					if (problem) throw new Error(problem);
+				}),
+				shard ? run('discovery', [...playwright, '--list', reporter]) : undefined,
+				primary
+			]);
+			if (!shard) return;
+			const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
+			const selected = partition(all, Number(shard));
+			return { all, selected };
+		}
+		const prepared = prepare();
+		const shared = finish([build, install, prepared]).then(([, , journeys]) => {
+			phase('shared-setup', setup);
+			return journeys;
+		});
+		const workers = [primary];
+		if (startSecondary) {
+			workers.push(
+				prepared.then(async () => {
+					if (setupFailed) await shared;
+					const since = performance.now();
+					return ready(await startSecondary(), 'secondary-backend', since);
+				})
+			);
+		}
+		const results = await finish(
+			workers.map(async (pending, index) => {
+				const [worker, journeys] = await finish([pending, shared]);
+				if (index > 0)
+					cpSync(join(dir, '.svelte-kit'), join(worker.dir, '.svelte-kit'), { recursive: true });
+				const testEnv = {
+					...credentials,
+					PUBLIC_CONVEX_URL: worker.url,
+					E2E_PREBUILT: '1',
+					...(shard ? { E2E_TESTS_START: String(Date.now()) } : {}),
+					E2E_OWN_PREVIEW: '1',
+					E2E_PREVIEW_PORT: String(worker.ports.preview)
+				};
+				if (await portInUse(worker.ports.preview))
+					throw new Error(
+						`Preview port ${testEnv.E2E_PREVIEW_PORT} is in use before Playwright launch.`
+					);
+				if (!journeys) {
+					await run('tests', [...playwright, ...args], testEnv);
+					return [];
+				}
+				const assigned = partition(journeys.selected, index + 1, workers.length);
+				await run(
+					index === 0 ? 'primary-tests' : 'secondary-tests',
+					[...playwright, reporter, '--grep', ' (?:' + assigned.join('|') + ') '],
+					testEnv,
+					worker
+				);
+				return readPassed(assigned, readFileSync(join(worker.dir, 'passed.json'), 'utf8'));
+			})
 		);
-		redactInto(playwright.stdout, process.stdout);
-		redactInto(playwright.stderr, process.stderr);
-		const code = await exitCode(playwright);
-		succeeded = code === 0;
-		await cleanUp();
-		process.exitCode = code;
-	} catch (error) {
-		console.error(`e2e-local: ${redact(error instanceof Error ? error.message : String(error))}`);
-		await cleanUp();
-		process.exitCode = 1;
-	}
-}
-
-function restoreCheckoutTypes() {
-	try {
-		execFileSync(process.execPath, ['run', 'sync'], { stdio: 'inherit' });
-	} catch {
-		console.error('e2e-local: restoring checkout types failed.');
-		process.exitCode = 1;
-	}
+		const journeys = await shared;
+		if (!journeys) return;
+		const { all, selected } = journeys;
+		const passed = readPassed(selected, JSON.stringify(results.flat()));
+		report = 'shard' + String(Number(shard)) + '=' + JSON.stringify({ all, passed }) + '\n';
+		done = performance.now();
+	});
+	phase('cleanup', done);
+	if (process.env.GITHUB_OUTPUT && report) appendFileSync(process.env.GITHUB_OUTPUT, report);
 }
 
 try {
@@ -104,5 +163,5 @@ try {
 	console.error(`e2e-local: ${redact(error instanceof Error ? error.message : String(error))}`);
 	process.exitCode = 1;
 } finally {
-	restoreCheckoutTypes();
+	if (!process.env.CI) execFileSync(process.execPath, ['run', 'sync'], { stdio: 'inherit' });
 }

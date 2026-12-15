@@ -2,6 +2,7 @@ import { internal } from '../_generated/api';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { WithoutSystemFields } from 'convex/server';
+import { v, type Infer } from 'convex/values';
 import { addDays, monthOf } from '../../src/lib/domain/dates';
 import { MATCH_WINDOW_DAYS } from '../../src/lib/domain/matcher';
 import { SPLIT_LINE_LIMIT } from '../../src/lib/domain/splits';
@@ -43,6 +44,7 @@ export interface TransactionInput {
 	transferAccountId?: Id<'accounts'> | undefined;
 
 	transferTransactionId?: Id<'transactions'> | undefined;
+	expectedCandidateRevision?: string | undefined;
 }
 
 export async function transactionFields(
@@ -193,8 +195,87 @@ function editableInput(
 	return { ...given, payee: '' };
 }
 
+export const transferSnapshot = v.object({
+	pairRevision: v.string(),
+	transactionId: v.id('transactions'),
+	accountId: v.id('accounts'),
+	amount: v.number(),
+	editedAccountId: v.id('accounts'),
+	date: v.string(),
+	memo: v.string()
+});
+
+export const transferEdit = transferSnapshot.extend({
+	intent: v.union(v.literal('keep'), v.literal('replace'))
+});
+
+type ExpectedTransfer = Infer<typeof transferEdit> | 'unlinked';
+
+async function matchesTransfer(
+	ctx: QueryCtx,
+	existing: Doc<'transactions'>,
+	other: Doc<'transactions'>,
+	expected: Infer<typeof transferSnapshot>
+) {
+	return (
+		expected.transactionId === other._id &&
+		expected.accountId === other.accountId &&
+		expected.amount === other.amount &&
+		expected.editedAccountId === existing.accountId &&
+		expected.date === existing.date &&
+		expected.memo === (existing.memo ?? '') &&
+		expected.pairRevision === (await transferRevisionOf(ctx, existing, other))
+	);
+}
+
+function transferChanged(): never {
+	throw publicError(
+		'INVALID_INPUT',
+		'The Transfer changed. Close and reopen this Transaction to review it before saving.'
+	);
+}
+
+export async function reviewedCounterpart(
+	ctx: QueryCtx,
+	existing: Doc<'transactions'> | null,
+	expected: Infer<typeof transferSnapshot> | 'unlinked' | undefined
+) {
+	if (existing?.transferTransactionId === undefined) {
+		if (expected && expected !== 'unlinked') transferChanged();
+		return null;
+	}
+	if (expected === 'unlinked') transferChanged();
+	const other = await ctx.db.get('transactions', existing.transferTransactionId);
+	if (
+		other === null ||
+		other.transferTransactionId !== existing._id ||
+		other.amount !== -existing.amount ||
+		other.date !== existing.date ||
+		other.memo !== existing.memo ||
+		(expected && !(await matchesTransfer(ctx, existing, other, expected)))
+	) {
+		transferChanged();
+	}
+	return other;
+}
+
+function requireSameTarget(
+	other: Doc<'transactions'>,
+	{ transferAccountId, transferTransactionId }: TransactionInput,
+	expected: ExpectedTransfer | undefined
+) {
+	if (expected !== 'unlinked' && expected?.intent === 'replace') return;
+	if (
+		transferAccountId !== other.accountId ||
+		(transferTransactionId !== undefined && transferTransactionId !== other._id)
+	) {
+		transferChanged();
+	}
+}
+
 export interface SaveOptions {
 	approve?: boolean;
+	expectedTransfer?: ExpectedTransfer;
 
 	rememberCategory: boolean;
 }
@@ -202,9 +283,12 @@ export interface SaveOptions {
 export async function saveTransaction(
 	ctx: MutationCtx,
 	existing: Doc<'transactions'> | null,
-	{ transferAccountId, transferTransactionId, ...given }: TransactionInput,
-	{ approve = true, rememberCategory }: SaveOptions
+	change: TransactionInput,
+	{ approve = true, rememberCategory, expectedTransfer }: SaveOptions
 ): Promise<Id<'transactions'>> {
+	const { transferAccountId, transferTransactionId, expectedCandidateRevision, ...given } = change;
+	const counterpart = await reviewedCounterpart(ctx, existing, expectedTransfer);
+	if (counterpart) requireSameTarget(counterpart, change, expectedTransfer);
 	const input = editableInput(existing, given, transferAccountId);
 	const lines = await splitLines(ctx, input);
 	const fields: TransactionFields = {
@@ -215,12 +299,8 @@ export async function saveTransaction(
 	};
 	requireLockKept(existing, fields);
 	await rememberPayee(ctx, existing, fields, rememberCategory);
-	const counterpart =
-		existing?.transferTransactionId === undefined
-			? null
-			: await ctx.db.get('transactions', existing.transferTransactionId);
 	if (transferAccountId === undefined) {
-		if (transferTransactionId !== undefined) {
+		if (transferTransactionId !== undefined || expectedCandidateRevision !== undefined) {
 			throw publicError('INVALID_INPUT', 'Pick the Account to transfer with.');
 		}
 		if (counterpart !== null) await deleteOtherSide(ctx, counterpart);
@@ -230,13 +310,7 @@ export async function saveTransaction(
 	}
 
 	await requireTransfer(ctx, transferAccountId, fields, lines);
-	const otherSide = await otherSideOf(
-		ctx,
-		counterpart,
-		transferAccountId,
-		transferTransactionId,
-		fields
-	);
+	const otherSide = await otherSideOf(ctx, existing, counterpart, transferAccountId, change);
 	const other = otherSideFields(transferAccountId, fields, otherSide);
 	requireLockKept(otherSide.existing, other, true);
 	return await writeTransfer(
@@ -265,7 +339,8 @@ export async function categorizeTransaction(
 	ctx: MutationCtx,
 	existing: Doc<'transactions'>,
 	choice: CategoryChoice,
-	approve = false
+	approve = false,
+	replaceTransfer?: Infer<typeof transferSnapshot>
 ) {
 	if (existing.split === true) {
 		throw publicError('INVALID_INPUT', 'A split Transaction takes its Categories on its lines.');
@@ -279,7 +354,11 @@ export async function categorizeTransaction(
 			...(choice.kind === 'category' ? { categoryId: choice.categoryId } : {}),
 			...(choice.kind === 'transfer' ? { payee: '', transferAccountId: choice.accountId } : {})
 		},
-		{ approve, rememberCategory: choice.kind === 'category' && choice.remember === true }
+		{
+			approve,
+			...(replaceTransfer && { expectedTransfer: { ...replaceTransfer, intent: 'replace' } }),
+			rememberCategory: choice.kind === 'category' && choice.remember === true
+		}
 	);
 }
 
@@ -366,21 +445,30 @@ interface OtherSide {
 
 async function otherSideOf(
 	ctx: MutationCtx,
+	existing: Doc<'transactions'> | null,
 	counterpart: Doc<'transactions'> | null,
 	transferAccountId: Id<'accounts'>,
-	transferTransactionId: Id<'transactions'> | undefined,
-	fields: TransactionFields
+	{ transferTransactionId, expectedCandidateRevision, date, amount }: TransactionInput
 ): Promise<OtherSide> {
 	if (transferTransactionId === undefined || transferTransactionId === counterpart?._id) {
+		if (expectedCandidateRevision !== undefined) {
+			throw publicError('INVALID_INPUT', 'Choose the import to link.');
+		}
 		return { existing: counterpart, linking: false };
 	}
-	const candidates = await transferCandidatesOf(ctx, transferAccountId, fields.date, fields.amount);
+	if (transferTransactionId === existing?._id) {
+		throw publicError('INVALID_INPUT', 'A Transfer cannot link a Transaction to itself.');
+	}
+	const candidates = await transferCandidatesOf(ctx, transferAccountId, date, amount);
 	const linked = candidates.find((candidate) => candidate._id === transferTransactionId);
 	if (linked === undefined) {
 		throw publicError(
 			'INVALID_INPUT',
 			'Link an imported Transaction with the opposite amount, within 10 days.'
 		);
+	}
+	if (expectedCandidateRevision !== (await transactionRevisionOf(ctx, linked))) {
+		throw publicError('INVALID_INPUT', 'The import changed. Review it before saving again.');
 	}
 	if (counterpart !== null) await deleteOtherSide(ctx, counterpart);
 	return { existing: linked, linking: true };
@@ -419,7 +507,12 @@ function isPlainUnlinked(transaction: Doc<'transactions'>): boolean {
 type SystemField = '_id' | '_creationTime';
 type DerivedTransactionField = 'searchText' | 'bankChange';
 type FixedBankRowField =
-	'source' | 'sourceId' | 'accountId' | 'connectionAccountId' | 'merchantName' | 'transactionId';
+	| 'source'
+	| 'sourceId'
+	| 'accountId'
+	| 'connectionAccountId'
+	| 'merchantName'
+	| 'transactionId';
 type RevisedTransaction = Record<
 	Exclude<keyof Doc<'transactions'>, SystemField | DerivedTransactionField>,
 	unknown
@@ -429,21 +522,15 @@ type RevisedBankRow = { id: Id<'imports'> } & Record<
 	unknown
 >;
 
-export async function transactionRevisionOf(
-	ctx: QueryCtx,
-	transaction: Doc<'transactions'>
-): Promise<string> {
-	const bankRows: RevisedBankRow[] = [];
-	for await (const bankRow of allBankRowsOf(ctx, transaction._id)) {
-		bankRows.push({
-			id: bankRow._id,
-			state: bankRow.state,
-			date: bankRow.date,
-			amount: bankRow.amount,
-			bankText: bankRow.bankText,
-			matched: bankRow.matched
-		});
-	}
+function revisionFields(transaction: Doc<'transactions'>, rows: readonly Doc<'imports'>[]) {
+	const bankRows: RevisedBankRow[] = rows.map((bankRow) => ({
+		id: bankRow._id,
+		state: bankRow.state,
+		date: bankRow.date,
+		amount: bankRow.amount,
+		bankText: bankRow.bankText,
+		matched: bankRow.matched
+	}));
 	bankRows.sort((a, b) => a.id.localeCompare(b.id));
 	const revised: RevisedTransaction = {
 		accountId: transaction.accountId,
@@ -458,11 +545,42 @@ export async function transactionRevisionOf(
 		kind: transaction.kind ?? null,
 		transferTransactionId: transaction.transferTransactionId ?? null
 	};
-	const payload = JSON.stringify({ ...revised, bankRows });
+	return { ...revised, bankRows };
+}
+
+async function revisionOf(fields: object) {
+	const payload = JSON.stringify(fields);
 	const digest = new Uint8Array(
 		await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload))
 	);
 	return Array.from(digest.slice(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function transactionRevisionOf(ctx: QueryCtx, transaction: Doc<'transactions'>) {
+	return await revisionOf(revisionFields(transaction, await bankRowsOf(ctx, transaction._id)));
+}
+
+function transferSideExceptAmountAndDate(
+	transaction: Doc<'transactions'>,
+	rows: readonly Doc<'imports'>[]
+) {
+	return { ...revisionFields(transaction, rows), amount: undefined, date: undefined };
+}
+
+export async function transferRevisionOf(
+	ctx: QueryCtx,
+	edited: Doc<'transactions'>,
+	other: Doc<'transactions'>,
+	editedRows?: readonly Doc<'imports'>[]
+) {
+	const [first, second] = await Promise.all([
+		editedRows ?? bankRowsOf(ctx, edited._id),
+		bankRowsOf(ctx, other._id)
+	]);
+	return await revisionOf({
+		edited: transferSideExceptAmountAndDate(edited, first),
+		other: transferSideExceptAmountAndDate(other, second)
+	});
 }
 
 export async function canLinkImportedTransfer(
@@ -570,11 +688,7 @@ export async function transferCandidatesOf(
 				.lte('date', addDays(date, MATCH_WINDOW_DAYS))
 		);
 	for await (const transaction of nearby) {
-		if (
-			transaction.amount !== -amount ||
-			transaction.transferTransactionId !== undefined ||
-			transaction.kind !== undefined
-		) {
+		if (transaction.amount !== -amount || !isPlainUnlinked(transaction)) {
 			continue;
 		}
 		if (!(await hasBankRow(ctx, transaction._id))) continue;
@@ -589,8 +703,12 @@ interface Side {
 }
 
 async function writeTransfer(ctx: MutationCtx, first: Side, second: Side) {
-	for (const side of [first, second]) {
-		if (side.existing !== null) await takeOut(ctx, side.existing);
+	for (const { existing } of [first, second]) {
+		if (existing === null) continue;
+		if (existing.transferTransactionId === undefined && !isPlainUnlinked(existing)) {
+			throw publicError('INVALID_INPUT', 'A split or starting balance cannot become a Transfer.');
+		}
+		await takeOut(ctx, existing);
 	}
 	const firstId = first.existing?._id ?? (await ctx.db.insert('transactions', first.fields));
 	const secondFields = { ...second.fields, transferTransactionId: firstId };

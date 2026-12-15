@@ -1,5 +1,6 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
+import { localIsoDate } from '../../src/lib/domain/dates';
 import { formatCents } from '../../src/lib/domain/money';
 import { failFirstCallTo, holdRequestTo, holdResponseTo, pausableSync } from '../heldResponse';
 import {
@@ -46,6 +47,15 @@ function sawAStaleMonth() {
 
 function monthName(monthsFromNow: number) {
 	return monthOf(monthsFromNow).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+}
+
+async function expectFourCategoriesAboveTabs(page: Page) {
+	await page.evaluate(() => document.fonts.ready.then(() => undefined));
+	const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
+	const categories = page
+		.getByRole('row')
+		.filter({ has: page.getByRole('textbox', { name: /^Assigned for / }) });
+	for (let i = 0; i < 4; i++) await expectClearOf(categories.nth(i), tabs);
 }
 
 export const budget = {
@@ -144,6 +154,27 @@ export const budget = {
 					await expect.poll(readyToAssign).toBe(settled);
 				}
 			);
+			await step(
+				'erase the saved negative amount and subtract $100 with the touch bar',
+				async () => {
+					const stop = await useATouchScreen(page);
+					try {
+						await assigned.focus();
+						await assigned.press('End');
+						for (let i = 0; i < '−20.00'.length; i++) await assigned.press('Backspace');
+						await expect(assigned).toHaveValue('');
+						await tap(page, page.getByRole('button', { name: 'Subtract', exact: true }));
+						await page.keyboard.insertText('100');
+						await expect(assigned).toHaveValue('−100');
+						await expect(page.getByText('= −$120.00', { exact: true })).toBeVisible();
+						await assigned.blur();
+						await reloadOnceSaved(page);
+						await expect(assigned).toHaveValue('−120.00');
+					} finally {
+						await stop();
+					}
+				}
+			);
 		}
 	},
 	'assign-back': {
@@ -192,6 +223,9 @@ export const budget = {
 				saving.release();
 			});
 
+			const move = 'budget:moveMoney';
+			const save = 'budget:setAssigned';
+			const writes = await failFirstCallTo(page, move, save);
 			await step(
 				'Groceries keeps the old amount and row position, after a reload too',
 				async () => {
@@ -204,6 +238,81 @@ export const budget = {
 					await expect.poll(readyToAssign).toBe(before.readyToAssign);
 				}
 			);
+			const stop = await useATouchScreen(page);
+			const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+			async function replaceDuringMove(text: string, clearFirst = false) {
+				const saves = writes.callsTo(save);
+				await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+				await inspector.getByRole('button', { name: 'Move money' }).click();
+				await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+				await inspector.getByLabel('Amount').fill('5.00');
+				await inspector.getByLabel('Amount').press('Enter');
+				await writes.called(move);
+				await assigned.fill('+20');
+				await assigned.blur();
+				await expect(assigned).toHaveValue('+20.00');
+				await assigned.focus();
+				if (clearFirst) {
+					await assigned.press('Backspace');
+					await expect(assigned).toHaveValue('');
+					await tap(page, page.getByRole('button', { name: 'Add', exact: true }));
+					await page.keyboard.insertText(text.slice(1));
+				} else {
+					await assigned.pressSequentially(text);
+				}
+				await expect(assigned).toHaveValue(text);
+				writes.forward(move);
+				await expect(inspector.getByRole('status')).toHaveText(
+					'Moved $5.00 from Coffee to Groceries.'
+				);
+				await expect(assigned).toBeFocused();
+				await expect(assigned).not.toHaveAttribute('aria-busy', 'true');
+				await expect(assigned).toHaveValue(text);
+				expect(writes.callsTo(save)).toBe(saves);
+			}
+			try {
+				await step(
+					'abandon a replacement of queued +20 with 50 after the Move settles',
+					async () => {
+						await replaceDuringMove('50');
+						await assigned.press('Escape');
+						await expect(assigned).toHaveValue(typed(cents(before.assigned) + 500));
+						await reloadOnceSaved(page);
+						await expect(assigned).toHaveValue(typed(cents(before.assigned) + 500));
+						await expect.poll(readyToAssign).toBe(before.readyToAssign);
+					}
+				);
+				await step('preview and save queued +20 and the new +3 once after the Move', async () => {
+					writes.failNext(move);
+					await replaceDuringMove('+3');
+					expect(writes.callsTo(save)).toBe(0);
+					const total = cents(before.assigned) + 1000 + 2300;
+					await expect(page.getByText(`= ${formatCents(total)}`, { exact: true })).toBeVisible();
+					await assigned.blur();
+					await writes.called(save);
+					writes.forward(save);
+					await reloadOnceSaved(page);
+					expect(writes.callsTo(save)).toBe(1);
+					await expect(assigned).toHaveValue(typed(total));
+					await expect.poll(readyToAssign).toBe(before.readyToAssign - 2300);
+				});
+				await step('clearing before tapping Add also applies the queued amount once', async () => {
+					writes.failNext(move);
+					writes.failNext(save);
+					await replaceDuringMove('+3', true);
+					const total = cents(before.assigned) + 1500 + 4600;
+					await expect(page.getByText(`= ${formatCents(total)}`, { exact: true })).toBeVisible();
+					await assigned.blur();
+					await writes.called(save);
+					writes.forward(save);
+					await reloadOnceSaved(page);
+					expect(writes.callsTo(save)).toBe(2);
+					await expect(assigned).toHaveValue(typed(total));
+					await expect.poll(readyToAssign).toBe(before.readyToAssign - 4600);
+				});
+			} finally {
+				await stop();
+			}
 		}
 	},
 	'assign-relative': {
@@ -273,20 +382,20 @@ export const budget = {
 					const card = page
 						.getByRole('row')
 						.filter({ has: page.getByRole('button', { name: 'Card', exact: true }) });
-					const waiting = card.getByText(/waiting on Dining Out/);
+					const waiting = card.getByRole('button', { name: /^Waiting on Dining Out/ });
 					const beforeWaiting = cents(/\$[\d,]+\.\d{2}/.exec(await waiting.innerText())?.[0] ?? '');
 					const payment = await centsIn(card.getByRole('cell').last());
 					const readyBefore = await ready();
 					await dining.fill('+10');
 					await dining.press('Enter');
-					await expect(waiting).toHaveText(
-						`${formatCents(beforeWaiting - 1000)} waiting on Dining Out`
+					await expect(waiting).toHaveAccessibleName(
+						`Waiting on Dining Out ${formatCents(beforeWaiting - 1000)}`
 					);
 					await expect.poll(() => centsIn(card.getByRole('cell').last())).toBe(payment);
 					await expect.poll(ready).toBe(readyBefore - 1000);
 					await reloadOnceSaved(page);
-					await expect(waiting).toHaveText(
-						`${formatCents(beforeWaiting - 1000)} waiting on Dining Out`
+					await expect(waiting).toHaveAccessibleName(
+						`Waiting on Dining Out ${formatCents(beforeWaiting - 1000)}`
 					);
 					await expect.poll(ready).toBe(readyBefore - 1000);
 				}
@@ -471,6 +580,7 @@ export const budget = {
 					await expect(page.getByText('Last saved totals')).toBeVisible();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
@@ -497,6 +607,7 @@ export const budget = {
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
 					const inspectorAssigned = inspector.locator('dt:has-text("Assigned this month") + dd');
+					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
@@ -547,6 +658,7 @@ export const budget = {
 					const beforeReady = await ready();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
@@ -573,7 +685,7 @@ export const budget = {
 	'needs-you': {
 		title:
 			'each Needs you item leads to what needs the owner: a filtered register or the overspent Category',
-		fixture: 'budget-with-accounts',
+		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			const needsYou = page.getByRole('region', { name: 'Needs you', exact: true });
 			const rows = page.getByRole('table').getByRole('button', { name: /edit Transaction on/ });
@@ -619,6 +731,36 @@ export const budget = {
 					).toBeVisible();
 				});
 			}
+
+			await step(
+				'Activity links in the table and inspector open the viewed month for Dining Out',
+				async () => {
+					await openBudget(page);
+					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
+					await expect(page.getByText(monthName(-1), { exact: true })).toBeVisible();
+					const tableLink = page
+						.getByRole('table')
+						.getByRole('link', { name: /^Activity for Dining Out/ });
+					await expect(tableLink).toHaveAttribute(
+						'href',
+						new RegExp('from=' + localIsoDate(monthOf(-1)))
+					);
+					const path = await tableLink.getAttribute('href');
+					await page.getByRole('button', { name: 'Dining Out', exact: true }).click();
+					const link = page
+						.getByRole('region', { name: 'Dining Out', exact: true })
+						.getByRole('link', { name: /^Activity for Dining Out/ });
+					await expect(link).toHaveAttribute('href', path ?? '');
+					await link.click();
+					await expect(chosen('Category')).toHaveText('Dining Out');
+					const query = new URL(page.url()).searchParams;
+					const firstDay = monthOf(-1);
+					const lastDay = monthOf(0);
+					lastDay.setDate(0);
+					expect(query.get('from')).toBe(localIsoDate(firstDay));
+					expect(query.get('to')).toBe(localIsoDate(lastDay));
+				}
+			);
 
 			const first = await step(
 				'the overspent item opens the first overspent Category',
@@ -686,13 +828,16 @@ export const budget = {
 			const stopTouching = await useATouchScreen(page);
 			try {
 				await step(
-					'every exception action is on screen at 320 px, and a touch opens a hidden deficit',
+					'at 320 px the bank alerts leave four Categories above the tabs, and a touch opens a hidden deficit',
 					async () => {
 						await openBudget(page);
 						const phoneOverspent = needsYou.getByRole('button', { name: /^\d+ overspent$/ });
 						await expect(phoneOverspent).toBeVisible();
 						await expect(needsYou.getByRole('link', { name: /^\d+ Uncategorized$/ })).toBeVisible();
 						await expect(needsYou.getByRole('link', { name: /^\d+ Unapproved$/ })).toBeVisible();
+						await expect(needsYou.getByRole('link', { name: /^Bank:/ })).toBeVisible();
+						await expect(needsYou.getByRole('link', { name: /^\d+ bank changes$/ })).toBeVisible();
+						await expectFourCategoriesAboveTabs(page);
 						expect(
 							Number.parseInt((await phoneOverspent.textContent()) ?? '', 10)
 						).toBeGreaterThanOrEqual(2);
@@ -979,6 +1124,37 @@ export const budget = {
 						await skipThenNextThenBack((next) => tap(page, next));
 					}
 				);
+				await step(
+					'the month controls and Add menu each have 44 px of clear space for taps',
+					async () => {
+						await tap(page, picker);
+						await tap(page, page.getByRole('button', { name: 'Next year' }));
+						const september = `September ${String(monthOf(12).getFullYear())}`;
+						await tap(page, page.getByRole('button', { name: september, exact: true }));
+						await expect(picker).toHaveAccessibleName(`${september}, choose a month`);
+						await expect(picker).toBeFocused();
+
+						for (const control of [
+							page.getByRole('button', { name: 'Previous month', exact: true }),
+							picker,
+							page.getByRole('button', { name: 'Next month', exact: true }),
+							page.getByRole('button', { name: 'Add Category or Group', exact: true })
+						]) {
+							const misses = await control.evaluate((button) => {
+								const { x, y, width, height } = button.getBoundingClientRect();
+								const cx = x + width / 2;
+								const cy = y + height / 2;
+								const pixels = Array.from({ length: 44 }, (_, i) => i - 21.5);
+								return pixels.filter(
+									(offset) =>
+										!button.contains(document.elementFromPoint(cx + offset, cy)) ||
+										!button.contains(document.elementFromPoint(cx, cy + offset))
+								);
+							});
+							expect(misses, String(control)).toEqual([]);
+						}
+					}
+				);
 			} finally {
 				if (stopTouching) {
 					await page.goto('about:blank');
@@ -1066,6 +1242,15 @@ export const budget = {
 					"on a 320 px touch screen a Group's actions button takes taps across 44 px",
 					async () => {
 						await openBudget(page);
+						await expectFourCategoriesAboveTabs(page);
+						await expectTapTargetHeight(
+							page.getByRole('button', { name: 'Row actions for Rent', exact: true }),
+							44
+						);
+						await expectTapTargetHeight(
+							page.getByRole('button', { name: 'Rent', exact: true }),
+							44
+						);
 						await expectTapTargetHeight(
 							page.getByRole('button', { name: 'Everyday actions', exact: true }),
 							44

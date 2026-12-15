@@ -27,6 +27,7 @@ export const inspector = {
 			const assigned = async (name: string) =>
 				cents(await page.getByRole('textbox', { name: `Assigned for ${name}` }).inputValue());
 			const groceries = page.getByRole('button', { name: 'Groceries', exact: true });
+			const table = page.locator('[aria-busy]').filter({ has: groceries });
 			const region = page.getByRole('region', { name: 'Groceries' });
 			const sync = await pausableSync(page);
 
@@ -35,7 +36,14 @@ export const inspector = {
 				await groceries.focus();
 				await page.keyboard.press('Enter');
 				await expect(region).toBeFocused();
-				await expect(region.getByText('Left over from last month')).toBeVisible();
+				await expect(region.getByText('Carried forward')).toBeVisible();
+				await expect(region.getByRole('form', { name: 'Move money' })).toHaveCount(0);
+				await region.getByRole('button', { name: 'Next Category: Dining Out' }).click();
+				const next = page.getByRole('region', { name: 'Dining Out', exact: true });
+				await expect(next).toBeFocused();
+				await next.getByRole('button', { name: 'Previous Category: Groceries' }).click();
+				await expect(region).toBeFocused();
+				await region.getByRole('button', { name: 'Move money' }).click();
 			});
 
 			const before = {
@@ -54,6 +62,12 @@ export const inspector = {
 				await expect(region.getByRole('button', { name: 'From', exact: true })).toBeVisible();
 				await expect(region.getByLabel('To', { exact: true })).toHaveText('Groceries');
 				await region.getByRole('button', { name: 'Swap From and To' }).click();
+				const toggle = region.getByRole('button', { name: 'Move money' });
+				await region.getByLabel('Amount').fill('8.00');
+				await toggle.click();
+				await expect(region.getByLabel('Amount')).toBeHidden();
+				await toggle.click();
+				await expect(region.getByLabel('Amount')).toHaveValue('8.00');
 				await expect(region.getByLabel('From', { exact: true })).toHaveText('Groceries');
 				await expect(region.getByRole('button', { name: 'To', exact: true })).toBeVisible();
 			});
@@ -108,6 +122,7 @@ export const inspector = {
 					await expect.poll(() => assigned('Coffee')).toBe(before.coffee + 1_000);
 					await groceries.click();
 					await expect(region).toBeFocused();
+					await region.getByRole('button', { name: 'Move money' }).click();
 					await move();
 					await expect(region.getByRole('status')).toHaveText(
 						'Moved $10.00 from Coffee to Groceries.'
@@ -131,12 +146,12 @@ export const inspector = {
 			);
 
 			await step(
-				'an Escape still inside the inspector as Delete opens closes only Delete, and the started move stays',
+				'an Escape still inside the inspector as Merge opens closes only Merge, and the started move stays',
 				async () => {
 					const actions = region.getByRole('button', { name: 'Groceries actions' });
 					await actions.click();
-					await page.getByRole('menuitem', { name: 'Delete…' }).click();
-					const deleting = page.getByRole('dialog', { name: 'Delete Groceries' });
+					await page.getByRole('menuitem', { name: 'Merge into…' }).click();
+					const deleting = page.getByRole('dialog', { name: 'Merge Groceries' });
 					await expect(deleting).toBeVisible();
 					await actions.dispatchEvent('keydown', { key: 'Escape', bubbles: true });
 					await expect(deleting).toHaveCount(0);
@@ -190,17 +205,20 @@ export const inspector = {
 						await amount.focus();
 						await expect(amount).toBeFocused({ timeout: 100 });
 					}).toPass();
+					sync.pause();
 					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
 				}
 			);
 
-			await step('on a phone the same inspector opens as a dialog over the Budget', async () => {
+			await step('on a phone the dialog returns focus when the month loads', async () => {
 				await page.setViewportSize({ width: 320, height: 640 });
 				const dialog = page.getByRole('dialog', { name: 'Groceries' });
 				await expect(dialog).toBeVisible();
 				await expect(dialog.getByRole('region', { name: 'Groceries' })).toBeVisible();
 				await dialog.getByRole('button', { name: 'Close Groceries' }).click();
 				await expect(dialog).toBeHidden();
+				await expect(table).toHaveAttribute('aria-busy', 'true');
+				sync.resume();
 				await expect(groceries).toBeFocused();
 			});
 
@@ -219,6 +237,7 @@ export const inspector = {
 					const from = dialog.getByRole('button', { name: 'From', exact: true });
 					const amount = dialog.getByLabel('Amount');
 					await groceries.click();
+					await dialog.getByRole('button', { name: 'Move money' }).click();
 					await choose(from, /^Coffee \(/);
 					await amount.press('Enter');
 					await expect(dialog.getByRole('alert')).toHaveText(
@@ -240,11 +259,15 @@ export const inspector = {
 			);
 
 			await step(
-				'on a phone, a click on Move with the inspector ⋯ menu open only closes the menu, and the started move stays',
+				'on a phone, reopening starts with Move money collapsed, and clicking Move under the ⋯ menu only closes the menu',
 				async () => {
 					const dialog = page.getByRole('dialog', { name: 'Groceries' });
 					const amount = dialog.getByLabel('Amount');
-					await groceries.click();
+					await page.keyboard.press('Enter');
+					await expect(region).toBeFocused();
+					const toggle = dialog.getByRole('button', { name: 'Move money', exact: true });
+					await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+					await toggle.click();
 					await choose(dialog.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await amount.fill('5.00');
 					const actions = dialog.getByRole('button', { name: 'Groceries actions' });
@@ -268,6 +291,7 @@ export const inspector = {
 					const amount = dialog.getByLabel('Amount');
 					const next = dialog.getByRole('button', { name: 'Next Category: Dining Out' });
 					await groceries.click();
+					await dialog.getByRole('button', { name: 'Move money' }).click();
 					await choose(dialog.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await amount.fill('5.00');
 					await expect(next).toBeVisible();
@@ -318,11 +342,37 @@ export const inspector = {
 						.getByRole('button', { name: 'Next Category: Dining Out' })
 						.click();
 					const stepped = page.getByRole('dialog', { name: 'Dining Out' });
-					await expect(stepped.getByLabel('Assigned this month')).toBeFocused();
+					const editing = stepped.getByLabel('Assigned this month');
+					await expect(editing).toBeFocused();
+					await editing.press('ArrowUp');
+					await expect(editing).toBeFocused();
+					await editing.press('ArrowDown');
+					await expect(editing).toBeFocused();
 					await stepped.getByRole('button', { name: 'Previous Category: Groceries' }).click();
 					await expect(
 						page.getByRole('dialog', { name: 'Groceries' }).getByLabel('Assigned this month')
 					).toBeFocused();
+				}
+			);
+
+			await step(
+				'a month that loads after Close leaves focus where the user moved it',
+				async () => {
+					await page.setViewportSize({ width: 1280, height: 800 });
+					await expect(page.getByRole('dialog')).toHaveCount(0);
+					sync.pause();
+					await page.getByRole('button', { name: 'Next month', exact: true }).click();
+					await page.setViewportSize({ width: 320, height: 640 });
+					const dialog = page.getByRole('dialog');
+					await dialog.getByRole('button', { name: 'Close Groceries' }).click();
+					await expect(dialog).toHaveCount(0);
+					await page.getByRole('button', { name: 'Previous month', exact: true }).press('Tab');
+					const picker = page.getByRole('button', { name: /choose a month/ });
+					await expect(picker).toBeFocused();
+					await expect(table).toHaveAttribute('aria-busy', 'true');
+					sync.resume();
+					await expect(table).toHaveAttribute('aria-busy', 'false');
+					await expect(picker).toBeFocused();
 				}
 			);
 		}
@@ -387,21 +437,33 @@ export const inspector = {
 					expect(overspentBy).toBeLessThan(0);
 					const shortfall = cents(await inspector.getByLabel('Amount').inputValue());
 					expect(shortfall).toBe(-overspentBy);
+					await expect(
+						listbox.getByRole('option', { name: /^Card payment reserve/ })
+					).toBeVisible();
 					const richest = (await listbox.getByRole('option').allInnerTexts())
 						.map((label) => ({ label, available: cents(/\((.*)\)$/.exec(label)?.[1] ?? '') }))
 						.sort((a, b) => b.available - a.available)[0];
 					if (richest === undefined || richest.available < shortfall) {
 						throw new Error('The fixture has no Category that can cover the shortfall.');
 					}
-					const donor = richest.label.replace(/ \(.*\)$/, '');
+					const donor = richest.label.replace(/(?: payment reserve)? \(.*\)$/, '');
 					const donorBefore = await available(donor);
 					await page.keyboard.press('Escape');
 					await expect(from).toBeFocused();
 					await inspector.getByRole('button', { name: 'Cover from another Category' }).click();
 					await listbox.getByRole('option', { name: richest.label, exact: true }).click();
-					await expect(inspector.getByLabel('Amount')).toBeFocused();
+					const submit = inspector.getByRole('button', {
+						name: `Cover ${formatCents(shortfall)}`,
+						exact: true
+					});
+					await expect(submit).toBeFocused();
+					await expect(inspector.getByRole('button', { name: 'Swap From and To' })).toHaveCount(0);
+					await expect(inspector.getByLabel('To', { exact: true })).toHaveCount(0);
+					await expect(inspector.getByLabel('Amount')).toBeEditable();
+					await expect(inspector).toContainText(formatCents(donorBefore));
+					await expect(inspector).toContainText(formatCents(donorBefore - shortfall));
 					await expect.poll(() => available(overspent)).toBe(overspentBy);
-					await inspector.getByLabel('Amount').press('Enter');
+					await page.keyboard.press('Enter');
 					await expect(inspector).not.toContainText('Overspent by');
 					await expect.poll(() => available(overspent)).toBe(0);
 					await expect.poll(() => available(donor)).toBe(donorBefore - shortfall);
@@ -609,7 +671,7 @@ export const inspector = {
 			);
 
 			await step(
-				'Delete… moves its history and Assigned money to the Category picked, then it is gone and focus is on the Category beside it',
+				'Merge into… moves its history and Assigned money to the Category picked, then it is gone and focus is on the Category beside it',
 				async () => {
 					const diningOut = await activity('Dining Out');
 					expect(diningOut).not.toBe(0);
@@ -618,11 +680,21 @@ export const inspector = {
 					expect(diningOutAssigned).not.toBe(0);
 					const coffeeAssigned = await assigned('Coffee');
 					await page.getByRole('button', { name: 'Dining Out', exact: true }).click();
+					await inspector.getByRole('button', { name: 'Add Target' }).click();
+					const target = page.getByRole('dialog', { name: 'Add Target: Dining Out', exact: true });
+					await target.getByLabel('Amount', { exact: true }).fill('100.00');
+					await target.getByRole('button', { name: 'Save' }).click();
+					await expect(page.getByRole('dialog')).toBeHidden();
+					await expect(inspector.getByRole('button', { name: 'Edit Target' })).toBeFocused();
 					await inspector.getByRole('button', { name: 'Dining Out actions' }).click();
-					await page.getByRole('menuitem', { name: 'Delete…' }).click();
-					const dialog = page.getByRole('dialog', { name: 'Delete Dining Out' });
-					await choose(dialog.getByLabel('Move its history to'), 'Coffee');
-					await dialog.getByRole('button', { name: 'Delete Category' }).click();
+					await page.getByRole('menuitem', { name: 'Merge into…' }).click();
+					const dialog = page.getByRole('dialog', { name: 'Merge Dining Out' });
+					await expect(dialog).toContainText('Permanently deletes Dining Out and its Target');
+					await expect(dialog.getByRole('definition').first()).toHaveText(/^[1-9]\d*$/);
+					await expect(dialog.getByRole('definition').last()).toHaveText('3');
+					await choose(dialog.getByLabel('Merge history into'), 'Coffee');
+					await expect(dialog.getByLabel('Merge history into')).toHaveText('Coffee');
+					await dialog.getByRole('button', { name: 'Merge Categories' }).click();
 					await expect(dialog).toBeHidden();
 					await expect(inspector).toHaveCount(0);
 					await expect(page.getByRole('button', { name: 'Coffee', exact: true })).toBeFocused();

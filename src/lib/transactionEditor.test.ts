@@ -21,6 +21,9 @@ import {
 	removeLine,
 	rowTransferAccounts,
 	type Saved,
+	transactionEdit,
+	transferBalanceChange,
+	transferToReplace,
 	view,
 	type World
 } from './transactionEditor';
@@ -48,6 +51,7 @@ const loading = { kind: 'loading' } as const;
 const failed = { kind: 'failed', stale: false } as const;
 
 interface Candidate {
+	readonly revision: string;
 	readonly _id: Id<'transactions'>;
 }
 const noCandidates: Lookup<readonly Candidate[]> = loaded([]);
@@ -74,6 +78,7 @@ function newDraft(changes: Partial<Draft> = {}): Draft {
 
 function savedRow(changes: Partial<Saved> = {}): Saved {
 	return {
+		_id: 'withdrawal' as Id<'transactions'>,
 		accountId: checking._id,
 		date: '2026-10-30',
 		amount: -1250,
@@ -329,7 +334,8 @@ describe('splitting across Categories', () => {
 
 	test.each([
 		{ blank: 'second', amounts: ['10.00', ''], signed: [-1000, -250] },
-		{ blank: 'first', amounts: ['', '2.50'], signed: [-1000, -250] }
+		{ blank: 'first', amounts: ['', '2.50'], signed: [-1000, -250] },
+		{ blank: 'refund', amounts: ['15.00', ''], signed: [-1500, 250] }
 	] satisfies { blank: string; amounts: [string, string]; signed: [number, number] }[])(
 		'saves the $blank line left blank as what is still left to split',
 		({ amounts, signed }) => {
@@ -361,7 +367,7 @@ describe('splitting across Categories', () => {
 		{ amounts: ['10.00', ''], line: 1, filled: ['10.00', '2.50'] },
 		{ amounts: ['', ''], line: 0, filled: ['12.50', ''] },
 		{ amounts: ['10.00', '1.00'], line: 1, filled: ['10.00', '1.00'] },
-		{ amounts: ['15.00', ''], line: 1, filled: ['15.00', ''] },
+		{ amounts: ['15.00', ''], line: 1, filled: ['15.00', '−2.50'] },
 		{ amounts: ['lots', ''], line: 1, filled: ['lots', ''] }
 	] satisfies { amounts: [string, string]; line: number; filled: [string, string] }[])(
 		'filling line $line of $amounts gives $filled',
@@ -372,6 +378,14 @@ describe('splitting across Categories', () => {
 			expect(fillRemainder(draft, key).lines.map((each) => each.amount)).toEqual(expected);
 		}
 	);
+
+	test('keeps work on all lines when selecting Split again or returning from a Category', () => {
+		const draft = addLine(filled('outflow', ['15.00', '−2.50']));
+		const noted = { ...draft, lines: draft.lines.map((line) => ({ ...line, memo: 'Receipt' })) };
+		const expected = structuredClone(noted.lines);
+		expect(choose(noted, split, remembering).lines).toEqual(expected);
+		expect(choose(choose(noted, rent, remembering), split, remembering).lines).toEqual(expected);
+	});
 
 	test('keeps between two lines and the line limit', () => {
 		let draft = choose(typed, split, remembering);
@@ -400,7 +414,9 @@ describe('splitting across Categories', () => {
 			{ amount: '15.00', memo: 'food' },
 			{ amount: '−2.50', memo: '' }
 		]);
-		expect(payloadOf(draft, worldWith({ saved, categories: loading }))).toMatchObject({
+		const world = worldWith({ saved, categories: loading });
+		expect(view(draft, world, noCandidates).transferAccounts).toEqual([]);
+		expect(payloadOf(choose(draft, split, world), world)).toMatchObject({
 			kind: 'ready',
 			fields: {
 				amount: -1250,
@@ -410,6 +426,98 @@ describe('splitting across Categories', () => {
 				]
 			}
 		});
+	});
+});
+
+describe('replacing the other side of a Transfer', () => {
+	const transfer = {
+		pairRevision: 'reviewed',
+		transactionId: 'deposit' as Id<'transactions'>,
+		accountId: savings._id,
+		accountName: 'Savings'
+	};
+	const imported = 'import' as Id<'transactions'>;
+	const outflow = {
+		transfer,
+		accountId: checking._id,
+		amount: -1000,
+		date: '2026-10-30',
+		memo: null
+	};
+
+	test('a new confirmation follows only the saved values that reached the draft', () => {
+		const saved = savedRow({ ...outflow, payeeName: null });
+		const opened = openDraft({ saved, defaultAccountId: undefined, accounts, today: '' });
+		const live = {
+			date: '2026-11-02',
+			amount: -1500,
+			transfer: { ...transfer, pairRevision: 'new-match' }
+		};
+		const local = { ...opened, date: '2026-11-01', amount: '12.00' };
+		for (const [draft, date, amount] of [
+			[opened, '2026-11-02', 1500],
+			[local, '2026-10-30', 1000]
+		] as const) {
+			const updated = followSaved(draft, live);
+			const world = worldWith({ saved: { ...saved, ...live } });
+			const payload = payloadOf(choose(updated, groceries, world), world);
+			if (!updated.filledFrom || payload.kind !== 'ready') expect.fail('Expected a valid edit');
+			const { edit, other } = transactionEdit(updated.filledFrom, payload.fields);
+			expect(edit.expectedTransfer).toMatchObject({
+				date,
+				amount,
+				pairRevision: 'reviewed',
+				intent: 'replace'
+			});
+			expect(other?.balanceChange).toBe(-amount);
+		}
+	});
+
+	test.each([
+		{ original: -1000, edited: -1500, change: -2500 },
+		{ original: 1000, edited: 750, change: 1750 },
+		{ original: -1000, edited: 1000, change: 0 }
+	])(
+		'moving the edited entry into the other Account changes its balance by $change cents',
+		({ original, edited, change }) => {
+			const edit = { accountId: savings._id, amount: edited };
+			expect(transferToReplace({ ...outflow, amount: original }, edit)).toMatchObject({
+				action: 'deletes',
+				balanceChange: change
+			});
+		}
+	);
+
+	test('moving the destination removes the old deposit and counts only entries posted to Savings', () => {
+		const moved = { accountId: checking._id, amount: -1200, transferAccountId: visa._id };
+		expect(transferToReplace(outflow, moved)).toMatchObject({
+			action: 'moves',
+			balanceChange: -1000
+		});
+		expect(transferToReplace(outflow, { ...moved, accountId: savings._id })).toMatchObject({
+			action: 'moves',
+			balanceChange: -2200
+		});
+	});
+
+	test('switching the two Accounts removes the old withdrawal and adds a deposit', () => {
+		const reversed = { accountId: savings._id, amount: -1200, transferAccountId: checking._id };
+		expect(transferBalanceChange(outflow, reversed, checking._id)).toBe(2200);
+	});
+
+	test('linking an existing import adds no second deposit, and retaining the deposit needs no replacement', () => {
+		const edited = { accountId: checking._id, amount: -1200, transferAccountId: savings._id };
+		expect(
+			transferToReplace(outflow, { ...edited, transferTransactionId: imported })
+		).toMatchObject({
+			action: 'deletes',
+			balanceChange: -1000
+		});
+		expect(transferBalanceChange(outflow, edited, savings._id)).toBe(200);
+		expect(transferToReplace(outflow, edited)).toBeUndefined();
+		expect(
+			transferToReplace(outflow, { ...edited, transferTransactionId: transfer.transactionId })
+		).toBeUndefined();
 	});
 });
 
@@ -522,8 +630,8 @@ describe('transferring between Accounts', () => {
 		const world = worldWith({ saved: imported });
 		const opened = openDraft({ saved: imported, defaultAccountId: undefined, accounts, today: '' });
 		const toSavings = choose(opened, optionOf({ kind: 'transfer', accountId: savings._id }), world);
-		const pending = { _id: 'pending-side' as Id<'transactions'> };
-		const other = { _id: 'other-side' as Id<'transactions'> };
+		const pending = { _id: 'pending-side' as Id<'transactions'>, revision: 'pending-revision' };
+		const other = { _id: 'other-side' as Id<'transactions'>, revision: 'other-revision' };
 
 		test('looks up sides only for an imported Transaction gaining a new Transfer', () => {
 			expect(linkQuery(toSavings, world)).toEqual({
@@ -535,26 +643,67 @@ describe('transferring between Accounts', () => {
 				undefined
 			);
 			const alreadyLinked = worldWith({
-				saved: { ...imported, transfer: { accountId: savings._id } }
+				saved: {
+					...imported,
+					transfer: {
+						accountId: savings._id,
+						pairRevision: 'reviewed',
+						transactionId: 'deposit' as Id<'transactions'>,
+						accountName: savings.name
+					}
+				}
 			});
 			expect(linkQuery(toSavings, alreadyLinked)).toBeUndefined();
+		});
+
+		test('a move with reversed direction never offers the edited import as the other side', () => {
+			const moved = choose(
+				{ ...opened, accountId: savings._id, direction: 'inflow' },
+				optionOf({ kind: 'transfer', accountId: checking._id }),
+				world
+			);
+			const matches = loaded([{ _id: imported._id, revision: 'original' }, other]);
+			expect(view(moved, world, matches).transfer).toEqual({
+				kind: 'loaded',
+				candidates: [other],
+				link: other._id
+			});
 		});
 
 		test('gives nothing to save while the sides load', () => {
 			expect(payloadOf(toSavings, world, loading)).toEqual({ kind: 'waiting' });
 		});
 
-		test('links the first side found unless a new side is chosen', () => {
-			const found = loaded([pending, other]);
+		test('requires a successful current lookup before creating or linking a side', () => {
+			expect(payloadOf(toSavings, world, failed)).toEqual({ kind: 'waiting' });
+			expect(payloadOf(toSavings, world, { kind: 'loaded', data: [pending], stale: true })).toEqual(
+				{ kind: 'waiting' }
+			);
+			const empty = payloadOf(toSavings, world);
+			expect(empty.kind).toBe('ready');
+			expect(empty.kind === 'ready' && empty.fields).not.toHaveProperty('transferTransactionId');
+			expect(payloadOf(toSavings, world, loaded([pending]))).toMatchObject({
+				fields: { transferTransactionId: pending._id, expectedCandidateRevision: pending.revision }
+			});
+		});
 
-			expect(view(toSavings, world, found).link).toBe(pending._id);
-			expect(payloadOf(toSavings, world, found)).toMatchObject({
-				fields: { transferTransactionId: pending._id }
+		test('requires a choice among several matches and never substitutes a different match', () => {
+			const found = loaded([pending, other]);
+			expect(payloadOf(toSavings, world, found)).toEqual({ kind: 'waiting' });
+			expect(payloadOf(chooseLink(toSavings, pending._id), world, found)).toMatchObject({
+				fields: { transferTransactionId: pending._id, expectedCandidateRevision: pending.revision }
 			});
+			expect(payloadOf(chooseLink(toSavings, other._id), world, loaded([pending]))).toEqual({
+				kind: 'waiting'
+			});
+			const changedDate = { ...chooseLink(toSavings, NEW_SIDE), date: '2026-10-31' };
+			expect(payloadOf(changedDate, world, found)).toEqual({ kind: 'waiting' });
 			expect(payloadOf(chooseLink(toSavings, other._id), world, found)).toMatchObject({
-				fields: { transferTransactionId: other._id }
+				fields: { transferTransactionId: other._id, expectedCandidateRevision: other.revision }
 			});
-			const fresh = payloadOf(chooseLink(toSavings, NEW_SIDE), world, found);
+			const newSide = chooseLink(toSavings, NEW_SIDE);
+			const fresh = payloadOf(choose(newSide, optionOf(toSavings.choice), world), world, found);
+			expect(fresh.kind).toBe('ready');
 			expect(fresh.kind === 'ready' && 'transferTransactionId' in fresh.fields).toBe(false);
 		});
 	});
@@ -567,6 +716,18 @@ describe('the Transaction around the Category', () => {
 			changes: { accountId: '' },
 			message: 'Pick an Account.',
 			field: 'account'
+		},
+		{
+			problem: 'a blank date',
+			changes: { date: '' },
+			message: 'Enter a real date.',
+			field: 'date'
+		},
+		{
+			problem: 'an impossible date',
+			changes: { date: '2026-02-29' },
+			message: 'Enter a real date.',
+			field: 'date'
 		},
 		{
 			problem: 'an amount that is not money',

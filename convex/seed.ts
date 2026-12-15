@@ -140,7 +140,11 @@ export const run = internalMutation({
 				);
 			}
 		};
-		for (let day = new Date(cutover); localIsoDate(day) <= today; day.setDate(day.getDate() + 1)) {
+		for (
+			const day = new Date(cutover);
+			localIsoDate(day) <= today;
+			day.setDate(day.getDate() + 1)
+		) {
 			await writeBillsPaychecksAndSpendingOn(day);
 		}
 		const diningOutActivityEvenOnTheFirstOfTheMonth = -28_50;

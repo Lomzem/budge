@@ -32,9 +32,9 @@
 					aria-controls={expanded ? listId : undefined}
 					onclick={() => (expanded = !expanded)}
 				>
-					<span
-						>Upcoming <span class="font-normal text-muted-foreground">{upcoming.length}</span></span
-					>
+					<span>
+						Upcoming <span class="font-normal text-muted-foreground">{upcoming.length}</span>
+					</span>
 					<ChevronDownIcon class={['size-4', expanded && 'rotate-180']} aria-hidden="true" />
 				</button>
 			{:else}
@@ -62,18 +62,23 @@
 								<time
 									datetime={row.dueDate}
 									class="w-14 shrink-0 whitespace-nowrap text-muted-foreground tabular-nums"
-									>{formatDate(row.dueDate, 'day')}</time
 								>
+									{formatDate(row.dueDate, 'day')}
+								</time>
 								<span class="min-w-0 flex-1">
 									<span class="block break-words underline underline-offset-4">{row.name}</span>
-									{#if short}<span class="block text-xs text-warning">Not funded</span>{/if}
+									{#if row.overdue}<span class="block text-xs text-warning">
+											Overdue
+										</span>{:else if short}<span class="block text-xs text-warning">
+											Not funded
+										</span>{/if}
 									{#if hidden.some((category) => category.id === row.id)}
 										<span class="block text-xs text-muted-foreground">Hidden</span>
 									{/if}
 								</span>
-								<span class="shrink-0 text-right tabular-nums"
-									><span class="sr-only">Target </span>{formatCents(row.amount)}</span
-								>
+								<span class="shrink-0 text-right tabular-nums">
+									<span class="sr-only">Target </span>{formatCents(row.amount)}
+								</span>
 							</button>
 						</li>
 					{/each}

@@ -18,9 +18,7 @@ export const creditCards = {
 				async () => {
 					await openBudget(page);
 					await expect(nameButton).toBeVisible();
-					await expect(
-						group.getByText('$612.48 of card debt not yet covered').filter({ visible: true })
-					).toBeVisible();
+					await expect(group.getByText('Unfunded debt').filter({ visible: true })).toBeVisible();
 					return await readyToAssign();
 				}
 			);
@@ -43,12 +41,36 @@ export const creditCards = {
 					);
 					await expect(fromInspector).toHaveCount(0);
 					await expect(fromTable).toHaveCount(0);
-					await expect(page.getByText('of card debt not yet covered')).toHaveCount(0);
+					await expect(page.getByText('Unfunded debt')).toHaveCount(0);
 					await expect(inspector).toBeFocused();
 					await expect.poll(readyToAssign).toBe(before - seededCardsStartingDebt);
 					await reloadOnceSaved(page);
 					await expect.poll(readyToAssign).toBe(before - seededCardsStartingDebt);
-					await expect(page.getByText('of card debt not yet covered')).toHaveCount(0);
+					await expect(page.getByText('Unfunded debt')).toHaveCount(0);
+				}
+			);
+
+			await step(
+				'a funded payment still shows its waiting amount and opens the hidden shortfall on a phone',
+				async () => {
+					await page.getByRole('button', { name: 'Row actions for Dining Out' }).click();
+					await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
+					const show = page.getByRole('button', { name: 'Show Dining Out' });
+					await expect(show).toBeVisible();
+					await expect(group.getByRole('button', { name: /Waiting on Dining Out/ })).toBeVisible();
+					await page.setViewportSize({ width: 320, height: 640 });
+					await expect(group.getByText(/^Waiting \$[\d,]+\.\d{2}$/)).toBeVisible();
+					await nameButton.click();
+					const dialog = page.getByRole('dialog', { name: 'Card', exact: true });
+					await dialog.getByRole('button', { name: /Waiting on Dining Out/ }).click();
+					const dining = page.getByRole('dialog', { name: 'Dining Out' });
+					await expect(dining.getByRole('region', { name: 'Dining Out' })).toBeFocused();
+					await expect(dining).toContainText('Hidden');
+					await expect(
+						dining.getByRole('button', { name: 'Cover from another Category' })
+					).toBeVisible();
+					await dining.getByRole('button', { name: 'Close Dining Out' }).click();
+					await expect(show).toBeVisible();
 				}
 			);
 		}

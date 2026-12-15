@@ -1,7 +1,7 @@
 import type { Doc, Id } from '../_generated/dataModel';
 import type { QueryCtx } from '../_generated/server';
 import { lastCategoryOf } from './payees';
-import { bankRowsIn, payeeNameOf, splitLinesOf } from './transactions';
+import { bankRowsIn, payeeNameOf, splitLinesOf, transferRevisionOf } from './transactions';
 
 export async function toRow(ctx: QueryCtx, transaction: Doc<'transactions'>) {
 	const { bankRows, moreBankRows } = await bankRowsShown(ctx, transaction._id);
@@ -40,7 +40,7 @@ export async function toRow(ctx: QueryCtx, transaction: Doc<'transactions'>) {
 			amount: bankRow.amount
 		})),
 		moreBankRows,
-		transfer: await transferOf(ctx, transaction),
+		transfer: await transferOf(ctx, transaction, moreBankRows ? undefined : bankRows),
 		splits: await splitsOf(ctx, transaction)
 	};
 }
@@ -57,12 +57,21 @@ async function splitsOf(ctx: QueryCtx, transaction: Doc<'transactions'>) {
 	);
 }
 
-async function transferOf(ctx: QueryCtx, transaction: Doc<'transactions'>) {
+async function transferOf(
+	ctx: QueryCtx,
+	transaction: Doc<'transactions'>,
+	bankRows: readonly Doc<'imports'>[] | undefined
+) {
 	if (transaction.transferTransactionId === undefined) return null;
 	const counterpart = await ctx.db.get('transactions', transaction.transferTransactionId);
 	if (counterpart === null) return null;
 	const account = await ctx.db.get('accounts', counterpart.accountId);
-	return { accountId: counterpart.accountId, accountName: account?.name ?? '' };
+	return {
+		pairRevision: await transferRevisionOf(ctx, transaction, counterpart, bankRows),
+		transactionId: counterpart._id,
+		accountId: counterpart.accountId,
+		accountName: account?.name ?? ''
+	};
 }
 
 const BANK_ROWS_SHOWN = 10;

@@ -38,12 +38,24 @@ export const clearedBalance = query({
 });
 
 export const reconcile = mutation({
-	args: { accountId: v.id('accounts'), balance: v.number(), date: v.string() },
+	args: {
+		accountId: v.id('accounts'),
+		balance: v.number(),
+		date: v.string(),
+		expectedClearedBalance: v.optional(v.number())
+	},
 	returns: v.number(),
-	handler: async (ctx, { accountId, balance, date }) => {
+	handler: async (ctx, { accountId, balance, date, expectedClearedBalance }) => {
 		await requireOwner(ctx);
 		await requireAccount(ctx, accountId);
-		const adjustment = requireCents(balance) - (await clearedBalanceOf(ctx, accountId));
+		const clearedBalance = await clearedBalanceOf(ctx, accountId);
+		if (expectedClearedBalance !== undefined && clearedBalance !== expectedClearedBalance) {
+			throw publicError(
+				'INVALID_INPUT',
+				'Cleared balance changed. Review the adjustment and try again.'
+			);
+		}
+		const adjustment = requireCents(balance) - clearedBalance;
 		const fields = await transactionFields(ctx, {
 			accountId,
 			date,

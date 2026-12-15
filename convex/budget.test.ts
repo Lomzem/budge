@@ -1,4 +1,4 @@
-import { assert, describe, expect, test } from 'vitest';
+import { assert, describe, expect, test, vi } from 'vitest';
 
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
@@ -246,6 +246,115 @@ describe('Cover', () => {
 });
 
 describe('Targets', () => {
+	test('group funding rechecks the preview and cash before funding all visible targets together', async () => {
+		const b = await budgetWithCategories();
+		const month = '2026-10';
+		const target = (categoryId: Id<'categories'>, amount: number) =>
+			b.owner.mutation(api.categories.setTarget, {
+				categoryId,
+				target: { kind: 'monthly', mode: 'setAside', amount }
+			});
+		await target(b.groceries, 50000);
+		await target(b.rent, 300000);
+		await b.assign(month, b.groceries, 10000);
+		const fund = (
+			expectedTotalCents: number,
+			expectedTargets?: { categoryId: Id<'categories'>; needed: number }[]
+		) =>
+			b.owner.mutation(api.budget.fundTargets, {
+				month,
+				groupId: b.everyday,
+				expectedTotalCents,
+				...(expectedTargets === undefined ? {} : { expectedTargets })
+			});
+		expect(await publicErrorCode(fund(340000))).toBe('INVALID_INPUT');
+		await target(b.rent, 100000);
+		expect(await publicErrorCode(fund(340000))).toBe('INVALID_INPUT');
+		expect((await b.view(month)).readyToAssign.amount).toBe(290000);
+		const hidden = await b.owner.mutation(api.categories.create, {
+			groupId: b.everyday,
+			name: 'Hidden'
+		});
+		await target(hidden, 50000);
+		await b.owner.mutation(api.categories.setHidden, { categoryId: hidden, hidden: true });
+		const rent = { categoryId: b.rent, needed: 100_000 };
+		const groceries = { categoryId: b.groceries, needed: 40_000 };
+		expect(
+			await publicErrorCode(
+				fund(140_000, [
+					{ ...groceries, needed: 50_000 },
+					{ ...rent, needed: 90_000 }
+				])
+			)
+		).toBe('INVALID_INPUT');
+		expect(await publicErrorCode(fund(140_000, [{ ...groceries, categoryId: hidden }, rent]))).toBe(
+			'INVALID_INPUT'
+		);
+		expect((await b.view(month)).groups[0]?.categories).toMatchObject([
+			{ assigned: 10_000 },
+			{ assigned: 0 }
+		]);
+		expect(await fund(140_000, [rent, groceries])).toBe(140_000);
+		expect(await b.owner.mutation(api.budget.fundTargets, { month, groupId: b.everyday })).toBe(0);
+		expect(await b.view(month)).toMatchObject({
+			readyToAssign: { amount: 150000 },
+			groups: [{ categories: [{ assigned: 50000 }, { assigned: 100000 }] }],
+			hidden: [{ assigned: 0 }]
+		});
+	});
+
+	test('group funding excludes tomorrow’s income on the preview’s local date', async ({
+		onTestFinished
+	}) => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date('2026-10-16T01:00:00Z'));
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		const b = await budgetWithCategories();
+		await b.spend('2026-10-16', 50_000, b.readyToAssignId);
+		await b.owner.mutation(api.categories.setTarget, {
+			categoryId: b.rent,
+			target: { kind: 'byDate', amount: 350_000, firstDate: '2026-09-03' }
+		});
+		const month = '2026-10';
+		const fund = (today: string) =>
+			b.owner.mutation(api.budget.fundTargets, {
+				month,
+				groupId: b.everyday,
+				today,
+				expectedTotalCents: 350_000
+			});
+		expect(await publicErrorCode(fund('2026-10-15'))).toBe('INVALID_INPUT');
+		expect((await b.view(month)).upcoming).toMatchObject([
+			{ id: b.rent, overdue: true, dueDate: '2026-09-03' }
+		]);
+		expect(await fund('2026-10-16')).toBe(350_000);
+		expect((await b.view(month, '2026-10-16')).upcoming).toEqual([]);
+	});
+
+	test('refuses an over-limit group without funding the first 100 targets', async () => {
+		const b = await budgetWithCategories();
+		const month = '2026-10';
+		await b.t.run(async (ctx) => {
+			for (let i = 0; i < 101; i++) {
+				await ctx.db.insert('categories', {
+					name: 'Target ' + String(i),
+					position: i + 2,
+					groupId: b.everyday,
+					kind: 'normal',
+					target: { kind: 'monthly', mode: 'setAside', amount: 100 }
+				});
+			}
+		});
+		expect(
+			await publicErrorCode(
+				b.owner.mutation(api.budget.fundTargets, { month, groupId: b.everyday })
+			)
+		).toBe('INVALID_INPUT');
+		expect((await b.view(month)).readyToAssign.amount).toBe(300_000);
+	});
+
 	test('"Assign $X" assigns what the Target still needs, so it reads Funded', async () => {
 		const b = await budgetWithCategories();
 		await b.assign('2026-09', b.groceries, 15_000);

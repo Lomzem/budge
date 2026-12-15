@@ -1,9 +1,49 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
+import { claimE2EPorts } from './e2e-ports';
 import { portInUse } from './processes';
+
+function portDirectory() {
+	const dir = mkdtempSync(join(tmpdir(), 'budge-ports-'));
+	onTestFinished(() => {
+		rmSync(dir, { recursive: true, force: true });
+	});
+	return dir;
+}
+
+test.each(['locked', 'excluded'])('workers avoid unbound ports that are %s', async (state) => {
+	const dir = portDirectory();
+	const first = await claimE2EPorts(dir);
+	const primary = Object.values(first.ports);
+	if (state === 'locked') onTestFinished(first.release);
+	else first.release();
+	const second = await claimE2EPorts(dir, state === 'excluded' ? primary : []);
+	onTestFinished(second.release);
+	expect(new Set([...primary, ...Object.values(second.ports)]).size).toBe(6);
+});
+
+test('workers skip a port that cannot bind even when both loopback probes fail', async () => {
+	const dir = portDirectory();
+	const initial = await claimE2EPorts(dir);
+	const port = initial.ports.site;
+	initial.release();
+	const held = createServer();
+	await new Promise<void>((resolve, reject) => {
+		held.once('error', reject);
+		held.listen(port, '127.0.0.2', resolve);
+	});
+	onTestFinished(() => {
+		held.close();
+	});
+	expect(await portInUse(port)).toBe(false);
+	const next = await claimE2EPorts(dir);
+	onTestFinished(next.release);
+	expect(Object.values(next.ports)).not.toContain(port);
+});
 
 function launch() {
 	const cwd = mkdtempSync(join(tmpdir(), 'budge-ports-'));
@@ -31,6 +71,11 @@ test('concurrent E2E runs bind distinct frontend and backend ports and release o
 	try {
 		const [a, b] = await Promise.all([first.ready, second.ready]);
 		expect(new Set([...a, ...b]).size).toBe(6);
+		const firstOutbound =
+			process.platform === 'linux'
+				? Number.parseInt(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8'), 10)
+				: 49152;
+		for (const port of [...a, ...b]) expect(port).toBeLessThan(firstOutbound);
 		expect(await Promise.all([...a, ...b].map(portInUse))).toEqual(Array(6).fill(true));
 		first.child.stdin.end('stop');
 		expect(await first.exited).toBe(0);

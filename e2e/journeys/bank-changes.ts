@@ -108,7 +108,7 @@ export const bankChanges = {
 
 			await step('the changed garden-center row keeps my $40.00 from its row', async () => {
 				const garden = rowOf(page, 'SAMPLE GARDEN CENTER 7720');
-				await expect(garden).toContainText('Bank changed this');
+				await expect(garden).toContainText('Bank changed this amount to −$44.75 (−$4.75)');
 				await expect(
 					garden.getByRole('button', {
 						name: /^Use the bank's −\$44\.75: SAMPLE GARDEN CENTER 7720, /

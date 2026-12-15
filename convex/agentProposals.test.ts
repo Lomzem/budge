@@ -9,6 +9,7 @@ import {
 	agentPostText,
 	modules,
 	newBackend,
+	reviewedTransfer,
 	startBudget,
 	useAgentKey,
 	useOwnerEnv,
@@ -1262,6 +1263,13 @@ describe('linking imported Transactions as a Transfer', () => {
 			...backend,
 			fromChecking,
 			intoCard,
+			linkedCard: async () => {
+				const { page } = await owner.query(api.transactions.list, {
+					accountId: accounts.Checking,
+					paginationOpts: { numItems: 50, cursor: null }
+				});
+				return reviewedTransfer(page.find((row) => row._id === fromChecking));
+			},
 			firstSide: { transactionId: fromChecking, revision: checkingRow.revision },
 			secondSide: { transactionId: intoCard, revision: cardRow.revision }
 		};
@@ -1569,13 +1577,15 @@ describe('linking imported Transactions as a Transfer', () => {
 	);
 
 	test('replays a transfer proposal by id without re-linking after an owner edit', async () => {
-		const { t, owner, categories, fromChecking, firstSide, secondSide } = await cardPaymentSetup();
+		const { t, owner, categories, fromChecking, linkedCard, firstSide, secondSide } =
+			await cardPaymentSetup();
 		const proposal = {
 			id: 'transfer-replay',
 			transfers: [{ first: firstSide, second: secondSide }]
 		};
 		const firstResult = await apply(t, proposal);
 		await owner.mutation(api.transactions.categorize, {
+			replaceTransfer: await linkedCard(),
 			transactionId: fromChecking,
 			choice: { kind: 'category', categoryId: categories.Groceries }
 		});
@@ -1774,9 +1784,10 @@ describe('linking imported Transactions as a Transfer', () => {
 	test.each<[string, (setup: CardSetup) => Promise<unknown>, { approvedBeforeApply: boolean }]>([
 		[
 			'edits the memo',
-			({ owner, accounts, fromChecking, intoCard }) =>
+			async ({ owner, accounts, fromChecking, intoCard, linkedCard }) =>
 				owner.mutation(api.transactions.update, {
 					transactionId: fromChecking,
+					expectedTransfer: { ...(await linkedCard()), intent: 'keep' },
 					accountId: accounts.Checking,
 					date: '2026-08-20',
 					amount: -25_000,
@@ -1795,9 +1806,10 @@ describe('linking imported Transactions as a Transfer', () => {
 		],
 		[
 			'changes the date',
-			({ owner, accounts, fromChecking, intoCard }) =>
+			async ({ owner, accounts, fromChecking, intoCard, linkedCard }) =>
 				owner.mutation(api.transactions.update, {
 					transactionId: fromChecking,
+					expectedTransfer: { ...(await linkedCard()), intent: 'keep' },
 					accountId: accounts.Checking,
 					date: '2026-08-22',
 					amount: -25_000,
@@ -1810,8 +1822,9 @@ describe('linking imported Transactions as a Transfer', () => {
 		],
 		[
 			'recategorizes the Transfer',
-			({ owner, categories, fromChecking }) =>
+			async ({ owner, categories, fromChecking, linkedCard }) =>
 				owner.mutation(api.transactions.categorize, {
+					replaceTransfer: await linkedCard(),
 					transactionId: fromChecking,
 					choice: { kind: 'category', categoryId: categories.Groceries }
 				}),

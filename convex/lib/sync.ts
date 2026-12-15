@@ -83,6 +83,8 @@ export const applyResult = v.union(
 		added: v.number(),
 		matched: v.number(),
 		held: v.number(),
+		updated: v.number(),
+		removed: v.number(),
 		accountsCheckRequestedAt: v.union(v.number(), v.null())
 	})
 );
@@ -211,14 +213,27 @@ export class SyncStore extends Context.Service<SyncStore, SyncStoreShape>()('bud
 	}
 }
 
+export const syncedResult = v.object({
+	kind: v.literal('synced'),
+	added: v.number(),
+	matched: v.number(),
+	held: v.number(),
+	updated: v.optional(v.number()),
+	removed: v.optional(v.number()),
+	hasMore: v.optional(v.literal(true)),
+	refresh: v.optional(v.union(v.literal('requested'), v.literal('failed')))
+});
+
 export type SyncOutcome =
-	| { kind: 'synced'; added: number; matched: number; held: number }
+	| Infer<typeof syncedResult>
 	| { kind: 'busy' }
 	| { kind: 'noToken' }
 	| { kind: 'paused' }
 	| { kind: 'missing' };
 
 export type SyncError = PlaidError | TokenCipherError;
+
+const initialTotals = { added: 0, matched: 0, held: 0, updated: 0, removed: 0, hasMore: false };
 
 export const syncConnection = Effect.fnUntraced(function* (
 	connectionId: Id<'bankConnections'>,
@@ -253,7 +268,7 @@ export const syncConnection = Effect.fnUntraced(function* (
 		const accessToken = yield* cipher.decrypt(taken.encryptedToken, taken.itemId);
 		let committed = taken.cursor;
 		let accountsCheckRequestedAt = taken.accountsCheckRequestedAt;
-		const totals = { added: 0, matched: 0, held: 0 };
+		const totals = { ...initialTotals };
 		for (let batch = 1; ; batch++) {
 			let from = committed;
 			let fetched: Batch;
@@ -291,6 +306,9 @@ export const syncConnection = Effect.fnUntraced(function* (
 			totals.added += applied.added;
 			totals.matched += applied.matched;
 			totals.held += applied.held;
+			totals.updated += applied.updated;
+			totals.removed += applied.removed;
+			totals.hasMore = fetched.hasMore;
 			accountsCheckRequestedAt = applied.accountsCheckRequestedAt;
 			committed = fetched.nextCursor;
 			if (applied.lease === null) break;
@@ -317,8 +335,8 @@ export const syncConnection = Effect.fnUntraced(function* (
 				)
 			);
 		}
-		if (refresh) yield* Effect.ignore(plaid.transactionsRefresh(accessToken));
-		return { kind: 'synced', ...totals } as const;
+		const request = refresh ? yield* Effect.result(plaid.transactionsRefresh(accessToken)) : null;
+		return syncSummary(totals, request);
 	});
 	return yield* run.pipe(
 		Effect.tapCause((cause) => {
@@ -333,6 +351,18 @@ export const syncConnection = Effect.fnUntraced(function* (
 		})
 	);
 });
+
+function syncSummary(
+	{ updated, removed, hasMore, ...counts }: typeof initialTotals,
+	request: Result.Result<void, PlaidError> | null
+): Infer<typeof syncedResult> {
+	const result: Infer<typeof syncedResult> = { kind: 'synced', ...counts };
+	if (updated > 0) result.updated = updated;
+	if (removed > 0) result.removed = removed;
+	if (hasMore) result.hasMore = true;
+	if (request !== null) result.refresh = Result.isSuccess(request) ? 'requested' : 'failed';
+	return result;
+}
 
 function namesOf({ externalId, name, mask, kind }: BankAccount) {
 	return {
@@ -365,7 +395,7 @@ export const suggestStartingBalance = Effect.fnUntraced(function* (
 	if (basis.kind !== 'synced') return basis;
 	const accessToken = yield* cipher.decrypt(basis.encryptedToken, basis.itemId);
 	const [account] = yield* plaid.accountsGet(accessToken, [basis.externalId]);
-	if (account === undefined || account.balance === null) return { kind: 'noBalance' } as const;
+	if (account?.balance == null) return { kind: 'noBalance' } as const;
 	return {
 		kind: 'suggested',
 		startingBalance: account.balance - basis.imported.total,

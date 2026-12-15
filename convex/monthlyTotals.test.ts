@@ -2,7 +2,9 @@ import { expect, test } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { startBudget, useOwnerEnv } from './test.helper';
+import type { QueryCtx } from './_generated/server';
+import { toRow } from './lib/transactionRows';
+import { publicErrorCode, reviewedTransfer, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
 
@@ -15,6 +17,28 @@ function replayableSeededRandom(seed: number) {
 	return {
 		int: (below: number) => Math.floor(next() * below),
 		pick: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T
+	};
+}
+
+async function editOf(ctx: QueryCtx, id: Id<'transactions'>) {
+	const transaction = await ctx.db.get('transactions', id);
+	if (!transaction) return {};
+	const row = await toRow(ctx, transaction);
+	const { accountId, date, transfer, splits } = row;
+	const memo = row.memo ?? '';
+	return {
+		expectedSplit: splits && {
+			accountId,
+			date,
+			memo,
+			payee: row.payeeName ?? '',
+			lines: splits.map(({ categoryId, amount, memo }) => ({
+				categoryId,
+				amount,
+				memo: memo ?? ''
+			}))
+		},
+		expectedTransfer: transfer && { ...reviewedTransfer(row), intent: 'replace' as const }
 	};
 }
 
@@ -95,9 +119,34 @@ test.each([1, 2, 3, 4, 5])(
 			if (action <= 1) {
 				live.push(await owner.mutation(api.transactions.create, entry()));
 			} else if (action === 2) {
+				const transactionId = rand.pick(live);
+				const change = entry();
+				const saved = await t.run((ctx) => editOf(ctx, transactionId));
+				let { expectedSplit } = saved;
+				if ('transferAccountId' in change && expectedSplit) {
+					expect(
+						await publicErrorCode(
+							owner.mutation(api.transactions.update, { transactionId, expectedSplit, ...change })
+						)
+					).toBe('INVALID_INPUT');
+					const { accountId, date, amount, payee, memo } = change;
+					await owner.mutation(api.transactions.update, {
+						transactionId,
+						expectedSplit,
+						accountId,
+						date,
+						amount,
+						payee,
+						memo
+					});
+					expectedSplit = undefined;
+				}
+				const { expectedTransfer } = saved;
 				await owner.mutation(api.transactions.update, {
-					transactionId: rand.pick(live),
-					...entry()
+					transactionId,
+					...change,
+					...(expectedSplit ? { expectedSplit } : {}),
+					...(expectedTransfer ? { expectedTransfer } : {})
 				});
 			} else {
 				const [transactionId] = live.splice(rand.int(live.length), 1);

@@ -14,6 +14,6 @@
 >
 	<ScrollAreaPrimitive.Thumb
 		data-slot="scroll-area-thumb"
-		class="relative flex-1 rounded-full bg-muted-foreground/40 hover:bg-muted-foreground/60"
+		class="relative flex-1 rounded-full bg-muted-foreground hover:bg-foreground"
 	/>
 </ScrollAreaPrimitive.Scrollbar>

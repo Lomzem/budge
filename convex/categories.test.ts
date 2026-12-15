@@ -1,8 +1,18 @@
+import { convexTest } from 'convex-test';
 import { assert, describe, expect, test } from 'vitest';
 
+import { addMonths } from '../src/lib/domain/dates';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
-import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
+import schema from './schema';
+import {
+	clerkIssuer,
+	modules,
+	ownerSubject,
+	publicErrorCode,
+	startBudget,
+	useOwnerEnv
+} from './test.helper';
 
 useOwnerEnv();
 
@@ -120,6 +130,67 @@ async function readTotals(b: Budget) {
 }
 
 describe('deleting a Category', () => {
+	test('previews exact counts through 250 and bounds reads for longer histories', async () => {
+		const t = convexTest({ schema, modules, transactionLimits: { documentsRead: 760 } });
+		const owner = t.withIdentity({ subject: ownerSubject, issuer: clerkIssuer });
+		const groupId = await owner.mutation(api.categories.createGroup, { name: 'Everyday' });
+		const categoryId = await owner.mutation(api.categories.create, { groupId, name: 'Dining' });
+		const other = await owner.mutation(api.categories.create, { groupId, name: 'Groceries' });
+		const accountId = await t.run((ctx) =>
+			ctx.db.insert('accounts', { name: 'Checking', kind: 'cash', position: 0 })
+		);
+		const preview = () => owner.query(api.categories.mergePreview, { categoryId });
+		const addHistory = (start: number, end: number) =>
+			t.run(async (ctx) => {
+				for (let i = start; i < end; i++) {
+					const month = addMonths('2026-08', i);
+					const date = `${month}-01`;
+					const entry = {
+						accountId,
+						date,
+						amount: -200,
+						cleared: 'uncleared',
+						approved: true
+					} as const;
+					await ctx.db.insert('transactions', { ...entry, categoryId });
+					const transactionId = await ctx.db.insert('transactions', { ...entry, split: true });
+					for (const id of [categoryId, other]) {
+						await ctx.db.insert('transactionSplits', {
+							transactionId,
+							categoryId: id,
+							amount: -100,
+							date
+						});
+					}
+					await ctx.db.insert('assignments', { month, categoryId, amount: 300 });
+				}
+			});
+
+		await addHistory(0, 250);
+		expect(await preview()).toEqual({
+			transactions: 250,
+			splitLines: 250,
+			assignedMonths: 250,
+			removesTarget: false
+		});
+		await addHistory(250, 251);
+		const overLimit = {
+			transactions: { moreThan: 250 },
+			splitLines: { moreThan: 250 },
+			assignedMonths: { moreThan: 250 },
+			removesTarget: false
+		};
+		expect(await preview()).toEqual(overLimit);
+		await addHistory(251, 260);
+		expect(await preview()).toEqual(overLimit);
+		expect(await owner.query(api.categories.mergePreview, { categoryId: other })).toEqual({
+			transactions: 0,
+			splitLines: { moreThan: 250 },
+			assignedMonths: 0,
+			removesTarget: false
+		});
+	});
+
 	test('leaves every month as if its history had been in the destination all along', async () => {
 		const deleted = await budgetWithGroceries();
 		const dining = await deleted.owner.mutation(api.categories.create, {
@@ -127,6 +198,16 @@ describe('deleting a Category', () => {
 			name: 'Dining Out'
 		});
 		await enterHistory(deleted, dining);
+		await deleted.owner.mutation(api.categories.setTarget, {
+			categoryId: dining,
+			target: { kind: 'monthly', mode: 'refill', amount: 10_000 }
+		});
+		expect(await deleted.owner.query(api.categories.mergePreview, { categoryId: dining })).toEqual({
+			transactions: 4,
+			splitLines: 1,
+			assignedMonths: 4,
+			removesTarget: true
+		});
 		await deleted.owner.mutation(api.categories.remove, {
 			categoryId: dining,
 			destinationId: deleted.groceries
@@ -305,6 +386,7 @@ test('Budge manages Ready to Assign and its group, so the owner cannot change th
 	});
 	const rta = b.readyToAssignId;
 	const attempts = [
+		b.owner.query(api.categories.mergePreview, { categoryId: rta }),
 		b.owner.mutation(api.categories.rename, { categoryId: rta, name: 'Mine' }),
 		b.owner.mutation(api.categories.move, { categoryId: rta, groupId: b.everyday, index: 0 }),
 		b.owner.mutation(api.categories.move, {

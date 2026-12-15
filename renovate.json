@@ -39,7 +39,7 @@
 			"allowedVersions": "<7"
 		},
 		{
-			"description": "typescript-eslint, svelte-check, and SvelteKit 2 support TypeScript up to 6.0. The Convex typecheck uses @effect/tsgo's own TypeScript 7.",
+			"description": "svelte-check and SvelteKit 2 support TypeScript up to 6.0. The Convex typecheck uses @effect/tsgo's own TypeScript 7.",
 			"matchPackageNames": ["typescript"],
 			"allowedVersions": "<6.1"
 		}

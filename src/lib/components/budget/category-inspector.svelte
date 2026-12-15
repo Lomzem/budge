@@ -22,9 +22,10 @@
 	import { formatCents, parseCents } from '$lib/domain/money';
 	import type { FocusDestination } from '$lib/focusReturn';
 
+	import ActivityLink from './activity-link.svelte';
 	import AssignNeededButton from './assign-needed-button.svelte';
 	import AssignedInput from './assigned-input.svelte';
-	import { availableStatus, describeTarget, paymentNotes } from './status';
+	import { availableStatus, describeTarget } from './status';
 	import TargetBar from './target-bar.svelte';
 	import TargetDialog from './target-dialog.svelte';
 
@@ -39,6 +40,7 @@
 		readyToAssign,
 		steps,
 		onstep,
+		onwaiting,
 		onclose,
 		focusAfterRemoval
 	}: {
@@ -52,6 +54,7 @@
 		readyToAssign?: number | undefined;
 
 		steps?: { previous: Step; next: Step } | undefined;
+		onwaiting: (id: Id<'categories'>) => void;
 		onstep?: (id: Id<'categories'>) => void;
 		onclose: () => void;
 
@@ -65,7 +68,9 @@
 
 	const actions = new CategoryActions();
 
-	let direction: 'intoThis' | 'outOfThis' = $state('intoThis');
+	let moveOpen = $state(false);
+	let mode = $state<'intoThis' | 'outOfThis' | 'cover'>('intoThis');
+	let submitButton = $state<HTMLElement | null>(null);
 	let otherId = $state('');
 	let donorPicker: { openPicker: () => void } | undefined = $state();
 	let amount = $state('');
@@ -112,32 +117,36 @@
 			}
 		})
 	);
-	const otherLabel = $derived(direction === 'intoThis' ? 'From' : 'To');
+	const outgoing = $derived(mode === 'outOfThis');
+	const otherLabel = $derived(outgoing ? 'To' : 'From');
+	const other = $derived(others.flatMap((group) => group.categories).find((c) => c.id === otherId));
+	const source = $derived(outgoing ? category : other);
+	const destination = $derived(outgoing ? other : category);
+	const cents = $derived(parseCents(amount));
+	const projected = $derived(cents !== undefined && cents > 0 ? cents : 0);
+	const readyAfterCover = $derived(view.readyToAssign.amount + category.available);
 
 	const breakdown = $derived([
-		{ label: 'Left over from last month', cents: category.priorAvailable, assigned: false },
+		{ label: 'Carried forward', cents: category.priorAvailable, assigned: false },
 		{ label: 'Assigned this month', cents: category.assigned, assigned: true },
 		{ label: 'Activity', cents: category.activity, assigned: false }
 	]);
 
-	function findOther(id: string) {
-		return others.flatMap((group) => group.categories).find((c) => c.id === id);
-	}
-
 	const moveDirty = $derived(otherId !== '' || amount !== '' || moveError !== '');
 
 	function clearMove() {
+		if (mode === 'cover') mode = 'intoThis';
 		otherId = '';
 		amount = '';
 		moveError = '';
 		moveInvalid = null;
-		document.getElementById('move-category')?.focus();
+		section?.querySelector<HTMLElement>('#move-category')?.focus();
 	}
 
 	function refuseMove(control: 'move-category' | 'move-amount', message: string) {
 		moveInvalid = control;
 		moveError = message;
-		document.getElementById(control)?.focus();
+		section?.querySelector<HTMLElement>(`#${control}`)?.focus();
 	}
 
 	async function move(event: SubmitEvent) {
@@ -145,8 +154,7 @@
 		moveError = '';
 		moveInvalid = null;
 		done = '';
-		const other = findOther(otherId);
-		const cents = parseCents(amount);
+		if (moving || covering) return;
 		if (other === undefined) {
 			refuseMove('move-category', 'Pick a Category.');
 			return;
@@ -155,10 +163,9 @@
 			refuseMove('move-amount', 'Enter an amount above zero, such as 25.00.');
 			return;
 		}
-		const self = { id: openedForId, name: category.name };
 		const sent = {
-			from: direction === 'outOfThis' ? self : other,
-			to: direction === 'outOfThis' ? other : self,
+			from: outgoing ? category : other,
+			to: outgoing ? other : category,
 			cents,
 			amount
 		};
@@ -166,14 +173,27 @@
 		const moved = await attempt(() => budget.moveMoney(sent.from.id, sent.to.id, sent.cents));
 		moving = false;
 		if (moved.ok) {
-			if (amount === sent.amount) amount = '';
+			if (amount === sent.amount) {
+				amount = '';
+				if (mode === 'cover') {
+					moveOpen = false;
+					mode = 'intoThis';
+					otherId = '';
+					focusAfterSave();
+				}
+			}
 			done = `Moved ${formatCents(sent.cents)} from ${sent.from.name} to ${sent.to.name}.`;
 		} else moveError = moved.error?.message ?? "Budge couldn't move the money. Try again.";
 	}
 
+	function focusAfterSave() {
+		if (document.activeElement === document.body || document.activeElement === submitButton)
+			section?.focus({ preventScroll: true });
+	}
+
 	function announceAssigned(cents: number) {
 		done = `Assigned ${formatCents(cents)} to ${category.name} from Ready to Assign.`;
-		section?.focus({ preventScroll: true });
+		focusAfterSave();
 	}
 
 	async function cover() {
@@ -188,23 +208,26 @@
 			return;
 		}
 		done = `Covered ${formatCents(covered.value)} for ${name} from Ready to Assign.`;
-		section?.focus({ preventScroll: true });
+		focusAfterSave();
 	}
 
 	async function coverFromCategory() {
-		direction = 'intoThis';
+		moveOpen = true;
+		mode = 'cover';
+		otherId = '';
+		done = '';
 		amount = formatCents(-category.available);
 		moveError = '';
 		moveInvalid = null;
 		await tick();
-		const picker = document.getElementById('move-category');
+		const picker = section?.querySelector<HTMLElement>('#move-category');
 		picker?.scrollIntoView({ block: 'nearest' });
 		picker?.focus();
 		donorPicker?.openPicker();
 	}
 
 	function swap() {
-		direction = direction === 'intoThis' ? 'outOfThis' : 'intoThis';
+		mode = outgoing ? 'intoThis' : 'outOfThis';
 	}
 
 	function editTarget() {
@@ -225,7 +248,7 @@
 	id="category-inspector"
 	aria-label={category.name}
 	tabindex="-1"
-	class="flex flex-col gap-4 outline-none"
+	class="flex min-w-0 flex-col gap-3 outline-none sm:gap-4"
 	onkeydown={keydown}
 >
 	<div
@@ -247,8 +270,9 @@
 			{#snippet children(name: string)}
 				<h2 class="min-w-0 flex-1 text-lg font-bold break-words">
 					{name}
-					{#if hidden}<span class="block text-xs font-normal text-muted-foreground">Hidden</span
-						>{/if}
+					{#if hidden}<span class="block text-xs font-normal text-muted-foreground">
+							Hidden
+						</span>{/if}
 				</h2>
 			{/snippet}
 		</InlineName>
@@ -296,15 +320,18 @@
 		>
 			<span class="whitespace-nowrap">
 				Ready to Assign
-				{#if budget.hasRefusedAssignmentEdits}<span class="block text-xs">Last saved totals</span
-					>{/if}
+				{#if budget.hasRefusedAssignmentEdits}<span class="block text-xs">
+						Last saved totals
+					</span>{/if}
 			</span>
 			<span
 				class={[
 					'font-bold whitespace-nowrap tabular-nums',
 					readyToAssign < 0 ? 'text-destructive' : 'text-funded'
-				]}>{formatCents(readyToAssign)}</span
+				]}
 			>
+				{formatCents(readyToAssign)}
+			</span>
 		</p>
 	{/if}
 
@@ -313,7 +340,7 @@
 			{#if editAssigned && row.assigned}
 				<div class="flex items-center justify-between gap-4">
 					<dt class="min-w-0 text-muted-foreground">{row.label}</dt>
-					<dd>
+					<dd class="-mr-2 sm:-mr-3">
 						{#key view.month}
 							<AssignedInput
 								month={view.month}
@@ -325,9 +352,15 @@
 					</dd>
 				</div>
 			{:else}
-				<div class="flex justify-between gap-4">
+				<div class="flex items-center justify-between gap-4">
 					<dt class="min-w-0 text-muted-foreground">{row.label}</dt>
-					<dd class="whitespace-nowrap tabular-nums">{formatCents(row.cents)}</dd>
+					<dd class="whitespace-nowrap tabular-nums">
+						{#if row.label === 'Activity'}
+							<ActivityLink {category} month={view.month} />
+						{:else}
+							{formatCents(row.cents)}
+						{/if}
+					</dd>
 				</div>
 			{/if}
 		{/each}
@@ -366,38 +399,60 @@
 
 	{#if category.available < 0}
 		<div class="flex flex-col gap-1">
-			<Button size="wrap" disabled={covering} onclick={cover}>
+			{#if readyAfterCover < 0}
+				<p class="flex flex-wrap justify-between gap-x-2 text-sm text-destructive tabular-nums">
+					Ready to Assign after cover <span>{formatCents(readyAfterCover)}</span>
+				</p>
+			{/if}
+			<Button size="wrap" disabled={covering || moving} onclick={cover}>
 				Cover {formatCents(-category.available)} from Ready to Assign
 			</Button>
-			<Button size="wrap" variant="outline" onclick={() => void coverFromCategory()}>
+			<Button
+				size="wrap"
+				variant="outline"
+				disabled={covering || moving}
+				onclick={() => void coverFromCategory()}
+			>
 				Cover from another Category
 			</Button>
-			<p class="min-h-6 text-sm text-destructive">
-				{#if coverError}<span role="alert">{coverError}</span>{/if}
-			</p>
+			{#if coverError}<p role="alert" class="text-sm text-destructive">{coverError}</p>{/if}
 		</div>
 	{/if}
 
 	{#if category.payment}
-		<section aria-labelledby="payment-heading" class="flex flex-col gap-2">
-			<h3 id="payment-heading" class="text-sm font-medium">Card payment</h3>
-			{#each paymentNotes(category) as note (note)}
-				<p class="text-sm">{note}</p>
-			{/each}
-			{#if category.payment.uncovered > 0}
-				<AssignNeededButton
-					categoryId={openedForId}
-					needed={category.payment.uncovered}
-					onassigned={announceAssigned}
-				/>
-			{/if}
-		</section>
+		{#if category.payment.waitingOn.length > 0 || category.payment.uncovered > 0}
+			<section aria-labelledby="payment-heading" class="flex flex-col gap-2">
+				<h3 id="payment-heading" class="text-sm font-medium">Card payment</h3>
+				{#each category.payment.waitingOn as item (item.id)}
+					<button
+						type="button"
+						class="flex min-h-9 items-center justify-between gap-2 rounded-sm text-left text-sm text-warning active:bg-pressed pointer-coarse:min-h-11"
+						onclick={() => {
+							onwaiting(item.id);
+						}}
+					>
+						<span class="min-w-0 break-words underline underline-offset-4">
+							Waiting on {item.name}
+						</span>
+						<span class="tabular-nums">{formatCents(item.amount)}</span>
+					</button>
+				{/each}
+				{#if category.payment.uncovered > 0}
+					<p class="text-sm text-warning">Unfunded debt</p>
+					<AssignNeededButton
+						categoryId={openedForId}
+						needed={category.payment.uncovered}
+						onassigned={announceAssigned}
+					/>
+				{/if}
+			</section>
+		{/if}
 	{:else}
 		<section aria-labelledby="target-heading" class="flex flex-col gap-2">
 			<h3 id="target-heading" class="text-sm font-medium">Target</h3>
 			{#if category.target}
 				<p class="text-sm">{describeTarget(category.target)}</p>
-				<TargetBar progress={category.target.progress} label="{category.name} Target" />
+				<TargetBar target={category.target} name={category.name} />
 				{#if status?.text}
 					<p class={['text-sm', status.class]}>{status.text}</p>
 				{/if}
@@ -415,33 +470,41 @@
 		</section>
 	{/if}
 
-	<p role="status" class="sr-only">{done}</p>
+	<p role="status" class="text-sm font-medium break-words empty:hidden">{done}</p>
 
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-	<form
-		class="flex flex-col gap-3"
-		aria-labelledby="move-heading"
-		novalidate
-		onsubmit={move}
-		onkeydown={(event) => {
-			if (event.key !== 'Escape' || event.defaultPrevented || !moveDirty) return;
-			event.preventDefault();
-			clearMove();
+	<Button
+		variant="outline"
+		size="sm"
+		aria-expanded={moveOpen}
+		onclick={() => {
+			moveOpen = !moveOpen;
 		}}
 	>
-		<h3 id="move-heading" class="text-sm font-medium">Move money</h3>
-		{#snippet self(side: string)}
-			<div class="flex min-w-0 flex-col gap-2">
-				<span class="text-sm font-medium" id="move-{side}">{side}</span>
-				<p
-					aria-labelledby="move-{side}"
-					class="flex min-h-9 items-center rounded-md border border-dashed px-3 text-sm break-words"
-				>
-					{category.name}
-				</p>
-			</div>
-		{/snippet}
-		{#snippet other()}
+		Move money
+	</Button>
+	{#if moveOpen}
+		<form
+			class="flex flex-col gap-3"
+			aria-label={mode === 'cover' ? 'Cover from another Category' : 'Move money'}
+			novalidate
+			onsubmit={move}
+			onkeydown={(event) => {
+				if (event.key !== 'Escape' || event.defaultPrevented || !moveDirty) return;
+				event.preventDefault();
+				clearMove();
+			}}
+		>
+			{#if mode !== 'cover'}
+				<div class="flex flex-wrap items-center justify-between gap-x-1 text-sm">
+					<div class="flex min-w-0 flex-wrap gap-x-2">
+						<span class="text-muted-foreground" id="move-self">{outgoing ? 'From' : 'To'}</span>
+						<p aria-labelledby="move-self" class="min-w-0 break-words">{category.name}</p>
+					</div>
+					<Button variant="ghost" size="icon-sm" aria-label="Swap From and To" onclick={swap}>
+						<ArrowDownUpIcon aria-hidden="true" />
+					</Button>
+				</div>
+			{/if}
 			<div class="flex min-w-0 flex-col gap-2">
 				<Label for="move-category">{otherLabel}</Label>
 				<CategoryPicker
@@ -451,65 +514,92 @@
 					aria-invalid={moveInvalid === 'move-category' ? true : undefined}
 					aria-describedby={moveInvalid === 'move-category' ? 'move-error' : undefined}
 					bind:value={otherId}
+					wrap
+					shown={other?.name}
 					placeholder="Pick a Category"
 					onValueChange={() => {
 						if (moveInvalid === 'move-category') {
 							moveInvalid = null;
 							moveError = '';
 						}
-						void tick().then(() => document.getElementById('move-amount')?.focus());
+						void tick().then(() => {
+							if (mode === 'cover') submitButton?.focus();
+							else section?.querySelector<HTMLInputElement>('#move-amount')?.focus();
+						});
 					}}
 					choices={others.map((group) => ({
 						group: group.label,
 						choices: group.categories.map((other) => ({
 							value: other.id,
-							label: `${other.name} (${formatCents(other.available)})`
+							label: `${other.name}${other.payment ? ' payment reserve' : ''} (${formatCents(other.available)})`
 						}))
 					}))}
 				/>
 			</div>
-		{/snippet}
-		<div class="flex flex-col gap-1">
-			{#if direction === 'intoThis'}
-				{@render other()}
-			{:else}
-				{@render self('From')}
-			{/if}
-			<div class="flex justify-center">
-				<Button variant="ghost" size="sm" onclick={swap}>
-					<ArrowDownUpIcon aria-hidden="true" />
-					Swap From and To
-				</Button>
-			</div>
-			{#if direction === 'intoThis'}
-				{@render self('To')}
-			{:else}
-				{@render other()}
-			{/if}
-		</div>
-		<div class="flex flex-col gap-2">
-			<Label for="move-amount">Amount</Label>
-			<div class="flex gap-2">
-				<Input
-					id="move-amount"
-					bind:value={amount}
-					aria-invalid={moveInvalid === 'move-amount' ? true : undefined}
-					aria-describedby={moveInvalid === 'move-amount' ? 'move-error' : undefined}
-					inputmode="decimal"
-					placeholder="0.00"
-					autocomplete="off"
-					required
-				/>
-				<Button type="submit" variant="outline" disabled={moving}>Move</Button>
-				{#if moveDirty}
-					<Button type="button" variant="ghost" onclick={clearMove}>Clear</Button>
+			{#if source && destination}
+				<dl class="flex flex-col gap-1 text-sm tabular-nums">
+					{#each [source, destination] as balance (balance.id)}
+						{@const after = balance.available + (balance.id === source.id ? -projected : projected)}
+						<div class="flex flex-wrap justify-between gap-x-2">
+							<dt class="min-w-0 break-words">
+								{balance.name}{balance.payment ? ' payment reserve' : ''}
+							</dt>
+							<dd class="ml-auto flex flex-wrap justify-end gap-x-1">
+								<span class="sr-only">Available </span>{formatCents(balance.available)}
+								{#if projected && !moving}
+									<span aria-hidden="true">→</span>
+									<span class="sr-only">after </span>
+									<span class={after < 0 ? 'text-destructive' : ''}>{formatCents(after)}</span>
+								{/if}
+							</dd>
+						</div>
+					{/each}
+				</dl>
+				{#if !moving && projected && source.available < projected}
+					<p class="text-sm break-words text-destructive">
+						{source.name} deficit: {formatCents(projected - source.available)}
+					</p>
 				{/if}
+			{/if}
+			<div class="flex flex-col gap-2">
+				<Label for="move-amount">Amount</Label>
+				<div class="flex flex-wrap items-center gap-2">
+					<div class="min-w-24 flex-1 *:text-right *:tabular-nums">
+						<Input
+							id="move-amount"
+							bind:value={amount}
+							aria-invalid={moveInvalid === 'move-amount' ? true : undefined}
+							aria-describedby={moveInvalid === 'move-amount' ? 'move-error' : undefined}
+							inputmode="decimal"
+							placeholder="0.00"
+							autocomplete="off"
+							required
+						/>
+					</div>
+					<Button
+						type="submit"
+						variant={mode === 'cover' ? 'default' : 'outline'}
+						bind:ref={submitButton}
+						disabled={moving || covering}
+					>
+						{#if mode !== 'cover'}
+							Move
+						{:else if projected}
+							Cover {formatCents(projected)}
+						{:else}
+							Cover
+						{/if}
+					</Button>
+					{#if moveDirty}
+						<Button type="button" variant="ghost" onclick={clearMove}>Clear</Button>
+					{/if}
+				</div>
 			</div>
-		</div>
-		<p id="move-error" class="-mt-1 min-h-5 text-sm text-destructive">
-			{#if moveError}<span role="alert">{moveError}</span>{/if}
-		</p>
-	</form>
+			{#if moveError}<p role="alert" id="move-error" class="text-sm text-destructive">
+					{moveError}
+				</p>{/if}
+		</form>
+	{/if}
 </section>
 
 <DeleteCategoryDialog

@@ -4,11 +4,16 @@
 	import { resolve } from '$app/paths';
 	import { getAccounts, type Account } from '$lib/accounts.svelte';
 	import { attempt } from '$lib/attempt';
-	import { attentionOf, getBankConnections, type Feed } from '$lib/bankConnections.svelte';
+	import {
+		connectionsForAccount,
+		getBankConnections,
+		type Feed
+	} from '$lib/bankConnections.svelte';
 	import { labelOf } from '$lib/components/bank/held';
 	import ReconcileDialog from '$lib/components/accounts/reconcile-dialog.svelte';
 	import RenameAccountDialog from '$lib/components/accounts/rename-account-dialog.svelte';
 	import StartingBalanceDialog from '$lib/components/accounts/starting-balance-dialog.svelte';
+	import RegisterHeading from '$lib/components/transactions/register-heading.svelte';
 	import TransactionTable from '$lib/components/transactions/transaction-table.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
@@ -24,16 +29,8 @@
 	const accounts = getAccounts();
 	const account = $derived(accounts.find(params.accountId));
 	const bank = getBankConnections();
-	const feeder = $derived(
-		bank.all.find((connection) =>
-			connection.feeds.some((feed) => feed.accountId === params.accountId)
-		)
-	);
-	const feeds = $derived(
-		bank.all.flatMap((connection) =>
-			connection.feeds.filter((feed) => feed.accountId === params.accountId)
-		)
-	);
+	const feeders = $derived(connectionsForAccount(bank.all, params.accountId));
+	const feeds = $derived(feeders.flatMap((feeder) => feeder.feeds));
 	let renameOpen = $state(false);
 	let reconcileOpen = $state(false);
 	let moveError = $state('');
@@ -85,125 +82,135 @@
 </svelte:head>
 
 {#if account}
-	<div class="flex flex-col gap-3 sm:gap-4">
-		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-2 sm:gap-y-4">
-			<div class="flex w-full min-w-0 flex-col sm:w-auto sm:gap-1">
-				<div class="flex min-w-0 items-center gap-1 sm:-mr-2">
-					<h1
-						class="min-w-0 text-2xl font-bold tracking-tight break-words sm:truncate"
-						aria-describedby="account-kind"
-					>
-						{account.name}
-					</h1>
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger>
-							{#snippet child({ props })}
-								<Button
-									bind:ref={actionsButton}
-									variant="ghost"
-									size="icon"
-									aria-label="{account.name} actions"
-									{...props}
+	{#key account._id}
+		<TransactionTable accountId={account._id}>
+			{#snippet header(actions)}
+				<header class="flex flex-col gap-1">
+					<div class="flex flex-wrap items-start justify-between gap-x-3 sm:items-center">
+						<div class="flex w-full min-w-0 items-center justify-between gap-1 sm:w-auto">
+							<RegisterHeading {account} />
+							<DropdownMenu.Root>
+								<DropdownMenu.Trigger>
+									{#snippet child({ props })}
+										<Button
+											bind:ref={actionsButton}
+											variant="ghost"
+											size="icon-lg"
+											aria-label="{account.name} actions"
+											{...props}
+										>
+											<EllipsisIcon aria-hidden="true" />
+										</Button>
+									{/snippet}
+								</DropdownMenu.Trigger>
+								<DropdownMenu.Content
+									align="end"
+									collisionPadding={{ top: 8, left: 8, right: 8, bottom: 80 }}
 								>
-									<EllipsisIcon aria-hidden="true" />
-								</Button>
-							{/snippet}
-						</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="start">
-							<DropdownMenu.Item onSelect={() => (renameOpen = true)}>Rename</DropdownMenu.Item>
-							<DropdownMenu.Item
-								disabled={!accounts.canMove(account._id, -1)}
-								onSelect={() => void move(-1)}
+									{#if actions}
+										<DropdownMenu.Item onSelect={() => (reconcileOpen = true)}>
+											Reconcile
+										</DropdownMenu.Item>
+										{@render actions()}
+										<DropdownMenu.Separator />
+									{/if}
+									<DropdownMenu.Item onSelect={() => (renameOpen = true)}>Rename</DropdownMenu.Item>
+									<DropdownMenu.Item
+										disabled={!accounts.canMove(account._id, -1)}
+										onSelect={() => void move(-1)}
+									>
+										Move up
+									</DropdownMenu.Item>
+									<DropdownMenu.Item
+										disabled={!accounts.canMove(account._id, 1)}
+										onSelect={() => void move(1)}
+									>
+										Move down
+									</DropdownMenu.Item>
+									<DropdownMenu.Item
+										onSelect={() => {
+											editStartingBalance(account);
+										}}
+									>
+										Starting balance
+									</DropdownMenu.Item>
+									{#if feeds.length > 0}
+										<DropdownMenu.Separator />
+									{/if}
+									{#each feeds as feed (feed.connectionAccountId)}
+										<DropdownMenu.Item onSelect={() => void stopSyncing(feed)}>
+											Stop syncing {labelOf({ name: feed.bankName, mask: feed.mask })}
+										</DropdownMenu.Item>
+									{/each}
+								</DropdownMenu.Content>
+							</DropdownMenu.Root>
+						</div>
+						<span id="account-kind" class="sr-only">
+							{account.kind === 'creditCard' ? 'Credit card' : 'Cash'} Account
+						</span>
+						<div class="flex flex-wrap items-center gap-x-3">
+							<p class="flex items-baseline gap-1 text-sm text-muted-foreground">
+								Balance
+								<span
+									data-testid="account-balance"
+									class={[
+										'font-bold text-foreground sm:text-2xl',
+										account.kind === 'cash' && account.balance < 0 && 'text-destructive'
+									]}
+								>
+									{formatCents(account.balance)}
+								</span>
+							</p>
+							<p
+								data-testid="last-reconciled"
+								class={[
+									'text-xs text-muted-foreground sm:text-sm',
+									!account.lastReconciledOn && 'sr-only'
+								]}
 							>
-								Move up
-							</DropdownMenu.Item>
-							<DropdownMenu.Item
-								disabled={!accounts.canMove(account._id, 1)}
-								onSelect={() => void move(1)}
-							>
-								Move down
-							</DropdownMenu.Item>
-							<DropdownMenu.Item
-								onSelect={() => {
-									editStartingBalance(account);
-								}}
-							>
-								Starting balance
-							</DropdownMenu.Item>
-							{#if feeds.length > 0}
-								<DropdownMenu.Separator />
-							{/if}
-							{#each feeds as feed (feed.connectionAccountId)}
-								<DropdownMenu.Item onSelect={() => void stopSyncing(feed)}>
-									Stop syncing {labelOf({ name: feed.bankName, mask: feed.mask })}
-								</DropdownMenu.Item>
-							{/each}
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
-				</div>
-				<p id="account-kind" class="sr-only text-sm text-muted-foreground sm:not-sr-only">
-					{account.kind === 'creditCard' ? 'Credit card' : 'Cash'} Account
-				</p>
-				{#if feeder}
-					{@const attention = attentionOf(feeder)}
-					<p
-						class="relative min-h-12 text-sm/6 break-words text-muted-foreground sm:min-h-6 pointer-coarse:sm:min-h-11"
-						data-testid="account-sync"
-					>
-						{formatSynced(feeder.lastSyncedAt, bank.now)} from
-						<a
-							href="{resolve('/bank')}#connection-{feeder._id}"
-							aria-describedby={attention === null ? undefined : 'account-sync-attention'}
-							class="font-medium text-foreground underline underline-offset-4 hover:no-underline pointer-coarse:after:absolute pointer-coarse:after:inset-0"
-							>{feeder.name}</a
-						>
-						{#if attention !== null}
-							· <span id="account-sync-attention" class="font-medium text-warning">{attention}</span
-							>
-						{/if}
-					</p>
-				{/if}
-			</div>
-			<div
-				class="grid w-full items-center gap-x-2 sm:flex sm:w-auto sm:flex-wrap sm:items-end sm:gap-x-6 sm:gap-y-3"
-			>
-				<div class="contents sm:flex sm:flex-col sm:items-end">
-					<p class="col-start-1 row-start-1 text-sm font-bold">Balance</p>
-					<p
-						data-testid="account-balance"
-						class={[
-							'col-span-2 col-start-1 row-start-2 w-fit text-2xl font-bold',
-							account.balance < 0 && 'text-destructive'
-						]}
-					>
-						{formatCents(account.balance)}
-					</p>
-				</div>
-				<div class="contents sm:flex sm:flex-col sm:items-start sm:gap-1">
-					<p
-						class="col-span-2 col-start-2 row-start-1 text-right text-sm text-muted-foreground sm:text-left"
-						data-testid="last-reconciled"
-					>
-						{#if account.lastReconciledOn}
-							Reconciled
-							<time datetime={account.lastReconciledOn}>{formatDate(account.lastReconciledOn)}</time
-							>
-						{:else}
-							Not reconciled yet
-						{/if}
-					</p>
-					<div class="col-start-3 row-start-2 justify-self-end">
-						<Button variant="outline" size="sm" onclick={() => (reconcileOpen = true)}>
-							Reconcile
-						</Button>
+								{#if account.lastReconciledOn}
+									Reconciled <time datetime={account.lastReconciledOn}>
+										{formatDate(account.lastReconciledOn)}
+									</time>
+								{:else}
+									Not reconciled yet
+								{/if}
+							</p>
+							<div class="hidden sm:block">
+								<Button variant="outline" onclick={() => (reconcileOpen = true)}>Reconcile</Button>
+							</div>
+						</div>
 					</div>
-				</div>
-			</div>
-		</header>
-		{#key account._id}
-			<TransactionTable accountId={account._id} />
-		{/key}
-	</div>
+					{#if feeders.length}
+						<div data-testid="account-sync">
+							{#each feeders as { connection, attention } (connection._id)}
+								<a
+									href="{resolve('/bank')}#connection-{connection._id}"
+									aria-label={connection.name}
+									aria-describedby={attention === null
+										? undefined
+										: `account-sync-${connection._id}`}
+									class="flex min-h-11 flex-wrap items-center gap-x-1 rounded-sm text-xs text-muted-foreground hover:bg-accent active:bg-pressed sm:min-h-6 sm:text-sm pointer-coarse:min-h-11"
+								>
+									<span>{formatSynced(connection.lastSyncedAt, bank.now)} from</span>
+									<span
+										class="font-medium wrap-anywhere text-foreground underline underline-offset-4"
+									>
+										{connection.name}
+									</span>
+									{#if attention !== null}
+										<span id="account-sync-{connection._id}" class="font-medium text-warning">
+											{attention}
+										</span>
+									{/if}
+								</a>
+							{/each}
+						</div>
+					{/if}
+				</header>
+			{/snippet}
+		</TransactionTable>
+	{/key}
 	<div
 		class={noticeText === '' && moveError === ''
 			? 'sr-only'
@@ -223,9 +230,9 @@
 {:else if accounts.loaded}
 	<h1 class="text-2xl font-bold tracking-tight">No such Account</h1>
 	<p class="mt-2">
-		<a class="underline underline-offset-4 hover:no-underline" href={resolve('/transactions')}
-			>All Transactions</a
-		>
+		<a class="underline underline-offset-4 hover:no-underline" href={resolve('/transactions')}>
+			All Transactions
+		</a>
 	</p>
 {:else}
 	<p role="status" class="text-muted-foreground">Loading…</p>

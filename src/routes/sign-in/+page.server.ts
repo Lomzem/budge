@@ -1,7 +1,10 @@
 import { redirect } from '@sveltejs/kit';
 
+import { returnPath } from '$lib/signIn';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = ({ locals }) => {
-	if (locals.auth().userId) redirect(307, '/');
+export const load: PageServerLoad = ({ locals, url }) => {
+	const returnTo = returnPath(url);
+	if (locals.auth().userId) redirect(307, returnTo);
+	return { returnTo };
 };

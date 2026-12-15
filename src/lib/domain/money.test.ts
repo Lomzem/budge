@@ -4,6 +4,8 @@ import {
 	composeAssignmentIntent,
 	formatAssignmentIntent,
 	formatCents,
+	insertOperator,
+	toggleSign,
 	parseAssigned,
 	parseAssignmentIntent,
 	parseCents
@@ -64,6 +66,47 @@ describe('parseAssigned', () => {
 		'90071992547409.91+0.02-90071992547409.91'
 	])('rejects %j', (text) => {
 		expect(parseAssigned(text, 11_000)).toBeUndefined();
+	});
+});
+
+test.each([
+	['-20.00+5', -2000, -1500],
+	['−20.00−5', -2000, -2500],
+	['-20.00+20', -2000, 0],
+	['100.00-100', 10000, 0],
+	['-5+2', -2000, -2300],
+	['+5', -2000, -1500]
+] as const)('applies %s to the saved assignment once', (text, saved, expected) => {
+	expect(parseAssigned(text, saved)).toBe(expected);
+});
+
+describe('editing an amount', () => {
+	test.each([
+		['100.00', 0, 6, '−', '100.00−', 7],
+		['−20.00', 0, 6, '+', '−20.00+', 7],
+		['+7.00', 0, 5, '-', '+7.00-', 6],
+		['10−', 3, 3, '+', '10+', 3],
+		['10+', 0, 3, '-', '10-', 3],
+		['10-20', 2, 3, '+', '10+20', 3],
+		['105', 2, 2, '−', '10−5', 3],
+		['', 0, 0, '+', '+', 1]
+	] as const)('inserts %s at %i..%i with %s', (text, start, end, op, value, caret) => {
+		expect(insertOperator(text, start, end, op)).toEqual({ value, caret });
+	});
+
+	test('an edited saved amount stays absolute and an equal queued debit stays relative', () => {
+		expect(parseAssigned('−21.00+5', -2_000, true)).toBe(-1_600);
+		expect(parseAssigned('−20.00+5', -2_000, false)).toBe(-3_500);
+	});
+
+	test.each([
+		['', '−'],
+		['−', ''],
+		['-1,200.50', '1,200.50'],
+		['12.', '−12.'],
+		['−0.00', '0.00']
+	])('toggles the sign of %j without changing the digits', (input, expected) => {
+		expect(toggleSign(input)).toBe(expected);
 	});
 });
 

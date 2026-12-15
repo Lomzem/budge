@@ -409,7 +409,7 @@ describe('syncing a Bank Connection', () => {
 		const pages = Array.from({ length: 20 }, (_, n) => more(n + 1));
 		const plaid = plaidPages(...pages);
 
-		expect(synced(await sync(plaid))).toMatchObject({ kind: 'synced' });
+		expect(synced(await sync(plaid))).toMatchObject({ kind: 'synced', hasMore: true });
 
 		const fourBatchesOfThreePages = 12;
 		expect(plaid.requests).toHaveLength(fourBatchesOfThreePages);
@@ -639,7 +639,7 @@ describe('syncing a Bank Connection', () => {
 		const { sync } = await connectedBudget();
 		const refreshed: string[] = [];
 
-		await sync(
+		const result = await sync(
 			{
 				...plaidPages(page),
 				transactionsRefresh: (token) => {
@@ -651,6 +651,17 @@ describe('syncing a Bank Connection', () => {
 		);
 
 		expect(refreshed).toEqual([accessToken]);
+		expect(synced(result)).toMatchObject({ kind: 'synced', refresh: 'requested' });
+	});
+
+	test('a refused refresh reports the failure without losing committed imports', async () => {
+		const { sync, rows } = await connectedBudget();
+		const result = await sync(
+			{ ...plaidPages(page), transactionsRefresh: () => Effect.fail(needsLogin) },
+			true
+		);
+		expect(synced(result)).toMatchObject({ kind: 'synced', added: 2, refresh: 'failed' });
+		expect(await rows()).toHaveLength(2);
 	});
 
 	test('a connection with no token never syncs', async () => {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 
 import { fakeCheckout, hermeticEnv, removeFakeCheckouts } from '../test-support';
-import { claimBackendPorts } from './backend';
+import { claimBackendPorts, waitForAnonymousBackend } from './backend';
 
 const servers: Server[] = [];
 const children: ChildProcess[] = [];
@@ -31,6 +31,28 @@ function occupy() {
 }
 
 const CONFIG = '.convex/local/default/config.json';
+
+test.each([
+	['exit 42', 'Requested port 12345 is not available', 'exit 42, port unavailable'],
+	['kill -TERM $$', 'unrecognized failure', 'signal SIGTERM']
+])(
+	'reports only safe diagnostics when convex dev stops with %s',
+	async (command, cause, expected) => {
+		const dir = fakeCheckout({
+			'convex.log': cause + ' https://example.invalid/private invented-secret'
+		});
+		const child = spawn('sh', ['-c', command], { env: hermeticEnv(), stdio: 'ignore' });
+		await expect(
+			waitForAnonymousBackend(
+				child,
+				dir,
+				join(dir, 'convex.log'),
+				{ cloud: 12345, site: 12346 },
+				{ CLERK_JWT_ISSUER_DOMAIN: 'https://example.invalid', E2E_CLERK_USER_ID: 'user_test' }
+			)
+		).rejects.toEqual(new Error('`convex dev` exited early (' + expected + ')'));
+	}
+);
 
 function checkoutWithConfigOn(cloud: number) {
 	return fakeCheckout({

@@ -6,14 +6,19 @@ import { query } from './_generated/server';
 import { requireOwner } from './lib/owner';
 import schema from './schema';
 
-const rebuildable: readonly string[] = ['monthlyTotals', 'webhookKeys', 'webhookKeyLookups'];
+const excludedTables: readonly TableNames[] = [
+	'monthlyTotals',
+	'webhookKeys',
+	'webhookKeyLookups',
+	'agentRequests'
+];
 
 const secretFields: Readonly<Record<string, readonly string[]>> = {
 	bankConnections: ['provider']
 };
 
 const exportable = (Object.keys(schema.tables) as TableNames[]).filter(
-	(table) => !rebuildable.includes(table)
+	(table) => !excludedTables.includes(table)
 );
 const exportableTable = v.union(...exportable.map((table) => v.literal(table)));
 

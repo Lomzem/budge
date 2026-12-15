@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
+import { cpSync, readdirSync, existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export function git(cwd: string, ...args: string[]) {
@@ -20,7 +20,7 @@ export function requireInstalled(checkout: string) {
 	}
 }
 
-export function copyCheckout(checkout: string, workdir: string) {
+export function copyCheckout(checkout: string, workdir: string, privateCaches = false) {
 	const files = git(checkout, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
 		.split('\0')
 		.filter(Boolean);
@@ -30,5 +30,13 @@ export function copyCheckout(checkout: string, workdir: string) {
 		mkdirSync(dirname(join(workdir, file)), { recursive: true });
 		cpSync(source, join(workdir, file), { verbatimSymlinks: true });
 	}
-	symlinkSync(join(checkout, 'node_modules'), join(workdir, 'node_modules'), 'dir');
+	if (!privateCaches) {
+		symlinkSync(join(checkout, 'node_modules'), join(workdir, 'node_modules'), 'dir');
+		return;
+	}
+	mkdirSync(join(workdir, 'node_modules'));
+	for (const name of readdirSync(join(checkout, 'node_modules'))) {
+		if (name.startsWith('.') && name !== '.bin') continue;
+		symlinkSync(join(checkout, 'node_modules', name), join(workdir, 'node_modules', name), 'dir');
+	}
 }

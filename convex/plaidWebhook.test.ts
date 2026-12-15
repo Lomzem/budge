@@ -660,23 +660,35 @@ describe('a bank Account the owner adds at the bank', () => {
 	describe.each([
 		{
 			entry: 'Sync now',
+			expected: { kind: 'synced', refresh: 'requested' },
 			run: ({ owner, connectionId }: Awaited<ReturnType<typeof connectedBudget>>) =>
 				owner.action(api.bankConnections.syncNow, { connectionId })
 		},
 		{
 			entry: 'a sync after Reconnect',
+			expected: { kind: 'synced' },
 			run: ({ owner, connectionId }: Awaited<ReturnType<typeof connectedBudget>>) =>
 				owner.action(api.bankConnections.syncAfterReconnect, { connectionId })
 		}
-	])("$entry reports this run's counts, not a running total", ({ run }) => {
+	])("$entry reports this run's counts, not a running total", ({ run, expected }) => {
 		test('the Transactions it added and the rows waiting for that Account, then zeros for a quiet run', async () => {
 			const backend = await connectedBudget();
 			plaid.state.unmappedRows = 3;
 
-			expect(await run(backend)).toEqual({ kind: 'synced', added: 2, matched: 0, held: 3 });
+			expect(await run(backend)).toEqual({
+				...expected,
+				added: 2,
+				matched: 0,
+				held: 3
+			});
 
 			plaid.state.quiet = true;
-			expect(await run(backend)).toEqual({ kind: 'synced', added: 0, matched: 0, held: 0 });
+			expect(await run(backend)).toEqual({
+				...expected,
+				added: 0,
+				matched: 0,
+				held: 0
+			});
 		});
 
 		test('a row matching a Transaction the owner entered counts as matched, not added', async () => {
@@ -689,7 +701,12 @@ describe('a bank Account the owner adds at the bank', () => {
 				memo: 'weekly shop'
 			});
 
-			expect(await run(backend)).toEqual({ kind: 'synced', added: 1, matched: 1, held: 0 });
+			expect(await run(backend)).toEqual({
+				...expected,
+				added: 1,
+				matched: 1,
+				held: 0
+			});
 		});
 
 		test('a run that only brings rows for that Account adds nothing and says they wait', async () => {
@@ -697,7 +714,12 @@ describe('a bank Account the owner adds at the bank', () => {
 			plaid.state.onlyUnmapped = true;
 			plaid.state.unmappedRows = 2;
 
-			expect(await run(backend)).toEqual({ kind: 'synced', added: 0, matched: 0, held: 2 });
+			expect(await run(backend)).toEqual({
+				...expected,
+				added: 0,
+				matched: 0,
+				held: 2
+			});
 		});
 	});
 

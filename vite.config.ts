@@ -37,14 +37,17 @@ export default defineConfig({
 					name: 'scripts',
 					environment: 'node',
 					include: ['scripts/**/*.test.ts'],
+					exclude: ['scripts/lint/**/*.test.ts'],
 					testTimeout: 30_000
 				}
 			},
 			{
 				test: {
-					name: 'eslint',
+					name: 'policy',
 					environment: 'node',
-					include: ['eslint/**/*.test.js']
+					include: ['scripts/lint/**/*.test.ts'],
+					testTimeout: 30000,
+					hookTimeout: 30000
 				}
 			},
 			{

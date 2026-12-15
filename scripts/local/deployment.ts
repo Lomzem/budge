@@ -11,7 +11,8 @@ export interface LocalDeployment {
 }
 
 export type DeploymentCheck =
-	{ local: true; deployment: LocalDeployment } | { local: false; reason: string };
+	| { local: true; deployment: LocalDeployment }
+	| { local: false; reason: string };
 
 interface LocalConfig {
 	deploymentName: string;

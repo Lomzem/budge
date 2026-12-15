@@ -115,7 +115,7 @@
 	}
 
 	function pick(choice: string) {
-		value = choice;
+		if (!inline) value = choice;
 		open = false;
 		onValueChange?.(choice, optedIn && optIn?.accepts(choice) === true);
 	}
@@ -146,13 +146,13 @@
 		aria-required={required}
 		data-placeholder={chosen === undefined && shown === undefined ? '' : undefined}
 		onkeydown={openFromKey}
-		variant={inline ? 'inline' : 'field'}
+		variant={inline ? 'category' : 'field'}
 		wrap={wrap && !inline}
 	>
 		<span
 			class={[
 				inline || wrap ? 'min-w-0 break-words' : 'min-w-0 truncate',
-				wrap && 'whitespace-normal'
+				(wrap || inline) && 'whitespace-normal'
 			]}
 		>
 			{shown ?? chosen?.label ?? placeholder}
@@ -193,9 +193,7 @@
 				{/each}
 			</Command.List>
 			{#if matches.length === 0}
-				<p class="px-3 py-6 text-center text-sm text-muted-foreground">
-					Nothing matches “{search.trim()}”.
-				</p>
+				<p class="px-3 py-6 text-center text-sm text-muted-foreground">0 matches</p>
 			{/if}
 		</Command.Root>
 		{#if optIn}

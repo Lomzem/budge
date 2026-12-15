@@ -55,9 +55,9 @@
 	}))}
 >
 	<Select.Trigger {...trigger} aria-required={required} {wrap}>
-		<span class={wrap ? 'min-w-0 break-words whitespace-normal' : 'min-w-0 truncate'}
-			>{chosen?.label ?? placeholder}</span
-		>
+		<span class={wrap ? 'min-w-0 break-words whitespace-normal' : 'min-w-0 truncate'}>
+			{chosen?.label ?? placeholder}
+		</span>
 	</Select.Trigger>
 	<Select.Content>
 		{#each choices as entry, index (index)}

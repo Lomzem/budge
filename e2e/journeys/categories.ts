@@ -64,6 +64,19 @@ async function fromGroupMenu(page: Page, group: string, action: string) {
 	await page.getByRole('menuitem', { name: action, exact: true }).click();
 }
 
+function menuVisibleWhenEditingStarts() {
+	return new Promise<boolean>((resolve) => {
+		document.addEventListener('focusin', function check({ target }) {
+			if (!(target instanceof HTMLInputElement)) return;
+			document.removeEventListener('focusin', check);
+			queueMicrotask(() => {
+				const menus = document.querySelectorAll('[role="menu"]');
+				resolve([...menus].some((menu) => menu.checkVisibility({ visibilityProperty: true })));
+			});
+		});
+	});
+}
+
 async function holdDown(page: Page, target: Locator) {
 	await target.scrollIntoViewIfNeeded();
 	const { x, y } = await centerOf(target);
@@ -188,7 +201,12 @@ export const categories = {
 						page.getByRole('button', { name: 'Smoke Test Category', exact: true })
 					).toBeVisible();
 
-					await fromRowMenu(page, rowOf(page, 'Smoke Test Category'), 'Rename');
+					const [menuStillVisible] = await Promise.all([
+						page.evaluate(menuVisibleWhenEditingStarts),
+						fromKeyboardMenu(page, 'Smoke Test Category', 'Rename')
+					]);
+					expect(menuStillVisible).toBe(false);
+					await expect(field).toBeFocused();
 					await field.fill('Smoke Test Renamed');
 					await field.press('Enter');
 					await expect(
@@ -196,6 +214,7 @@ export const categories = {
 					).toBeFocused();
 					await fromGroupMenu(page, 'Smoke Test Group', 'Rename');
 					const groupField = page.getByRole('textbox', { name: 'Category Group name' });
+					await expect(groupField).toBeFocused();
 					await expect(groupField).toHaveValue('Smoke Test Group');
 					await groupField.fill('Smoke Test Shelf');
 					await groupField.press('Enter');
@@ -317,6 +336,14 @@ export const categories = {
 					const restored = page.getByRole('button', { name: 'Smoke Test Renamed', exact: true });
 					await expect(restored).toHaveCount(0);
 					await expect(page.getByRole('button', { name: neighbour, exact: true })).toBeFocused();
+					const inspect = hidden.getByRole('button', { name: 'Inspect Smoke Test Renamed' });
+					await inspect.click();
+					const inspector = page.getByRole('region', { name: 'Smoke Test Renamed', exact: true });
+					await expect(inspector).toBeFocused();
+					await expect(inspector.getByText('Hidden', { exact: true })).toBeVisible();
+					await expect(restored).toHaveCount(0);
+					await page.keyboard.press('Escape');
+					await expect(inspect).toBeFocused();
 					await reloadOnceSaved(page);
 					const everydayToggle = page.locator('[data-group-id]', { hasText: 'Everyday' });
 					await everydayToggle.click();
@@ -347,10 +374,12 @@ export const categories = {
 			await step(
 				'delete the Category into Groceries, which puts focus on Transit beside it and leaves its group empty without narrowing the phone table, then delete the group',
 				async () => {
-					await fromRowMenu(page, rowOf(page, 'Smoke Test Renamed'), 'Delete…');
-					const deleteCategory = page.getByRole('dialog', { name: 'Delete Smoke Test Renamed' });
-					await choose(deleteCategory.getByLabel('Move its history to'), 'Groceries');
-					await deleteCategory.getByRole('button', { name: 'Delete Category' }).click();
+					await page.getByRole('button', { name: 'Row actions for Smoke Test Renamed' }).click();
+					await page.getByRole('menuitem', { name: 'Merge into…' }).click();
+					const deleteCategory = page.getByRole('dialog', { name: 'Merge Smoke Test Renamed' });
+					await expect(deleteCategory.getByRole('definition')).toHaveText(['0', '0', '0']);
+					await choose(deleteCategory.getByLabel('Merge history into'), 'Groceries');
+					await deleteCategory.getByRole('button', { name: 'Merge Categories' }).click();
 					await expect(deleteCategory).toBeHidden();
 					await expect(page.getByRole('button', { name: 'Transit', exact: true })).toBeFocused();
 					await expect(page.getByRole('button', { name: /^Smoke Test Renamed/ })).toHaveCount(0);

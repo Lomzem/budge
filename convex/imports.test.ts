@@ -214,6 +214,57 @@ describe('importing a bank file', () => {
 		]);
 	});
 
+	test('rejecting a unique Match keeps both Transactions and reviews only saved rows', async () => {
+		const { owner, checking, rows } = await budgetWithChecking();
+		const entered = await owner.mutation(api.transactions.create, {
+			accountId: checking,
+			date: '2026-08-14',
+			amount: coffee.amount,
+			payee: 'Sample Diner',
+			memo: 'Lunch'
+		});
+		const previous = { ...coffee, amount: -375, bankText: 'SAMPLE PREVIOUS' };
+		const file = { accountId: checking, source: 'csv' as const };
+		await owner.mutation(api.imports.commit, { ...file, rows: [previous] });
+		expect(await owner.query(api.imports.preview, { ...file, rows: [coffee] })).toMatchObject([
+			{ kind: 'match', transaction: { _id: entered } }
+		]);
+		const inputs = [
+			{ ...coffee, pick: 'new' as const },
+			previous,
+			{ ...coffee, bankText: 'SAMPLE DINER' }
+		];
+		expect(await owner.query(api.imports.preview, { ...file, rows: inputs })).toMatchObject([
+			{ kind: 'new', candidates: [{ _id: entered }] },
+			{ kind: 'skip' },
+			{ kind: 'match', transaction: { _id: entered } }
+		]);
+		const result = await owner.mutation(api.imports.commit, {
+			...file,
+			rows: inputs,
+			includeReview: true
+		});
+		const saved = await rows();
+		const added = saved.find((row) => row.bankRows[0]?.bankText === coffee.bankText);
+		assert(added && added._id !== entered);
+		expect(result).toMatchObject({
+			added: 1,
+			skipped: 1,
+			matched: 1,
+			review: [
+				{ _id: added._id, date: coffee.date, amount: coffee.amount, payeeName: coffee.bankText },
+				{
+					_id: entered,
+					date: '2026-08-14',
+					amount: coffee.amount,
+					payeeName: 'Sample Diner',
+					memo: 'Lunch'
+				}
+			]
+		});
+		expect(saved.filter((row) => !row.approved)).toHaveLength(3);
+	});
+
 	test('a row that would Match the starting balance shows it under the Starting Balance label', async () => {
 		const { owner, checking } = await budgetWithChecking();
 		const listed = await owner.query(api.transactions.list, {

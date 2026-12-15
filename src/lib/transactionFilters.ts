@@ -1,3 +1,4 @@
+import type { PaginationStatus } from 'convex/browser';
 import { addDays, addMonths, dayOfMonth, isIsoDate, monthOf } from '$lib/domain/dates';
 
 export interface TransactionFilterValues {
@@ -51,6 +52,21 @@ function accepted(key: keyof TransactionFilterValues, value: string) {
 	}
 }
 
+export interface PayeeOption {
+	_id: string;
+	name: string;
+}
+
+export function payeesForFilter(
+	list: PayeeOption[] | undefined,
+	id: string,
+	selected: PayeeOption | null | undefined
+) {
+	if (!list || id === '' || list.some((payee) => payee._id === id) || selected === null)
+		return list;
+	return selected?._id === id ? [selected, ...list] : undefined;
+}
+
 export interface FilterChoices {
 	accountIds: readonly string[] | undefined;
 	categoryIds: readonly string[] | undefined;
@@ -96,6 +112,18 @@ export function urlWithFilters(url: URL, values: TransactionFilterValues): URL {
 		else next.searchParams.set(PARAMS[key], values[key]);
 	}
 	return next;
+}
+
+export function registerPage(
+	status: PaginationStatus,
+	filtering: boolean,
+	count: number,
+	advances: number
+) {
+	if (status === 'Exhausted') return 'done';
+	if (status !== 'CanLoadMore') return 'loading';
+	if (!filtering) return 'more';
+	return count === 0 && advances < 3 ? 'advance' : 'search';
 }
 
 export function countedTransactions(count: number, values: TransactionFilterValues) {

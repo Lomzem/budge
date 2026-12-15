@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { Id } from '$convex/_generated/dataModel';
-	import { attempt } from '$lib/attempt';
 	import { getBudgetMonth } from '$lib/budget.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { formatCents } from '$lib/domain/money';
@@ -22,21 +21,36 @@
 	} = $props();
 
 	const budget = getBudgetMonth();
-	let assigning = $state(false);
-	let error = $state('');
+	const source = $derived(label === undefined ? 'inspector' : 'table');
+	const busy = $derived(budget.hasPendingBudgetMutation(budget.month, categoryId));
+	const error = $derived(budget.fundingError(categoryId, source));
+	const errorId = $props.id();
+	let button: HTMLElement | null = $state(null);
+
+	$effect(() => {
+		if (error && document.activeElement === document.body) button?.focus();
+	});
 
 	async function assign() {
-		error = '';
-		assigning = true;
-		const assigned = await attempt(() => budget.assignNeeded(categoryId));
-		assigning = false;
-		if (assigned.ok) onassigned(assigned.value);
-		else error = assigned.error?.message ?? "Budge couldn't assign the money. Try again.";
+		const assigned = await budget.assignNeeded(categoryId, source);
+		if (assigned !== undefined) onassigned(assigned);
 	}
 </script>
 
-<Button {size} {variant} aria-label={label} disabled={assigning} onclick={assign}>
-	Assign {formatCents(needed)}
+<Button
+	bind:ref={button}
+	{size}
+	{variant}
+	aria-label={label}
+	aria-describedby={error ? errorId : undefined}
+	disabled={busy}
+	aria-busy={busy}
+	onclick={assign}
+>
+	{busy ? 'Saving…' : `Assign ${formatCents(needed)}`}
 </Button>
-{#if error}<span role="alert" class="block text-xs whitespace-normal text-destructive">{error}</span
-	>{/if}
+{#if error}
+	<span id={errorId} role="alert" class="block text-xs whitespace-normal text-destructive">
+		{error}
+	</span>
+{/if}

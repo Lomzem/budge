@@ -44,17 +44,24 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
+		if (saving) return;
 		if (cutoverDate !== null && date > cutoverDate) {
 			error = '';
 			preview?.open(cutoverDate, date);
 			return;
 		}
+		const input = dateInput;
 		saving = true;
 		error = '';
 		const saved = await attempt(() => setCutoverDate({ cutoverDate: date }));
 		saving = false;
+		if (dateInput !== input) return;
 		if (saved.ok) await stopChange();
-		else error = saved.error?.message ?? "Budge couldn't save the date. Try again.";
+		else {
+			error = saved.error?.message ?? "Budge couldn't save the date. Try again.";
+			await tick();
+			dateInput?.focus();
+		}
 	}
 </script>
 
@@ -64,13 +71,19 @@
 	{:else}
 		<h2 id="{id}-heading" class="text-lg font-bold">Cutover date</h2>
 	{/if}
-	{#if changing || cutoverDate === null}
+	{#if changing || saving || cutoverDate === null}
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<form
 			class="flex flex-wrap items-center gap-2"
 			onsubmit={submit}
 			onkeydown={(event) => {
-				if (event.key !== 'Escape' || cutoverDate === null || preview?.isOpen() === true) return;
+				if (event.key !== 'Escape' || preview?.isOpen() === true) return;
+				if (saving) {
+					event.preventDefault();
+					event.stopPropagation();
+					return;
+				}
+				if (cutoverDate === null) return;
 				event.preventDefault();
 				error = '';
 				void stopChange();
@@ -81,27 +94,33 @@
 					id="{id}-date"
 					type="date"
 					aria-label="Cutover date"
+					aria-invalid={error !== ''}
+					aria-describedby={error ? id + '-error' : undefined}
+					disabled={saving}
+					oninput={() => (error = '')}
 					bind:ref={dateInput}
 					bind:value={date}
 					required
 				/>
 			</div>
 			<div class="grid min-w-20">
-				<Button type="submit" disabled={saving}>Save</Button>
+				<Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
 			</div>
 			{#if cutoverDate !== null}
-				<Button type="button" variant="ghost" onclick={stopChange}>Cancel</Button>
+				<Button type="button" variant="ghost" disabled={saving} onclick={stopChange}>Cancel</Button>
 			{/if}
 		</form>
 	{:else}
 		<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-			<time datetime={cutoverDate} class="flex min-h-9 items-center font-bold"
-				>{formatDate(cutoverDate)}</time
-			>
+			<time datetime={cutoverDate} class="flex min-h-9 items-center font-bold">
+				{formatDate(cutoverDate)}
+			</time>
 			<Button variant="outline" bind:ref={changeButton} onclick={startChange}>Change</Button>
 		</div>
 	{/if}
-	<p role="alert" class={['text-sm text-destructive', error === '' && '-mt-3']}>{error}</p>
+	<p id="{id}-error" role="alert" class={['text-sm text-destructive', error === '' && '-mt-3']}>
+		{error}
+	</p>
 </section>
 
 <LaterCutoverDialog

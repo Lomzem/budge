@@ -61,7 +61,7 @@ export interface BudgetInput<C extends string, G extends string, A extends strin
 
 export type AvailableStatus = 'funded' | 'underfunded' | 'overspent' | 'empty';
 
-export interface CategoryBudget<C extends string> {
+export interface CategoryBudget<C extends string, A extends string = string> {
 	id: C;
 	name: string;
 
@@ -72,26 +72,27 @@ export interface CategoryBudget<C extends string> {
 	status: AvailableStatus;
 	target: TargetProgress | null;
 
-	payment: PaymentBudget<C> | null;
+	payment: PaymentBudget<C, A> | null;
 }
 
-export interface PaymentBudget<C extends string> {
+export interface PaymentBudget<C extends string, A extends string> {
+	accountId: A;
 	waitingOn: { id: C; name: string; amount: number }[];
 
 	uncovered: number;
 }
 
-export interface GroupBudget<C extends string, G extends string> {
+export interface GroupBudget<C extends string, G extends string, A extends string> {
 	id: G;
 	name: string;
 	kind: 'normal' | 'creditCardPayments';
 	assigned: number;
 	activity: number;
 	available: number;
-	categories: CategoryBudget<C>[];
+	categories: CategoryBudget<C, A>[];
 }
 
-export interface Budget<C extends string, G extends string> {
+export interface Budget<C extends string, G extends string, A extends string = string> {
 	month: string;
 
 	firstMonth: string | null;
@@ -104,13 +105,20 @@ export interface Budget<C extends string, G extends string> {
 
 	uncategorizedCount: number;
 
-	groups: GroupBudget<C, G>[];
+	groups: GroupBudget<C, G, A>[];
 
-	hidden: CategoryBudget<C>[];
+	hidden: CategoryBudget<C, A>[];
 
 	overspent: { id: C; name: string; available: number }[];
 
-	upcoming: { id: C; name: string; dueDate: string; amount: number; funded: boolean }[];
+	upcoming: {
+		id: C;
+		name: string;
+		dueDate: string;
+		amount: number;
+		overdue?: true;
+		funded: boolean;
+	}[];
 }
 
 const UPCOMING_DAYS = 30;
@@ -168,8 +176,7 @@ function nextDue(target: Target, today: string): string | null {
 		return null;
 	}
 	const every = target.everyMonths;
-	if (target.firstDate >= today) return target.firstDate;
-	if (every === undefined || every < 1) return null;
+	if (target.firstDate >= today || every === undefined || every < 1) return target.firstDate;
 	const behind = monthsBetween(monthOf(target.firstDate), monthOf(today));
 	for (let step = Math.ceil(behind / every); ; step++) {
 		const date = addMonthsToDate(target.firstDate, step * every);
@@ -203,7 +210,7 @@ const byPosition = (a: { position: number }, b: { position: number }) => a.posit
 
 export function computeBudget<C extends string, G extends string, A extends string>(
 	input: BudgetInput<C, G, A>
-): Budget<C, G> {
+): Budget<C, G, A> {
 	const { month } = input;
 	const paymentCategoryOf = paymentCategories(input.categories);
 
@@ -236,7 +243,7 @@ export function computeBudget<C extends string, G extends string, A extends stri
 	const budgetOf = (
 		c: BudgetInput<C, G, A>['categories'][number],
 		viewed = month
-	): CategoryBudget<C> => {
+	): CategoryBudget<C, A> => {
 		const sums = sumsIn(viewed);
 		const a = sums.assigned.get(c.id) ?? { now: 0, through: 0 };
 		const t = sums.activity.get(c.id) ?? { now: 0, through: 0 };
@@ -270,7 +277,7 @@ export function computeBudget<C extends string, G extends string, A extends stri
 		const { available } = budgetOf(c);
 		if (available < 0) shortOf.set(c.id, -available);
 	}
-	const paymentOf = (accountId: A, available: number): PaymentBudget<C> => {
+	const paymentOf = (accountId: A, available: number): PaymentBudget<C, A> => {
 		let balance = 0;
 		const spentIn = new Map<string, number>();
 		for (const row of input.monthlyTotals) {
@@ -278,7 +285,7 @@ export function computeBudget<C extends string, G extends string, A extends stri
 			balance += row.amount;
 			spentIn.set(row.bucket, (spentIn.get(row.bucket) ?? 0) - row.amount);
 		}
-		const waitingOn: PaymentBudget<C>['waitingOn'] = [];
+		const waitingOn: PaymentBudget<C, A>['waitingOn'] = [];
 		for (const c of input.categories.filter((c) => c.kind === 'normal').toSorted(byTableOrder)) {
 			const short = shortOf.get(c.id) ?? 0;
 			const amount = Math.min(short, spentIn.get(c.id) ?? 0);
@@ -286,7 +293,7 @@ export function computeBudget<C extends string, G extends string, A extends stri
 			shortOf.set(c.id, short - amount);
 			waitingOn.push({ id: c.id, name: c.name, amount });
 		}
-		return { waitingOn, uncovered: Math.max(0, -balance - available) };
+		return { accountId, waitingOn, uncovered: Math.max(0, -balance - available) };
 	};
 
 	const windowEnd = addDays(input.today, UPCOMING_DAYS);
@@ -295,24 +302,27 @@ export function computeBudget<C extends string, G extends string, A extends stri
 		if (c.target === undefined) return undefined;
 		const dueDate = nextDue(c.target, input.today);
 		if (dueDate === null || dueDate >= windowEnd) return undefined;
-		const due = budgetOf(c, monthOf(dueDate));
+		const overdue = dueDate < input.today;
+		const due = budgetOf(c, monthOf(overdue ? input.today : dueDate));
+		if (overdue && due.target?.needed === 0) return undefined;
 		return {
 			id: c.id,
 			name: c.name,
 			dueDate,
 			amount: c.target.amount,
+			...(overdue ? { overdue: true as const } : {}),
 			funded: due.available >= 0 && due.target?.needed === 0
 		};
 	};
 
-	const groups: GroupBudget<C, G>[] = [];
-	const hidden: CategoryBudget<C>[] = [];
-	const upcoming: Budget<C, G>['upcoming'] = [];
-	const overspent: Budget<C, G>['overspent'] = [];
+	const groups: GroupBudget<C, G, A>[] = [];
+	const hidden: CategoryBudget<C, A>[] = [];
+	const upcoming: Budget<C, G, A>['upcoming'] = [];
+	const overspent: Budget<C, G, A>['overspent'] = [];
 	for (const group of input.groups.toSorted(byPosition)) {
 		if (group.kind === 'readyToAssign') continue;
-		const shownAndHidden: CategoryBudget<C>[] = [];
-		const shown: CategoryBudget<C>[] = [];
+		const shownAndHidden: CategoryBudget<C, A>[] = [];
+		const shown: CategoryBudget<C, A>[] = [];
 		for (const c of input.categories
 			.filter((c) => c.groupId === group.id && c.kind !== 'readyToAssign')
 			.toSorted(byPosition)) {
@@ -396,4 +406,82 @@ function readyToAssignOf<C extends string, G extends string, A extends string>(
 function byDueDate(a: { dueDate: string }, b: { dueDate: string }) {
 	if (a.dueDate === b.dueDate) return 0;
 	return a.dueDate < b.dueDate ? -1 : 1;
+}
+
+export type BudgetChange<C extends string> =
+	| { kind: 'setAssigned'; categoryId: C; amount: number }
+	| { kind: 'assignNeeded' | 'cover'; categoryId: C }
+	| { kind: 'moveMoney'; fromCategoryId: C; toCategoryId: C; amount: number };
+
+function projectedCategory<C extends string, A extends string>(
+	row: CategoryBudget<C, A>,
+	month: string,
+	assigned: number
+): CategoryBudget<C, A> | undefined {
+	const available = row.available + (assigned - row.assigned);
+	if (row.payment || row.assigned < 0 || assigned < 0 || available < 0) return;
+	if (![assigned, available].every(Number.isSafeInteger)) return;
+	const definition = row.target?.definition;
+	if (definition?.kind === 'byDate') return;
+	const target = definition
+		? progressOf(definition, month, { priorAvailable: row.priorAvailable, assigned })
+		: null;
+	return { ...row, assigned, available, target, status: statusOf(available, target) };
+}
+
+function projectAssignment<C extends string, G extends string, A extends string>(
+	view: Budget<C, G, A>,
+	id: C,
+	amount: (row: CategoryBudget<C, A>) => number
+): Budget<C, G, A> | undefined {
+	const group = view.groups.find(
+		(g) => g.kind === 'normal' && g.categories.some((c) => c.id === id)
+	);
+	const row = group?.categories.find((c) => c.id === id);
+	if (!group || !row) return;
+	const all = [...view.groups.flatMap((g) => g.categories), ...view.hidden];
+	if (all.some((c) => c.payment?.waitingOn.some((item) => item.id === id))) return;
+	if (view.upcoming.some((item) => item.id === id && monthOf(item.dueDate) !== view.month)) return;
+	const next = projectedCategory(row, view.month, amount(row));
+	if (!next) return;
+	const delta = next.assigned - row.assigned;
+	const assigned = group.assigned + delta;
+	const available = group.available + delta;
+	const ready = view.readyToAssign.amount - delta;
+	if (![assigned, available, ready].every(Number.isSafeInteger)) return;
+	const categories = group.categories.map((c) => (c === row ? next : c));
+	return {
+		...view,
+		groups: view.groups.map((g) => (g === group ? { ...g, assigned, available, categories } : g)),
+		readyToAssign: { ...view.readyToAssign, amount: ready },
+		overspent: view.overspent.filter((item) => item.id !== id),
+		upcoming: view.upcoming.map((item) =>
+			item.id === id ? { ...item, funded: next.target?.needed === 0 } : item
+		)
+	};
+}
+
+export function applyAssignedDelta<C extends string, G extends string, A extends string>(
+	view: Budget<C, G, A>,
+	today: string,
+	change: BudgetChange<C>
+): Budget<C, G, A> | undefined {
+	if (view.month !== monthOf(today) || !view.firstMonth || view.month < view.firstMonth) return;
+	if (change.kind === 'moveMoney') {
+		const { fromCategoryId, toCategoryId, amount } = change;
+		if (fromCategoryId === toCategoryId || amount <= 0) return;
+		const debit = projectAssignment(view, fromCategoryId, (row) => row.assigned - amount);
+		return debit && projectAssignment(debit, toCategoryId, (row) => row.assigned + amount);
+	}
+	const next = projectAssignment(view, change.categoryId, (row) => {
+		switch (change.kind) {
+			case 'setAssigned':
+				return change.amount;
+			case 'cover':
+				return row.assigned + Math.max(0, -row.available);
+			case 'assignNeeded':
+				return row.assigned + neededOf(row);
+		}
+	});
+	if (next && next.readyToAssign.amount >= 0) return next;
 }
