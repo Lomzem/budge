@@ -1,5 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+
+if (existsSync('node_modules'))
+	throw new Error(
+		'Fast requires a clean checkout without node_modules. Use bun run check:fast here.'
+	);
 
 function install(cwd, ...flags) {
 	const args = ['--no-env-file', 'install', '--ignore-scripts', ...flags];

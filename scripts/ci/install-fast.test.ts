@@ -6,6 +6,20 @@ import { fakeCheckout, hermeticEnv, removeFakeCheckouts } from '../test-support'
 
 afterEach(removeFakeCheckouts);
 
+test('Fast refuses an existing dependency installation before reading the lockfile', () => {
+	const cwd = fakeCheckout({ 'node_modules/local-package/index.js': 'export default 42;' });
+	const result = spawnSync('bun', ['--no-env-file', resolve('scripts/ci/install-fast.mjs')], {
+		cwd,
+		encoding: 'utf8',
+		env: hermeticEnv()
+	});
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain('Fast requires a clean checkout without node_modules');
+	expect(readFileSync(join(cwd, 'node_modules/local-package/index.js'), 'utf8')).toBe(
+		'export default 42;'
+	);
+});
+
 test('Fast rejects weak integrity on a transitive dependency before installing anything', () => {
 	const env = hermeticEnv();
 	const weakenIntegrity = `
