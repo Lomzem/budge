@@ -14,10 +14,14 @@ const interaction = /^(?:Type|Tap|Click|Press|Open|Start|Review|Connect|Create|D
 const subtitle =
 	/\b(?:your|you|how|where|what|overview of|breakdown of|summary of|at a glance|in one place|over time|shows?|helps?|lets?)\b/i;
 const limit =
-	/\b(?:at most|at least|between|up to|(?:more|less|greater|fewer) than|(?:before|after) (?:X|today|tomorrow|yesterday|\d+))\b|^(?:Enter |Type |Choose |Select )?(?:an? )?(?:positive|negative|nonzero) \w+[.!]?$/i;
-const consequence =
-	/^(?:Only some |Not all |(?:\w+ )?(?:at most|at least|between) |(?:You |\w+ )?(?:must|cannot|can't|couldn't) )/i;
+	/\b(?:at most|at least|up to|(?:more|less|greater|fewer) than)\b|^(?:Enter |Type |Choose |Select )?(?:an? )?(?:positive|negative|nonzero) \w+[.!]?$/i;
+const range =
+	/\b(?:between|before|after) (?:[−+-]?[$£€]?\d|(?:X|today|tomorrow|yesterday|(?:the |your )?(?:[\w-]+ ){0,2}date)\b)/i;
+const consequence = /^(?:Only some |Not all |(?:You |\w+ )?(?:must|cannot|can't|couldn't) )/i;
 const sentence = /[\p{L}\d][.!?]["”’')\]]?(?=\s|$)/u;
+function constraint(text) {
+	return limit.test(text) || range.test(text);
+}
 function guidance(text, secondary) {
 	if (action.test(text) || interaction.test(text))
 		return sentence.test(text) || /\b(?:an?|the|your|to|below|above|here)\b/i.test(text);
@@ -29,7 +33,7 @@ function prose(text, { description, muted, subordinate, protectedText, label }) 
 	if (EMPTY_STATE.test(text)) return true;
 	if (protectedText || !text.replaceAll('X', '').match(/\p{L}/u)) return false;
 	if (instruction.test(text)) return true;
-	if (limit.test(text) || consequence.test(text.replace(/^(?:X\s*)+/, ''))) return false;
+	if (constraint(text) || consequence.test(text.replace(/^(?:X\s*)+/, ''))) return false;
 	if (description) return true;
 	if (subordinate && (action.test(text) || /^(?:This|Here|You)\b/i.test(text))) return true;
 	const secondary = muted || subordinate;

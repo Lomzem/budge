@@ -154,6 +154,26 @@ test.each([
 	],
 	[
 		'no-ui-prose',
+		'<p>Choose between your accounts to get started.</p>',
+		'<p>Select between 1 and 3 transactions.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<p>Choose between accounts and categories to continue.</p>',
+		'<p>Enter an amount between $1 and $10.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<label>Date</label><p>Enter a date to continue.</p>',
+		'<label>Date</label><p>Enter a date after the cutover date.</p>'
+	],
+	[
+		'no-ui-prose',
+		'<p>Pick a date before you start.</p>',
+		'<p>Pick a date before the statement date.</p>'
+	],
+	[
+		'no-ui-prose',
 		'<span>Tap a row to edit it</span>',
 		'<p><a href={link}>Choose an account</a></p>'
 	],
