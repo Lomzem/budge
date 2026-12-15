@@ -2,16 +2,22 @@ import medians from './median-ms.json';
 
 const durations: Readonly<Record<string, number>> = medians;
 
+function workerCount(workers: number, journeys: number) {
+	if (!Number.isSafeInteger(workers) || workers < 1 || workers > journeys)
+		throw new Error('Invalid worker count.');
+	return workers;
+}
+
 export function partition(names: string[], shard: number, workerPartition?: { workers: number }) {
-	const count = workerPartition?.workers ?? 10;
-	const bins = Array.from({ length: count }, () => ({ names: [] as string[], time: 0 }));
 	if (
-		!Number.isInteger(shard) ||
-		!bins[shard - 1] ||
 		!Array.isArray(names) ||
 		new Set(names).size !== names.length ||
 		names.some((name) => typeof name !== 'string' || !/^[\w-]+\/[\w-]+$/.test(name))
 	)
+		throw new Error('Invalid journey inventory or shard.');
+	const count = workerPartition ? workerCount(workerPartition.workers, names.length) : 10;
+	const bins = Array.from({ length: count }, () => ({ names: [] as string[], time: 0 }));
+	if (!Number.isInteger(shard) || !bins[shard - 1])
 		throw new Error('Invalid journey inventory or shard.');
 	const samples = names
 		.map((name) => durations[name])
