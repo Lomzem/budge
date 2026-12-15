@@ -3,6 +3,7 @@ import { v } from 'convex/values';
 
 import { accountKind } from './lib/accountKind';
 import { proposalOutcome, transferOutcome } from './lib/agentProposal';
+import { assignedMoney } from './lib/assignOperations';
 import { webhookKeyValidator } from './lib/plaidWebhook';
 import { targetValidator } from './lib/targets';
 
@@ -244,6 +245,15 @@ export default defineSchema({
 		),
 		bankRows: v.array(v.object({ bankRowId: v.id('imports'), matched: v.boolean() }))
 	}).index('by_moveId', ['moveId']),
+
+	agentRequests: defineTable({
+		requestHash: v.string(),
+		argsHash: v.string(),
+		result: assignedMoney,
+		expiresAt: v.number()
+	})
+		.index('by_requestHash', ['requestHash'])
+		.index('by_expiresAt', ['expiresAt']),
 
 	agentProposals: defineTable({
 		proposalId: v.string(),

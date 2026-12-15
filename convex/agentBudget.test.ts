@@ -1,11 +1,17 @@
+import { createHash } from 'node:crypto';
+
 import { afterEach, assert, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { api } from './_generated/api';
+import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import { assignmentKeyId } from './lib/agentKey';
 import {
 	agentGet,
+	agentKey,
+	agentKeyFingerprint,
 	agentPost,
 	agentPostText,
+	publicErrorCode,
 	startBudget,
 	useAgentKey,
 	useOwnerEnv,
@@ -227,6 +233,193 @@ describe('assigning money through the agent', () => {
 	});
 });
 
+describe('assignment retries', () => {
+	const path = '/agent/budget/assign';
+	const move = ({ ids }: Household) => ({
+		op: 'moveMoney',
+		fromCategoryId: ids['Emergency Fund'],
+		toCategoryId: ids.Vacation,
+		amount: 10
+	});
+	const request = (h: Household) => ({
+		month: '2026-08',
+		today: MID_MONTH,
+		requestId: 'vacation-1',
+		operations: [move(h)]
+	});
+
+	test('concurrent attempts move $10 once and a later retry returns the original balances', async () => {
+		const h = await household();
+		const { t, ids, owner } = h;
+		const body = request(h);
+		const expected = {
+			month: '2026-08',
+			readyToAssign: 2_500,
+			results: [move(h)],
+			updatedCategories: [
+				{ categoryId: ids['Emergency Fund'], assigned: 490, available: 490 },
+				{ categoryId: ids.Vacation, assigned: 10, available: 10 }
+			]
+		};
+		const attempts = await Promise.all([agentPost(t, path, body), agentPost(t, path, body)]);
+		for (const response of attempts) {
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual(expected);
+		}
+		const after = await budgetOf(t);
+		expect(after.named('Emergency Fund').assigned).toBe(490);
+		expect(after.named('Vacation').assigned).toBe(10);
+
+		await owner.mutation(api.budget.setAssigned, {
+			month: body.month,
+			categoryId: ids.Vacation,
+			amount: 4_000
+		});
+		const today = '2026-08-20';
+		ownersDateIs(today);
+		const retry = await agentPost(t, path, {
+			...body,
+			today,
+			operations: [
+				{
+					amount: 10,
+					toCategoryId: ids.Vacation,
+					fromCategoryId: ids['Emergency Fund'],
+					op: 'moveMoney'
+				}
+			]
+		});
+		expect(await retry.json()).toEqual(expected);
+		const current = await budgetOf(t, today);
+		expect(current.named('Emergency Fund').assigned).toBe(490);
+		expect(current.named('Vacation').assigned).toBe(40);
+	});
+
+	test('refuses changes to the month, amount or operation order without changing the budget', async () => {
+		const h = await household();
+		const other = { ...move(h), toCategoryId: h.ids.Rent };
+		const body = { ...request(h), operations: [move(h), other] };
+		expect((await agentPost(h.t, path, body)).status).toBe(200);
+		const before = await budgetJson(h.t);
+		for (const change of [
+			{ month: '2026-09' },
+			{ operations: [move(h), { ...other, amount: 11 }] },
+			{ operations: [other, move(h)] }
+		]) {
+			const refused = await agentPost(h.t, path, { ...body, ...change });
+			expect(refused.status).toBe(400);
+			expect(await refused.text()).toMatch(/requestId.*different arguments/);
+		}
+		expect(await budgetJson(h.t)).toEqual(before);
+	});
+
+	test('a refused batch leaves the ID free and a successful no-op reserves it', async () => {
+		const h = await household();
+		const body = request(h);
+		const refused = await agentPost(h.t, path, {
+			...body,
+			operations: [move(h), { ...move(h), amount: 500 }]
+		});
+		expect(refused.status).toBe(400);
+		expect(await refused.text()).toContain('short');
+		const noop = { ...body, operations: [{ op: 'cover', categoryId: h.ids.Vacation }] };
+		const first = await agentPost(h.t, path, noop);
+		expect(await first.json()).toMatchObject({ results: [{ amount: 0 }] });
+		expect((await agentPost(h.t, path, body)).status).toBe(400);
+		expect((await budgetOf(h.t)).named('Vacation').assigned).toBe(0);
+	});
+
+	test('a saved result cannot bypass exact cent validation on a retry', async () => {
+		const h = await household();
+		const body = request(h);
+		expect((await agentPost(h.t, path, body)).status).toBe(200);
+		const inexact = JSON.stringify(body).replace('"amount":10', '"amount":10.0000000000000001');
+		const refused = await agentPostText(h.t, path, inexact);
+		expect(refused.status).toBe(400);
+		expect(await refused.text()).toContain('cannot be read exactly');
+		expect((await budgetOf(h.t)).named('Vacation').assigned).toBe(10);
+	});
+
+	test('distinct IDs and calls without an ID each move money', async () => {
+		const h = await household();
+		for (const requestId of ['first', 'second', undefined, undefined]) {
+			expect((await agentPost(h.t, path, { ...request(h), requestId })).status).toBe(200);
+		}
+		const budget = await budgetOf(h.t);
+		expect(budget.named('Emergency Fund').assigned).toBe(460);
+		expect(budget.named('Vacation').assigned).toBe(40);
+	});
+
+	test('a revoked key cannot read a receipt and a replacement key has its own IDs', async () => {
+		const h = await household();
+		const body = request(h);
+		expect((await agentPost(h.t, path, body)).status).toBe(200);
+		const admitted = {
+			body: JSON.stringify(body),
+			keyId: await assignmentKeyId(agentKeyFingerprint)
+		};
+		const replacement = 'synthetic-replacement-key';
+		vi.stubEnv('BUDGE_AGENT_KEY_SHA256', createHash('sha256').update(replacement).digest('hex'));
+		expect(await publicErrorCode(h.t.mutation(internal.agentBudget.assign, admitted))).toBe(
+			'FORBIDDEN'
+		);
+		const denied = await agentPost(h.t, path, body);
+		expect(denied.status).toBe(401);
+		expect(await denied.text()).toBe('');
+		const fresh = await agentPost(h.t, path, body, replacement);
+		expect(await fresh.json()).toMatchObject({
+			updatedCategories: [{ assigned: 480 }, { assigned: 20 }]
+		});
+		const stored = await h.t.run((ctx) => ctx.db.query('agentRequests').collect());
+		expect(stored).toHaveLength(2);
+		for (const privateValue of [agentKey, agentKeyFingerprint, replacement, body.requestId]) {
+			expect(JSON.stringify(stored)).not.toContain(privateValue);
+		}
+	});
+
+	test('the seven-day window starts at success and expires even before cleanup', async () => {
+		const h = await household();
+		const body = request(h);
+		vi.setSystemTime(new Date('2026-08-15T12:00:01Z'));
+		expect((await agentPost(h.t, path, body)).status).toBe(200);
+		const today = '2026-08-22';
+		vi.setSystemTime(new Date('2026-08-22T12:00:00.999Z'));
+		const retry = () => agentPost(h.t, path, { ...body, today });
+		expect((await retry()).status).toBe(200);
+		expect((await budgetOf(h.t, today)).named('Vacation').assigned).toBe(10);
+		vi.setSystemTime(new Date('2026-08-22T12:00:01Z'));
+		expect((await retry()).status).toBe(200);
+		expect((await retry()).status).toBe(200);
+		expect((await budgetOf(h.t, today)).named('Vacation').assigned).toBe(20);
+	});
+
+	test('cleanup drains expired batches and retains live receipts and assignments', async () => {
+		const h = await household();
+		const body = request(h);
+		for (let i = 0; i < 51; i++) {
+			const response = await agentPost(h.t, path, {
+				...body,
+				requestId: String(i),
+				operations: [{ ...move(h), amount: 1 }]
+			});
+			expect(response.status).toBe(200);
+		}
+		const today = '2026-08-23';
+		vi.useFakeTimers();
+		ownersDateIs(today);
+		const live = { ...body, today };
+		expect((await agentPost(h.t, path, live)).status).toBe(200);
+		await h.t.mutation(internal.agentBudget.clearExpiredRequests, {});
+		const remaining = await h.t.run((ctx) => ctx.db.query('agentRequests').collect());
+		expect(remaining.length).toBeGreaterThan(1);
+		expect(remaining.length).toBeLessThan(52);
+		await h.t.finishAllScheduledFunctions(vi.runAllTimers);
+		expect(await h.t.run((ctx) => ctx.db.query('agentRequests').collect())).toHaveLength(1);
+		expect((await agentPost(h.t, path, live)).status).toBe(200);
+		expect((await budgetOf(h.t, today)).named('Vacation').assigned).toBe(61);
+	});
+});
+
 describe("the owner's today", () => {
 	test('refuses a today after the owner’s date, such as payday, and changes nothing', async () => {
 		const { t, ids } = await household();
@@ -436,6 +629,13 @@ describe('a refused assign request', () => {
 
 	test.each<[string, (h: Household) => string, string]>([
 		['a body that is not JSON', () => '{"month": ', 'The request body must be JSON.'],
+		['a blank request ID', (h) => body([setVacation(h)], { requestId: ' ' }), 'requestId must'],
+		['a null request ID', (h) => body([setVacation(h)], { requestId: null }), 'requestId must'],
+		[
+			'a long request ID',
+			(h) => body([setVacation(h)], { requestId: 'x'.repeat(129) }),
+			'requestId must'
+		],
 		[
 			'an unknown request field',
 			(h) => body([setVacation(h)], { dryRun: true }),

@@ -98,6 +98,7 @@ describe('the Budge MCP server', () => {
 		expect(batch('budge_manage_categories', 'operations')).toEqual([1, 50]);
 		expect(batch('budge_set_targets', 'targets')).toEqual([1, 50]);
 		expect(batch('budge_assign_money', 'operations')).toEqual([1, 100]);
+		expect(byName.get('budge_assign_money')?.annotations?.idempotentHint).toBe(false);
 		expect(batch('budge_approve_transactions', 'transactionIds')).toEqual([1, 100]);
 		expect(
 			(byName.get('budge_apply_proposal')?.inputSchema as JsonSchema | undefined)?.required
@@ -202,6 +203,24 @@ describe('the Budge MCP server', () => {
 		expect(answer.isError).toBe(true);
 		expect(answer.text).toContain('whole cents');
 		expect(sent).toEqual([]);
+	});
+
+	test('forwards the caller’s request ID unchanged for each assignment attempt', async () => {
+		const args = {
+			requestId: 'move:April.1',
+			month: '2026-04',
+			operations: [{ op: 'moveMoney', fromCategoryId: 'c1', toCategoryId: 'c2', amount: 10 }]
+		};
+		for (const requestId of ['', '   ', 'x'.repeat(129), null]) {
+			const result = await call('budge_assign_money', { ...args, requestId });
+			expect(result.isError).toBe(true);
+			expect(result.text).toContain('requestId');
+		}
+		expect(sent).toEqual([]);
+		for (let attempt = 0; attempt < 2; attempt++) {
+			expect((await call('budge_assign_money', args)).isError).toBe(false);
+		}
+		expect(sent.map(({ body }) => body)).toMatchObject([args, args]);
 	});
 
 	test("sends an assignment with the owner's local date and reports Budge's refusal as an error", async () => {

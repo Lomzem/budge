@@ -1,3 +1,4 @@
+import { v } from 'convex/values';
 import { Result } from 'effect';
 
 import { isIsoDate, isIsoMonth } from '../../src/lib/domain/dates';
@@ -14,8 +15,39 @@ import {
 	type Json,
 	type Parsed
 } from './agentBody';
-import { MAX_ASSIGN_OPERATIONS, MIN_BATCH_ITEMS } from './agentLimits';
+import {
+	MAX_ASSIGN_OPERATIONS,
+	MAX_ASSIGN_REQUEST_ID_LENGTH,
+	MIN_BATCH_ITEMS
+} from './agentLimits';
 import type { Refusal } from './agentQuery';
+
+const categoryId = v.id('categories');
+const amount = v.number();
+
+export const assignedMoney = v.object({
+	month: v.string(),
+	readyToAssign: v.number(),
+	results: v.array(
+		v.union(
+			v.object({ op: v.literal('setAssigned'), categoryId, amount }),
+			v.object({
+				op: v.literal('moveMoney'),
+				fromCategoryId: categoryId,
+				toCategoryId: categoryId,
+				amount
+			}),
+			v.object({
+				op: v.literal('cover'),
+				categoryId,
+				fromCategoryId: v.union(categoryId, v.null()),
+				amount
+			}),
+			v.object({ op: v.literal('assignNeeded'), categoryId, amount })
+		)
+	),
+	updatedCategories: v.array(v.object({ categoryId, assigned: amount, available: amount }))
+});
 
 export type AssignOperation<C extends string = string> =
 	| { op: 'setAssigned'; categoryId: C; amount: number }
@@ -24,6 +56,7 @@ export type AssignOperation<C extends string = string> =
 	| { op: 'assignNeeded'; categoryId: C };
 
 export interface AssignRequest {
+	requestId: string | undefined;
 	month: string;
 	today: string;
 	operations: AssignOperation[];
@@ -93,8 +126,22 @@ function parseOperation(value: unknown, index: number): Parsed<AssignOperation> 
 
 function requestOf(value: unknown): Parsed<AssignRequest> {
 	return Result.gen(function* () {
-		const body = yield* fieldsAt(value, ['month', 'today', 'operations'], 'The request');
-		const { month, today, operations } = body;
+		const body = yield* fieldsAt(
+			value,
+			['month', 'today', 'operations', 'requestId'],
+			'The request'
+		);
+		const { month, today, operations, requestId } = body;
+		if (
+			requestId !== undefined &&
+			(typeof requestId !== 'string' ||
+				requestId.trim() === '' ||
+				requestId.length > MAX_ASSIGN_REQUEST_ID_LENGTH)
+		) {
+			return yield* problem(
+				`requestId must be non-empty text up to ${String(MAX_ASSIGN_REQUEST_ID_LENGTH)} characters.`
+			);
+		}
 		if (typeof month !== 'string' || !isIsoMonth(month)) {
 			return yield* problem('month must be YYYY-MM, e.g. 2026-10.');
 		}
@@ -111,6 +158,7 @@ function requestOf(value: unknown): Parsed<AssignRequest> {
 			);
 		}
 		return {
+			requestId,
 			month,
 			today,
 			operations: yield* Result.all(

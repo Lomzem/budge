@@ -14,7 +14,7 @@ import type { Approval } from './agentApprovals';
 import type { ManagedCategories } from './agentCategories';
 import type { ApplyAnswer, RecentProposals, UndoAnswer } from './agentProposals';
 import { budgetMonth } from './budget';
-import { admitsAgentKey } from './lib/agentKey';
+import { assignmentKeyId, authenticatedFingerprint } from './lib/agentKey';
 import { readBudget } from './lib/budget';
 import { categoryTree, readCategoryTree, readReadyToAssign } from './lib/categories';
 import {
@@ -148,14 +148,16 @@ async function boundedText(request: Request) {
 
 type HttpCtx = Parameters<Parameters<typeof httpAction>[0]>[0];
 
-function withAgentKey(answer: (ctx: HttpCtx, request: Request) => Promise<Response>) {
+function withAgentKey(
+	answer: (ctx: HttpCtx, request: Request, fingerprint: string) => Promise<Response>
+) {
 	return httpAction(async (ctx, request) => {
-		const admitted = await admitsAgentKey(
+		const fingerprint = await authenticatedFingerprint(
 			request.headers.get('authorization'),
 			env.BUDGE_AGENT_KEY_SHA256
 		);
-		if (!admitted) return new Response(null, { status: 401 });
-		return await answer(ctx, request);
+		if (fingerprint === null) return new Response(null, { status: 401 });
+		return await answer(ctx, request, fingerprint);
 	});
 }
 
@@ -163,11 +165,13 @@ function agentRoute(answer: (ctx: HttpCtx, query: URLSearchParams) => Promise<Re
 	return withAgentKey(async (ctx, request) => await answer(ctx, new URL(request.url).searchParams));
 }
 
-function agentPostRoute(answer: (ctx: HttpCtx, body: string) => Promise<Response>) {
-	return withAgentKey(async (ctx, request) => {
+function agentPostRoute(
+	answer: (ctx: HttpCtx, body: string, fingerprint: string) => Promise<Response>
+) {
+	return withAgentKey(async (ctx, request, fingerprint) => {
 		const body = await boundedText(request);
 		if (body === null) return tooLarge();
-		return await answer(ctx, body);
+		return await answer(ctx, body, fingerprint);
 	});
 }
 
@@ -215,19 +219,20 @@ function writeFailure(error: unknown): AgentWriteRefused | AgentWriteFailed {
 	return new AgentWriteRefused({ refused: refusal.message ?? refusal.code });
 }
 
-function atomicWriteRoute<Answer>(write: AgentWrite<Answer>, wire: (answer: Answer) => unknown) {
-	return agentPostRoute(
-		async (ctx, body) =>
-			await Effect.runPromise(
-				Effect.tryPromise({
-					try: () => ctx.runMutation(write, { body }),
-					catch: writeFailure
-				}).pipe(
-					Effect.map((answer) => json(wire(answer))),
-					Effect.catchTag('AgentWriteRefused', (refusal) => Effect.succeed(refuse(refusal)))
-				)
-			)
+function writeResponse<Answer>(write: () => Promise<Answer>, wire: (answer: Answer) => unknown) {
+	return Effect.runPromise(
+		Effect.tryPromise({
+			try: write,
+			catch: writeFailure
+		}).pipe(
+			Effect.map((answer) => json(wire(answer))),
+			Effect.catchTag('AgentWriteRefused', (refusal) => Effect.succeed(refuse(refusal)))
+		)
 	);
+}
+
+function atomicWriteRoute<Answer>(write: AgentWrite<Answer>, wire: (answer: Answer) => unknown) {
+	return agentPostRoute((ctx, body) => writeResponse(() => ctx.runMutation(write, { body }), wire));
 }
 
 export const manageCategoriesRoute: PublicHttpAction = atomicWriteRoute(
@@ -240,10 +245,13 @@ export const setTargetsRoute: PublicHttpAction = atomicWriteRoute(
 	targetsForAgent
 );
 
-export const assignMoneyRoute: PublicHttpAction = atomicWriteRoute(
-	internal.agentBudget.assign,
-	assignedMoneyForAgent
-);
+export const assignMoneyRoute: PublicHttpAction = agentPostRoute(async (ctx, body, fingerprint) => {
+	const keyId = await assignmentKeyId(fingerprint);
+	return await writeResponse(
+		() => ctx.runMutation(internal.agentBudget.assign, { body, keyId }),
+		assignedMoneyForAgent
+	);
+});
 
 export const approveTransactionsRoute: PublicHttpAction = atomicWriteRoute(
 	internal.agentApprovals.set,
