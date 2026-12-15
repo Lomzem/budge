@@ -132,6 +132,8 @@ export const transactions = {
 				await adding.getByLabel('Amount').fill('7.00');
 				await adding.getByRole('button', { name: 'Save', exact: true }).click();
 				await create.held;
+				await expect(adding.getByLabel('Amount')).not.toBeEditable();
+				await expect(adding.getByLabel('Payee')).not.toBeEditable();
 				await page.keyboard.press('Escape');
 				await expect(adding).toBeHidden();
 			});
@@ -142,6 +144,7 @@ export const transactions = {
 					.first()
 					.click();
 				await expect(editing.getByLabel('Payee')).toHaveValue('Sample Landlord');
+				await editing.getByLabel('Amount').focus();
 				create.release();
 			});
 
@@ -152,7 +155,50 @@ export const transactions = {
 				await expect(editing.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
 				await expect(editing).toHaveAttribute('data-state', 'open');
 				await expect(editing.getByLabel('Payee')).toHaveValue('Sample Landlord');
+				await expect(editing.getByLabel('Amount')).toBeFocused();
 				await expect(editing.getByRole('alert').filter({ hasText: /\S/ })).toHaveCount(0);
+			});
+
+			await step('a keyboard save locks a split until the server rejects its date', async () => {
+				const split = await holdResponseTo(page, 'transactions:create');
+				await page.goto('/transactions');
+				await page.getByRole('button', { name: 'Add Transaction' }).click();
+				const account = adding.getByRole('combobox', { name: 'Account' });
+				const date = adding.getByLabel('Date');
+				const category = adding.getByLabel('Line 1 Category');
+				const amount = adding.getByLabel('Line 2 amount');
+				await date.fill('2000-01-01');
+				await adding.getByLabel('Amount').fill('7.00');
+				await choose(adding.getByLabel('Category or Transfer'), 'Split across Categories');
+				await choose(category, 'Groceries');
+				await adding.getByLabel('Line 1 amount').fill('5.00');
+				await choose(adding.getByLabel('Line 2 Category'), 'Gifts');
+				await adding.getByRole('button', { name: 'Add memo to line 1' }).click();
+				const memo = adding.getByLabel('Line 1 memo');
+				await memo.fill('Bakery');
+				await amount.fill('2.00');
+				await amount.press('Control+Enter');
+				await split.held;
+				await page.keyboard.press('9');
+				await expect(amount).toHaveValue('2.00');
+				await expect(memo).not.toBeEditable();
+				await expect(adding.getByRole('button', { name: 'Add line' })).toBeDisabled();
+				for (const picker of [account, category]) {
+					await expect(picker).toBeDisabled();
+					await picker.click({ force: true });
+					await expect(page.getByRole('listbox')).toBeHidden();
+				}
+				split.release();
+				await expect(date).toHaveAccessibleDescription(/cutover date/);
+				await expect(date).toBeFocused();
+				await expect(date).toHaveValue('2000-01-01');
+				await expect(amount).toBeEditable();
+				await expect(amount).toHaveValue('2.00');
+				await expect(memo).toHaveValue('Bakery');
+				await expect(category).toHaveText('Groceries');
+				await date.fill(localToday());
+				await amount.press('Control+Enter');
+				await expect(adding).toBeHidden();
 			});
 		}
 	},
@@ -194,11 +240,24 @@ export const transactions = {
 				async () => {
 					await dialog.getByLabel('Payee').fill('Sample E2E Kettle One');
 					await dialog.getByLabel('Amount').fill('11.00');
+					const category = dialog.getByLabel('Category or Transfer');
+					await choose(category, 'Groceries');
 					await saveAndAdd.click();
 					await create.held;
 					await expect(saveAndAdd).toBeDisabled();
 					await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 					await saveAndAdd.click({ force: true });
+					await dialog.getByLabel('Amount').press('9');
+					await expect(dialog.getByLabel('Amount')).toHaveValue('11.00');
+					await expect(dialog.getByLabel('Payee')).not.toBeEditable();
+					await expect(dialog.getByLabel('Date')).not.toBeEditable();
+					await expect(dialog.getByRole('radio', { name: 'Inflow' })).toBeDisabled();
+					await expect(changeAccount).toBeDisabled();
+					await expect(dialog.getByRole('button', { name: 'Add memo' })).toBeDisabled();
+					await expect(dialog.getByRole('button', { name: 'Split' })).toBeDisabled();
+					await expect(dialog.getByRole('checkbox', { name: /^Remember for/ })).toBeDisabled();
+					await category.press('ArrowDown');
+					await expect(page.getByRole('listbox')).toBeHidden();
 					await dialog.getByLabel('Amount').press('Enter');
 				}
 			);

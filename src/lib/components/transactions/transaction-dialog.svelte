@@ -596,34 +596,9 @@
 	</fieldset>
 {/snippet}
 
-<Dialog.Root bind:open={() => open, requestOpen}>
-	<Dialog.Content
-		onkeydown={(event: KeyboardEvent) => {
-			if (
-				shown.selection.kind !== 'split' ||
-				event.key !== 'Enter' ||
-				event.isComposing ||
-				!(event.ctrlKey || event.metaKey)
-			)
-				return;
-			submit(event);
-		}}
-		onOpenAutoFocus={(event: Event) => {
-			if (bankChange !== null) {
-				event.preventDefault();
-				bankChange.focus();
-				return;
-			}
-			if (transaction !== undefined || defaultAccountId === undefined) return;
-			event.preventDefault();
-			document.getElementById('transaction-payee')?.focus();
-		}}
-		{returnFocus}
-	>
-		<Dialog.Header>
-			<Dialog.Title>{transaction ? 'Edit Transaction' : 'Add Transaction'}</Dialog.Title>
-		</Dialog.Header>
-		<form class="flex flex-col gap-3 sm:gap-4" novalidate onsubmit={submit}>
+{#snippet transactionForm()}
+	<form class="flex flex-col gap-3 sm:gap-4" novalidate onsubmit={submit}>
+		<fieldset class="contents" disabled={saving}>
 			{#if flagged.length > 0}
 				<section
 					bind:this={bankChange}
@@ -925,38 +900,69 @@
 					{/if}
 				</section>
 			{/if}
-			<Dialog.Footer {error} errorId="transaction-error">
-				{#if transaction && !locked}
-					<Button
-						type="button"
-						variant="destructive"
-						disabled={saving}
-						onclick={() => (confirmDelete = true)}
-					>
-						Delete
-					</Button>
-				{/if}
-				{#if !transaction}
-					<Button
-						type="button"
-						variant="outline"
-						disabled={saving || shown.payload.kind === 'waiting'}
-						onclick={() => save('addAnother')}
-					>
-						Save and add another
-					</Button>
-				{/if}
+		</fieldset>
+		<Dialog.Footer {error} errorId="transaction-error">
+			{#if transaction && !locked}
 				<Button
-					type="submit"
-					aria-keyshortcuts={shown.selection.kind === 'split'
-						? 'Control+Enter Meta+Enter'
-						: undefined}
-					disabled={saving || (!approveWithoutEdits && shown.payload.kind === 'waiting')}
+					type="button"
+					variant="destructive"
+					disabled={saving}
+					onclick={() => (confirmDelete = true)}
 				>
-					{submitLabel}
+					Delete
 				</Button>
-			</Dialog.Footer>
-		</form>
+			{/if}
+			{#if !transaction}
+				<Button
+					type="button"
+					variant="outline"
+					disabled={saving || shown.payload.kind === 'waiting'}
+					onclick={() => save('addAnother')}
+				>
+					Save and add another
+				</Button>
+			{/if}
+			<Button
+				type="submit"
+				aria-keyshortcuts={shown.selection.kind === 'split'
+					? 'Control+Enter Meta+Enter'
+					: undefined}
+				disabled={saving || (!approveWithoutEdits && shown.payload.kind === 'waiting')}
+			>
+				{submitLabel}
+			</Button>
+		</Dialog.Footer>
+	</form>
+{/snippet}
+
+<Dialog.Root bind:open={() => open, requestOpen}>
+	<Dialog.Content
+		onkeydown={(event: KeyboardEvent) => {
+			if (
+				shown.selection.kind !== 'split' ||
+				event.key !== 'Enter' ||
+				event.isComposing ||
+				!(event.ctrlKey || event.metaKey)
+			)
+				return;
+			submit(event);
+		}}
+		onOpenAutoFocus={(event: Event) => {
+			if (bankChange !== null) {
+				event.preventDefault();
+				bankChange.focus();
+				return;
+			}
+			if (transaction !== undefined || defaultAccountId === undefined) return;
+			event.preventDefault();
+			document.getElementById('transaction-payee')?.focus();
+		}}
+		{returnFocus}
+	>
+		<Dialog.Header>
+			<Dialog.Title>{transaction ? 'Edit Transaction' : 'Add Transaction'}</Dialog.Title>
+		</Dialog.Header>
+		{@render transactionForm()}
 	</Dialog.Content>
 </Dialog.Root>
 
