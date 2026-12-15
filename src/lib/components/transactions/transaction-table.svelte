@@ -1337,7 +1337,9 @@
 			</div>
 		</Table.Cell>
 		<Table.Cell align="center" showFrom="lg">
-			<span class="flex justify-center">{@render cleared(row, payee)}</span>
+			<span class="flex h-6 items-center justify-center pointer-coarse:h-7">
+				{@render cleared(row, payee)}
+			</span>
 		</Table.Cell>
 		<Table.Cell showFrom="2xl">
 			{#if !row.approved}
@@ -1465,7 +1467,7 @@
 	{#if row.reconciled}
 		<button
 			type="button"
-			class="grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-accent active:bg-pressed"
+			class="grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-accent active:bg-pressed @lg:h-10 @lg:pointer-coarse:h-11"
 			aria-label="Reconciled: {payee}, edit Transaction to unlock"
 			aria-disabled={rowBusy(row)}
 			onclick={() => {

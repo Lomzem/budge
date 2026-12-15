@@ -123,7 +123,7 @@
 	});
 	let errorChecksDraft = false;
 
-	const locked = $derived(transaction?.reconciled === true && !unlocked);
+	const locked = $derived(transaction?.reconciled === true);
 	const startingBalance = $derived(transaction?.startingBalance === true);
 	let bankChangeAsActedOn = untrack(() => transaction);
 	const bankChangeShown = $derived.by(() => {
@@ -678,7 +678,12 @@
 					</Button>
 				</div>
 			{:else if unlocked}
-				<p role="status" class="text-sm text-muted-foreground">Unlocked</p>
+				<p
+					role="status"
+					class="flex min-h-8 items-center text-sm text-muted-foreground pointer-coarse:min-h-11"
+				>
+					Unlocked
+				</p>
 			{/if}
 			{#if accountShownAsContext}
 				<div class="flex items-center justify-between gap-2 text-sm">
@@ -912,15 +917,17 @@
 			{/if}
 		</fieldset>
 		<Dialog.Footer {error} errorId="transaction-error">
-			{#if transaction && !locked}
-				<Button
-					type="button"
-					variant="destructive"
-					disabled={saving}
-					onclick={() => (confirmDelete = true)}
-				>
-					Delete
-				</Button>
+			{#if transaction}
+				<div class={['grid', locked && 'invisible']}>
+					<Button
+						type="button"
+						variant="destructive"
+						disabled={saving || locked}
+						onclick={() => (confirmDelete = true)}
+					>
+						Delete
+					</Button>
+				</div>
 			{/if}
 			{#if !transaction}
 				<Button

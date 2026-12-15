@@ -190,6 +190,29 @@ export const reconciliation = {
 					await expect(lock).toBeVisible();
 				}
 			);
+
+			await step('reconciling in another tab locks the open adjustment again', async () => {
+				await lock.click();
+				const amount = dialog.getByLabel('Amount', { exact: true });
+				await dialog.getByRole('button', { name: 'Unlock', exact: true }).click();
+				await page.getByRole('alertdialog').getByRole('button', { name: 'Unlock now' }).click();
+				await expect(amount).toBeEnabled();
+				const other = await page.context().newPage();
+				try {
+					await other.goto('/');
+					await openAccount(other, 'Card');
+					await other.getByRole('button', { name: 'Reconcile', exact: true }).click();
+					await other
+						.getByRole('button', { name: /^The bank shows the same: reconcile at/ })
+						.click();
+					await expect(other.getByRole('dialog')).toBeHidden();
+					await expect(amount).toBeDisabled();
+					await expect(dialog.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
+					await expect(dialog.getByText('Unlocked', { exact: true })).toHaveCount(0);
+				} finally {
+					await other.close();
+				}
+			});
 		}
 	}
 } satisfies Record<string, Journey>;
