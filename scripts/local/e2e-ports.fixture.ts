@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:net';
 import { claimE2EPorts } from './e2e-ports';
 
-const ports = await claimE2EPorts(process.cwd());
+const { ports, release } = await claimE2EPorts(process.cwd());
 const servers: Server[] = [];
 await Promise.all(
 	Object.values(ports).map((port) => {
@@ -16,5 +16,6 @@ await Promise.all(
 console.log(JSON.stringify(ports));
 process.stdin.once('data', () => {
 	for (const server of servers) server.close();
+	release();
 	process.stdin.destroy();
 });

@@ -9,9 +9,10 @@ import { claimE2EPorts } from './e2e-ports';
 import { processGroupAlive, stopProcessGroup } from './processes';
 
 type Identity = Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>;
+type PortClaim = Awaited<ReturnType<typeof claimE2EPorts>>;
 interface TestBackend {
 	dir: string;
-	ports: Awaited<ReturnType<typeof claimE2EPorts>>;
+	ports: PortClaim['ports'];
 	ready: ReturnType<typeof waitForAnonymousBackend>;
 	execute: (command: string[], env: NodeJS.ProcessEnv) => Promise<number>;
 }
@@ -23,6 +24,7 @@ export async function withTestBackend(
 	run: (first: TestBackend, startSecondary?: () => Promise<TestBackend>) => Promise<void>
 ) {
 	const dirs: string[] = [];
+	const claims: PortClaim[] = [];
 	const pids = new Set<number>();
 	let closing: Promise<void> | undefined;
 	function ensureOpen() {
@@ -38,6 +40,7 @@ export async function withTestBackend(
 	}
 	function cleanUp() {
 		closing ??= Promise.all([...pids].map(stopProcessGroup)).then(() => {
+			for (const claim of claims) claim.release();
 			for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 		});
 		return closing;
@@ -68,7 +71,9 @@ export async function withTestBackend(
 				const cache = join(first.dir, '.local-app', '.cache', 'convex');
 				if (existsSync(cache)) cpSync(cache, join(home, '.cache', 'convex'), { recursive: true });
 			}
-			const ports = await claimE2EPorts(dir, first ? Object.values(first.ports) : []);
+			const claim = await claimE2EPorts(dir, first ? Object.values(first.ports) : []);
+			claims.push(claim);
+			const { ports } = claim;
 			ensureOpen();
 			const logPath = join(dir, 'convex.log');
 			const backend = spawnAnonymousBackend(dir, logPath, ports, home);
