@@ -14,12 +14,12 @@ export function partition(names: string[], shard: number) {
 		throw new Error('Invalid journey inventory or shard.');
 	const samples = names
 		.map((name) => durations[name])
-		.filter((n) => n !== undefined)
+		.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0)
 		.sort((a, b) => a - b);
 	const fallback = samples[Math.floor(samples.length / 2)] ?? 1;
 	function weight(name: string) {
 		const n = durations[name];
-		return n ?? fallback;
+		return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : fallback;
 	}
 	for (const name of names.toSorted((a, b) => weight(b) - weight(a))) {
 		const lightest = bins.reduce((a, b) => (a.time <= b.time ? a : b));

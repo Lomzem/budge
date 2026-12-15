@@ -23,13 +23,22 @@ async function main() {
 	const shard = process.env.E2E_SHARD;
 	const args = process.argv.slice(2);
 	if (shard && args.length) throw new Error('CI shards cannot filter journeys.');
+	const start = performance.now();
+	let done = start;
+	let report: string | undefined;
+	function phase(name: string, since: number) {
+		if (shard) console.log('phase', name, Math.round(performance.now() - since));
+	}
 	await withTestBackend(checkout, 'e2e', credentials, async ({ dir, ports, ready }) => {
+		phase('checkout', start);
+		const setup = performance.now();
 		const env = {
 			...inheritedEnvWithoutDeploymentSettings(),
 			PUBLIC_CONVEX_URL: 'http://127.0.0.1:' + String(ports.cloud),
 			PUBLIC_CLERK_PUBLISHABLE_KEY: credentials.PUBLIC_CLERK_PUBLISHABLE_KEY
 		};
-		async function run(command: string[], extra: NodeJS.ProcessEnv = {}) {
+		async function run(name: string, command: string[], extra: NodeJS.ProcessEnv = {}) {
+			const before = performance.now();
 			const child = spawn(process.execPath, command, {
 				cwd: dir,
 				env: { ...env, ...extra },
@@ -37,21 +46,25 @@ async function main() {
 			});
 			redactInto(child.stdout, process.stdout);
 			redactInto(child.stderr, process.stderr);
-			if ((await exitCode(child)) !== 0)
-				throw new Error('Failed: ' + command.slice(0, 3).join(' '));
+			const code = await exitCode(child);
+			phase(name, before);
+			if (code !== 0) throw new Error('Failed: ' + command.slice(0, 3).join(' '));
 		}
 		const playwright = ['x', 'playwright', 'test'];
 		const reporter = '--reporter=./e2e/receipts.ts';
 		const tasks = await Promise.allSettled([
-			ready,
-			run(['run', 'build']),
+			ready.finally(() => {
+				phase('backend', setup);
+			}),
+			run('build', ['run', 'build']),
 			testUserProblem(credentials).then((problem) => {
+				phase('test-user', setup);
 				if (problem) throw new Error(problem);
 			}),
 			...(shard
 				? [
-						run(['x', 'playwright', 'install', '--only-shell', 'chromium']),
-						run([...playwright, '--list', reporter])
+						run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']),
+						run('discovery', [...playwright, '--list', reporter])
 					]
 				: [])
 		]);
@@ -59,20 +72,24 @@ async function main() {
 		const testEnv = {
 			...credentials,
 			E2E_PREBUILT: '1',
+			...(shard ? { E2E_TESTS_START: String(Date.now()) } : {}),
 			E2E_OWN_PREVIEW: '1',
 			E2E_PREVIEW_PORT: String(ports.preview)
 		};
-		if (!shard) return run([...playwright, ...args], testEnv);
+		if (!shard) return run('tests', [...playwright, ...args], testEnv);
 		const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
 		const selected = partition(all, Number(shard));
-		await run([...playwright, reporter, '--grep', ' (?:' + selected.join('|') + ') '], testEnv);
+		await run(
+			'tests',
+			[...playwright, reporter, '--grep', ' (?:' + selected.join('|') + ') '],
+			testEnv
+		);
 		const passed = readPassed(selected, readFileSync(join(dir, 'passed.json'), 'utf8'));
-		if (process.env.GITHUB_OUTPUT)
-			appendFileSync(
-				process.env.GITHUB_OUTPUT,
-				'shard' + shard + '=' + JSON.stringify({ all, passed }) + '\n'
-			);
+		report = 'shard' + String(Number(shard)) + '=' + JSON.stringify({ all, passed }) + '\n';
+		done = performance.now();
 	});
+	phase('cleanup', done);
+	if (process.env.GITHUB_OUTPUT && report) appendFileSync(process.env.GITHUB_OUTPUT, report);
 }
 
 try {
