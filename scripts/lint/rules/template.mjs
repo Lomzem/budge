@@ -69,8 +69,9 @@ function pill({ node, role, texts }, tokens) {
 	if (has(/^(?:(?:status|count|filter)-)?(?:pill|badge|chip|tag)$/)) return true;
 	if (tokens.includes('rounded-full')) {
 		if (descendantText(node.fragment)) return true;
+		if (allowsRoundControl(node)) return false;
 		if (role === 'button' || role === 'Button') return !roundButton(node, tokens);
-		return has(/^px?-(?!0$)/) && !allowsRoundControl(node);
+		return has(/^px?-(?!0$)/);
 	}
 	if (!texts.length) return false;
 	return (

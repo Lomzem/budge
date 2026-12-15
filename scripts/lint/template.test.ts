@@ -18,6 +18,11 @@ test.each([
 	],
 	[
 		'no-pills',
+		'<button class="rounded-full px-4 py-1"><Icon/></button>',
+		'<button role="switch" class="rounded-full p-2"><span/></button>'
+	],
+	[
+		'no-pills',
 		'<button class="rounded-full px-4 py-1" aria-label="3 waiting" />',
 		'<button class="rounded-full w-8 h-8 px-2" aria-label="Add"><Icon/></button>'
 	],
