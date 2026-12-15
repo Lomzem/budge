@@ -21,8 +21,8 @@ async function ephemeralPort() {
 	return port;
 }
 
-export async function claimE2EPorts(dir: string) {
-	const backend = await claimBackendPorts(dir, await ephemeralPort());
-	const preview = await freePort(await ephemeralPort(), [backend.cloud, backend.site]);
+export async function claimE2EPorts(dir: string, taken: number[] = []) {
+	const backend = await claimBackendPorts(dir, await ephemeralPort(), taken);
+	const preview = await freePort(await ephemeralPort(), [...taken, backend.cloud, backend.site]);
 	return { ...backend, preview };
 }

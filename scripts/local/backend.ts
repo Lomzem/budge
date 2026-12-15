@@ -40,14 +40,42 @@ export function anonymousConvexEnv(): NodeJS.ProcessEnv {
 	return { ...inheritedEnvWithoutDeploymentSettings(), CONVEX_AGENT_MODE: 'anonymous' };
 }
 
+interface TestRuntime {
+	home: string | undefined;
+	ensureOpen: () => void;
+	track: (child: ChildProcess) => void;
+}
+
+export function runLocalCommand(
+	dir: string,
+	command: string[],
+	env: NodeJS.ProcessEnv,
+	test?: TestRuntime,
+	stdin?: string
+) {
+	test?.ensureOpen();
+	const home = test?.home;
+	const child = spawn(process.execPath, command, {
+		cwd: dir,
+		env: home ? { ...env, HOME: home, TMPDIR: home } : env,
+		detached: test !== undefined,
+		stdio: ['pipe', 'pipe', 'pipe']
+	});
+	test?.track(child);
+	redactInto(child.stdout, process.stdout);
+	redactInto(child.stderr, process.stderr);
+	child.stdin.end(stdin);
+	return exitCode(child);
+}
+
 export async function runConvex(
 	deployment: LocalDeployment,
 	dir: string,
 	args: string[],
 	stdin?: string,
-	home?: string
+	test?: TestRuntime
 ) {
-	const binding = mkdtempSync(join(tmpdir(), 'budge-convex-'));
+	const binding = mkdtempSync(join(test ? join(dir, '.local-app') : tmpdir(), 'budge-convex-'));
 	const envFile = join(binding, 'deployment.env');
 	writeFileSync(
 		envFile,
@@ -55,22 +83,13 @@ export async function runConvex(
 		{ mode: 0o600 }
 	);
 	try {
-		const child = spawn(
-			process.execPath,
+		return await runLocalCommand(
+			dir,
 			[...noAutomaticEnvFile(), convexCli, ...args, '--env-file', envFile],
-			{
-				cwd: dir,
-				env: {
-					...inheritedEnvWithoutDeploymentSettings(),
-					...(home ? { HOME: home, TMPDIR: home } : {})
-				},
-				stdio: ['pipe', 'pipe', 'pipe']
-			}
+			inheritedEnvWithoutDeploymentSettings(),
+			test,
+			stdin
 		);
-		redactInto(child.stdout, process.stdout);
-		redactInto(child.stderr, process.stderr);
-		child.stdin.end(stdin);
-		return await exitCode(child);
 	} finally {
 		rmSync(binding, { recursive: true, force: true });
 	}
@@ -103,14 +122,18 @@ function moveLocalConfig(dir: string, ports: BackendPorts) {
 	writeFileSync(path, `${JSON.stringify({ ...config, ports }, null, 2)}\n`);
 }
 
-export async function claimBackendPorts(dir: string, preferred?: number): Promise<BackendPorts> {
+export async function claimBackendPorts(
+	dir: string,
+	preferred?: number,
+	taken: number[] = []
+): Promise<BackendPorts> {
 	if (backendStillRunning(dir)) {
 		throw new Error(
 			"a backend for this checkout's .convex/local is still running outside `bun run app up`; stop it first."
 		);
 	}
-	const cloud = await freePort(preferred ?? readLocalConfig(dir)?.cloudPort ?? 3210);
-	const site = await freePort(cloud + 1, [cloud]);
+	const cloud = await freePort(preferred ?? readLocalConfig(dir)?.cloudPort ?? 3210, taken);
+	const site = await freePort(cloud + 1, [...taken, cloud]);
 	moveLocalConfig(dir, { cloud, site });
 	return { cloud, site };
 }
@@ -166,21 +189,35 @@ function repushAfterEnvVarsChange(dir: string) {
 	utimesSync(join(dir, 'convex', 'auth.config.ts'), now, now);
 }
 
+function startupFailure(logPath: string) {
+	let log: string;
+	try {
+		log = readFileSync(logPath, 'utf8');
+	} catch {
+		return '';
+	}
+	if (/Requested port \d+ is not available|EADDRINUSE|Address already in use/i.test(log))
+		return ', port unavailable';
+	if (log.includes('Failed to run backend binary')) return ', backend binary failed';
+	if (log.includes('Failed to fetch latest backend version')) return ', version lookup failed';
+	if (log.includes('Local backend did not start on port')) return ', startup timeout';
+	return '';
+}
+
 export async function waitForAnonymousBackend(
 	backend: ChildProcess,
 	dir: string,
 	logPath: string,
 	ports: BackendPorts,
 	credentials: Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>,
-	disposable = false,
-	home?: string
+	test?: TestRuntime
 ) {
-	let backendExited = false;
-	void exitCode(backend).then(() => {
-		backendExited = true;
-	});
 	const stillRunning = () => {
-		if (backendExited) throw new Error('`convex dev` exited early');
+		if (backend.exitCode === null && backend.signalCode === null) return;
+		const status = backend.signalCode
+			? 'signal ' + backend.signalCode
+			: 'exit ' + String(backend.exitCode);
+		throw new Error('`convex dev` exited early (' + status + startupFailure(logPath) + ')');
 	};
 
 	let deployment: LocalDeployment | undefined;
@@ -195,13 +232,16 @@ export async function waitForAnonymousBackend(
 		250
 	);
 	if (deployment === undefined) throw new Error('the anonymous backend did not start');
+	stillRunning();
 
 	const variables = [
-		...(disposable ? [`BUDGE_TEST_ORIGIN=${deployment.url}`] : []),
+		...(test ? [`BUDGE_TEST_ORIGIN=${deployment.url}`] : []),
 		`CLERK_JWT_ISSUER_DOMAIN=${credentials.CLERK_JWT_ISSUER_DOMAIN}`,
 		`BUDGE_OWNER_SUBJECT=${credentials.E2E_CLERK_USER_ID}`
 	].join('\n');
-	if ((await runConvex(deployment, dir, ['env', 'set', '--force'], variables, home)) !== 0) {
+	const code = await runConvex(deployment, dir, ['env', 'set', '--force'], variables, test);
+	stillRunning();
+	if (code !== 0) {
 		throw new Error('setting the backend env vars failed');
 	}
 	repushAfterEnvVarsChange(dir);

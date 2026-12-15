@@ -1,9 +1,28 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { claimE2EPorts } from './e2e-ports';
 import { portInUse } from './processes';
+
+test('workers exclude every unbound port even when the OS repeats its suggestion', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'budge-ports-'));
+	const address = vi.spyOn(Server.prototype, 'address').mockImplementation(() => ({
+		address: '127.0.0.1',
+		family: 'IPv4',
+		port: 42512
+	}));
+	try {
+		const primary = [42512, 42514, 42516];
+		const secondary = await claimE2EPorts(dir, primary);
+		expect(new Set([...primary, ...Object.values(secondary)]).size).toBe(6);
+	} finally {
+		address.mockRestore();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 function launch() {
 	const cwd = mkdtempSync(join(tmpdir(), 'budge-ports-'));

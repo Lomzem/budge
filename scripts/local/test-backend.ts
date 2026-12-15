@@ -1,38 +1,53 @@
+import type { ChildProcess } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnAnonymousBackend, waitForAnonymousBackend } from './backend';
+import { runLocalCommand, spawnAnonymousBackend, waitForAnonymousBackend } from './backend';
 import { copyCheckout } from './checkout';
 import type { Credentials } from './credentials';
 import { claimE2EPorts } from './e2e-ports';
-import { stopProcessGroup } from './processes';
+import { processGroupAlive, stopProcessGroup } from './processes';
 
 type Identity = Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>;
 interface TestBackend {
 	dir: string;
 	ports: Awaited<ReturnType<typeof claimE2EPorts>>;
 	ready: ReturnType<typeof waitForAnonymousBackend>;
+	execute: (command: string[], env: NodeJS.ProcessEnv) => Promise<number>;
 }
 
 export async function withTestBackend(
 	checkout: string,
 	purpose: 'capacity' | 'e2e' | 'shard',
 	identity: Identity,
-	run: (first: TestBackend, ...others: TestBackend[]) => Promise<void>
+	run: (first: TestBackend, startSecondary?: () => Promise<TestBackend>) => Promise<void>
 ) {
 	const dirs: string[] = [];
-	const pids: number[] = [];
-	let closing = false;
-	async function cleanUp() {
-		closing = true;
-		await Promise.all(pids.map(stopProcessGroup));
-		for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+	const pids = new Set<number>();
+	let closing: Promise<void> | undefined;
+	function ensureOpen() {
+		if (closing) throw new Error('Test backend startup interrupted.');
+	}
+	function track(child: ChildProcess) {
+		const { pid } = child;
+		if (pid === undefined) return;
+		pids.add(pid);
+		child.once('close', () => {
+			if (!processGroupAlive(pid)) pids.delete(pid);
+		});
+	}
+	function cleanUp() {
+		closing ??= Promise.all([...pids].map(stopProcessGroup)).then(() => {
+			for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+		});
+		return closing;
 	}
 	const interrupt = () => void cleanUp().finally(() => process.exit(1));
-	process.once('SIGINT', interrupt);
-	process.once('SIGTERM', interrupt);
+	process.on('SIGINT', interrupt);
+	process.on('SIGTERM', interrupt);
 	try {
-		async function prepare() {
+		async function start(first?: TestBackend): Promise<TestBackend> {
+			ensureOpen();
 			const dir = mkdtempSync(join(tmpdir(), 'budge-' + purpose + '-'));
 			dirs.push(dir);
 			copyCheckout(checkout, dir, purpose === 'shard');
@@ -47,31 +62,32 @@ export async function withTestBackend(
 			);
 			if (purpose === 'capacity')
 				copyFileSync(join(dir, 'scripts/capacity/harness.js'), join(dir, 'convex/capacity.js'));
-			return { dir, ports: await claimE2EPorts(dir) };
-		}
-		async function start({ dir, ports }: Awaited<ReturnType<typeof prepare>>, first?: TestBackend) {
 			const home = purpose === 'shard' ? join(dir, '.local-app') : undefined;
 			if (first && home) {
-				await first.ready;
+				cpSync(join(first.dir, '.svelte-kit'), join(dir, '.svelte-kit'), { recursive: true });
 				const cache = join(first.dir, '.local-app', '.cache', 'convex');
 				if (existsSync(cache)) cpSync(cache, join(home, '.cache', 'convex'), { recursive: true });
 			}
-			if (closing) throw new Error('Test backend startup interrupted.');
+			const ports = await claimE2EPorts(dir, first ? Object.values(first.ports) : []);
+			ensureOpen();
 			const logPath = join(dir, 'convex.log');
 			const backend = spawnAnonymousBackend(dir, logPath, ports, home);
-			if (backend.pid !== undefined) pids.push(backend.pid);
-			return waitForAnonymousBackend(backend, dir, logPath, ports, identity, true, home);
+			track(backend);
+			const runtime = { home, ensureOpen, track };
+			const ready = waitForAnonymousBackend(backend, dir, logPath, ports, identity, runtime);
+			function execute(command: string[], env: NodeJS.ProcessEnv) {
+				return runLocalCommand(dir, command, env, runtime);
+			}
+			return { dir, ports, ready, execute };
 		}
-		const primary = await prepare();
-		const secondary = purpose === 'shard' ? await prepare() : undefined;
-		const assigned = [...Object.values(primary.ports), ...Object.values(secondary?.ports ?? {})];
-		if (new Set(assigned).size !== assigned.length) throw new Error('Duplicate worker port.');
-		const first = { ...primary, ready: start(primary) };
-		if (secondary) await run(first, { ...secondary, ready: start(secondary, first) });
-		else await run(first);
+		const first = await start();
+		await run(first, purpose === 'shard' ? () => start(first) : undefined);
 	} finally {
-		process.off('SIGINT', interrupt);
-		process.off('SIGTERM', interrupt);
-		await cleanUp();
+		try {
+			await cleanUp();
+		} finally {
+			process.off('SIGINT', interrupt);
+			process.off('SIGTERM', interrupt);
+		}
 	}
 }

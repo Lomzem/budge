@@ -1,13 +1,12 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, cpSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { findCheckout, requireInstalled } from '../scripts/local/checkout';
 import { loadCredentials, testUserProblem } from '../scripts/local/credentials';
 import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/local/env-file';
-import { exitCode } from '../scripts/local/processes';
-import { redact, redactInto } from '../scripts/local/redaction';
+import { redact } from '../scripts/local/redaction';
 import { withTestBackend } from '../scripts/local/test-backend';
 import { partition, readPassed } from './shards';
 
@@ -39,8 +38,7 @@ async function main() {
 		if (shard) console.log('phase', name, Math.round(performance.now() - since));
 	}
 	const purpose = shard ? 'shard' : 'e2e';
-	await withTestBackend(checkout, purpose, credentials, async (first, ...others) => {
-		const workers = [first, ...others];
+	await withTestBackend(checkout, purpose, credentials, async (first, startSecondary) => {
 		const { dir, ports } = first;
 		phase('checkout', start);
 		const setup = performance.now();
@@ -55,27 +53,30 @@ async function main() {
 			PUBLIC_CONVEX_URL: shard ? '' : 'http://127.0.0.1:' + String(ports.cloud),
 			PUBLIC_CLERK_PUBLISHABLE_KEY: credentials.PUBLIC_CLERK_PUBLISHABLE_KEY
 		};
-		async function run(name: string, command: string[], extra: NodeJS.ProcessEnv = {}, cwd = dir) {
+		async function run(
+			name: string,
+			command: string[],
+			extra: NodeJS.ProcessEnv = {},
+			worker = first
+		) {
 			const before = performance.now();
-			const child = spawn(process.execPath, command, {
-				cwd,
-				env: {
-					...env,
-					...(shard ? { HOME: join(cwd, '.local-app'), TMPDIR: join(cwd, '.local-app') } : {}),
-					...extra
-				},
-				stdio: ['ignore', 'pipe', 'pipe']
-			});
-			redactInto(child.stdout, process.stdout);
-			redactInto(child.stderr, process.stderr);
-			const code = await exitCode(child);
+			const code = await worker.execute(command, { ...env, ...extra });
 			phase(name, before);
 			if (code !== 0) throw new Error('Failed: ' + command.slice(0, 3).join(' '));
 		}
 		const playwright = ['x', 'playwright', 'test'];
 		const reporter = '--reporter=./e2e/receipts.ts';
+		async function ready(worker: typeof first) {
+			try {
+				const { url } = await worker.ready;
+				return { ...worker, url };
+			} finally {
+				phase('backend', setup);
+			}
+		}
+		const primary = ready(first);
 		async function prepare() {
-			await finish([
+			await finish<unknown>([
 				run('build', ['run', 'build']),
 				testUserProblem(credentials).then((problem) => {
 					phase('test-user', setup);
@@ -86,28 +87,22 @@ async function main() {
 							run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']),
 							run('discovery', [...playwright, '--list', reporter])
 						]
-					: [])
+					: []),
+				primary
 			]);
 			if (!shard) return;
 			const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
 			const selected = partition(all, Number(shard));
-			for (const worker of others) {
-				cpSync(join(dir, '.svelte-kit'), join(worker.dir, '.svelte-kit'), { recursive: true });
-			}
 			return { all, selected };
 		}
-		const shared = prepare();
+		const journeys = await prepare();
+		const workers = startSecondary ? [primary, startSecondary().then(ready)] : [primary];
 		const results = await finish(
-			workers.map(async (worker, index) => {
-				const ready = worker.ready.finally(() => {
-					phase('backend', setup);
-				});
-				await finish<unknown>([shared, ready]);
-				const journeys = await shared;
-				const { url } = await ready;
+			workers.map(async (pending, index) => {
+				const worker = await pending;
 				const testEnv = {
 					...credentials,
-					PUBLIC_CONVEX_URL: url,
+					PUBLIC_CONVEX_URL: worker.url,
 					E2E_PREBUILT: '1',
 					...(shard ? { E2E_TESTS_START: String(Date.now()) } : {}),
 					E2E_OWN_PREVIEW: '1',
@@ -122,12 +117,11 @@ async function main() {
 					'tests',
 					[...playwright, reporter, '--grep', ' (?:' + assigned.join('|') + ') '],
 					testEnv,
-					worker.dir
+					worker
 				);
 				return readPassed(assigned, readFileSync(join(worker.dir, 'passed.json'), 'utf8'));
 			})
 		);
-		const journeys = await shared;
 		if (!journeys) return;
 		const { all, selected } = journeys;
 		const passed = readPassed(selected, JSON.stringify(results.flat()));
