@@ -1,5 +1,6 @@
-import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, readFileSync, readdirSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, cpSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { fakeCheckout, removeFakeCheckouts } from '../test-support';
@@ -31,12 +32,31 @@ test('a wrong secondary identity fails a shard even when the primary succeeds', 
 	checkFailure('identity', '', 2, 'wrong');
 });
 
-function checkFailure(
-	step: (typeof setupSteps)[number] | 'identity',
-	failure: string,
-	expectedStarts: number,
-	identity: 'match' | 'wrong' = 'match'
-) {
+test.each(['digest', 'cachedDigest', 'missing', 'redirect', 'directory', 'symlink'] as const)(
+	'an invalid backend release (%s) stops the shard before any executable or tests run',
+	(step) => {
+		checkFailure(step, '', 0);
+	}
+);
+
+test('a different instance on the primary port receives no environment or functions', () => {
+	checkFailure('primary', '', 1);
+});
+
+const errors = {
+	build: 'Failed: run build',
+	install: 'Failed: x playwright install',
+	identity: 'Unexpected backend identity.',
+	primary: 'Unexpected backend identity.',
+	digest: 'Backend archive failed integrity check',
+	cachedDigest: 'Backend archive failed integrity check',
+	directory: 'Invalid backend archive',
+	symlink: 'Invalid backend archive',
+	missing: 'Missing backend executable',
+	redirect: 'Unexpected backend download redirect'
+};
+type Failure = keyof typeof errors;
+function fixture(step: Failure, failure: string, identity: 'match' | 'wrong') {
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
 	const cases = Array.from({ length: 20 }, (_, i) => 'feature/case-' + String(i));
@@ -77,53 +97,40 @@ function checkFailure(
 		`,
 		'node_modules/convex/package.json': '{}',
 		'node_modules/convex/bin/main.js': `
-			import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
-			import { createServer } from 'node:http';
-			import { join } from 'node:path';
-			if (process.argv[2] !== 'dev') {
-				if (process.argv[2] === 'env')
-					appendFileSync(process.env.REQUESTS, process.cwd() + ' environment\\n');
-				if (process.argv.includes('--push'))
-					appendFileSync(process.env.REQUESTS, process.cwd() + ' functions\\n');
-				process.exit(0);
-			}
-			const backendVersion = 'precompiled-2026-09-15-4e9b83a';
-			const cache = join(process.env.HOME, '.cache/convex/binaries', backendVersion);
-			mkdirSync(cache, { recursive: true });
-			copyFileSync('node_modules/convex/bin/convex-local-backend', join(cache, 'convex-local-backend'));
-			const cloud = Number(process.argv[process.argv.indexOf('--local-cloud-port') + 1]);
-			appendFileSync(process.env.STARTS, [process.ppid, cloud, process.cwd(), process.env.HOME].join('\\t') + '\\n');
-			mkdirSync('.convex/local/default', { recursive: true });
-			writeFileSync('.convex/local/default/config.json', JSON.stringify({
-				deploymentName: 'anonymous-test', backendVersion, ports: { cloud }, adminKey: 'invented'
-			}));
-			writeFileSync('.env.local', 'CONVEX_DEPLOYMENT=anonymous:anonymous-test\\nPUBLIC_CONVEX_URL=http://127.0.0.1:' + cloud);
-			createServer((request, response) => {
-				response.statusCode = request.url === '/version' ? 200 : 404;
-				response.end(backendVersion);
-			}).listen(cloud, '127.0.0.1');
-			console.log('Convex functions ready');
-			setTimeout(() => process.exit(1), 10000);
-		`,
-		'node_modules/convex/bin/convex-local-backend': `#!/usr/bin/env bun
 			import { appendFileSync } from 'node:fs';
+			if (process.argv[2] === 'dev') process.exit(1);
+			if (process.argv[2] === 'env')
+				appendFileSync(process.env.REQUESTS, process.cwd() + ' environment\\n');
+			if (process.argv.includes('--push'))
+				appendFileSync(process.env.REQUESTS, process.cwd() + ' functions\\n');
+		`,
+		'convex-local-backend': `#!/usr/bin/env bun
+			import { appendFileSync, readFileSync } from 'node:fs';
 			import { createServer } from 'node:http';
+			import { dirname, join } from 'node:path';
+			const tmp = dirname(process.cwd());
+			const starts = join(tmp, 'starts');
+			const requests = join(tmp, '..', 'requests');
+			appendFileSync(requests, process.cwd() + ' executed\\n');
 			function flag(name) {
 				const index = process.argv.indexOf(name);
 				if (index < 0 || !process.argv[index + 1]) process.exit(1);
 				return process.argv[index + 1];
 			}
 			const instance = flag('--instance-name');
-			flag('--instance-secret');
+			const secret = flag('--instance-secret');
 			if (process.argv[2] === 'keygen' && process.argv[3] === 'admin-key') {
 				console.log(instance + '|invented');
 				process.exit(0);
 			}
 			if (flag('--interface') !== '127.0.0.1') process.exit(1);
 			const cloud = Number(flag('--port'));
-			appendFileSync(process.env.STARTS, [process.pid, cloud, process.cwd(), process.env.HOME].join('\\t') + '\\n');
+			const secondary = readFileSync(starts, 'utf8') !== '';
+			const wrong = secondary ? ${String(identity === 'wrong')} : ${String(step === 'primary')};
+			appendFileSync(starts, [process.pid, cloud, process.cwd(), process.env.HOME, instance, Bun.hash(secret), process.argv[1]].join('\\t') + '\\n');
 			let starting = true;
 			createServer((request, response) => {
+				if (request.url === '/version') return response.end('test');
 				if (request.url !== '/instance_name') {
 					response.statusCode = 404;
 					return response.end();
@@ -133,27 +140,77 @@ function checkFailure(
 					response.statusCode = 503;
 					return response.end();
 				}
-				appendFileSync(process.env.REQUESTS, process.cwd() + ' identity\\n');
-				response.end(process.env.IDENTITY === 'wrong' ? 'anonymous-other' : instance);
+				appendFileSync(requests, process.cwd() + ' identity\\n');
+				response.end(wrong ? 'anonymous-other' : instance);
 			}).listen(cloud, '127.0.0.1');
 			setTimeout(() => process.exit(1), 10000);
 		`,
 		'tmp/starts': '',
+		requests: '',
 		'run.js': `
+			import { readFileSync } from 'node:fs';
 			const realFetch = globalThis.fetch;
+			let requested = false;
 			globalThis.fetch = async (url, options) => {
 				if (new URL(url).origin === 'https://api.clerk.com')
 					return Response.json({ email_addresses: [{ email_address: 'test@example.invalid' }] });
+				if (new URL(url).origin === 'https://github.com') {
+					if (requested || options.redirect !== 'manual') throw new Error('Unexpected download');
+					requested = true;
+					const host = process.env.FAILURE === 'redirect' ? 'example.invalid' : 'release-assets.githubusercontent.com';
+					return Response.redirect('https://' + host + '/archive');
+				}
+				if (new URL(url).origin === 'https://release-assets.githubusercontent.com') {
+					if (options.redirect !== 'error') throw new Error('Unsafe redirect');
+					const archive = readFileSync('tmp/fixture.zip');
+					return new Response(archive, {headers: {'content-length': String(archive.length)}});
+				}
+				if (new URL(url).hostname !== '127.0.0.1') throw new Error('Unexpected host');
 				return realFetch(url, options);
 			};
 			await import('./e2e/run-local.ts');
 		`
 	});
 	chmodSync(join(cwd, 'node_modules/.bin/playwright'), 0o700);
-	chmodSync(join(cwd, 'node_modules/convex/bin/convex-local-backend'), 0o700);
 	for (const path of ['scripts/local', 'e2e/run-local.ts', 'e2e/shards.ts', 'e2e/median-ms.json'])
 		cpSync(path, join(cwd, path), { recursive: true });
 	const tmp = join(cwd, 'tmp');
+	const git = (...args: string[]) =>
+		execFileSync('git', args, { cwd, env: { PATH: process.env.PATH, HOME: cwd } });
+	git('add', step === 'missing' ? 'package.json' : 'convex-local-backend');
+	const archive = git('archive', '--format=zip', git('write-tree').toString().trim());
+	const path = join(tmp, 'fixture.zip');
+	writeFileSync(path, archive);
+	const link = join(cwd, 'node_modules/fixture.zip');
+	if (step === 'symlink') symlinkSync(path, link);
+	const cached: Partial<Record<Failure, string>> = {
+		directory: tmp,
+		symlink: link,
+		cachedDigest: path,
+		identity: path
+	};
+	const sha256 = createHash('sha256')
+		.update(step === 'digest' || step === 'cachedDigest' ? 'different' : archive)
+		.digest('hex');
+	writeFileSync(
+		join(cwd, 'scripts/local/convex-release.json'),
+		JSON.stringify({
+			version: 'precompiled-2026-09-15-4e9b83a',
+			assets: {
+				[process.platform + '-' + process.arch]: { name: 'test.zip', size: archive.length, sha256 }
+			}
+		})
+	);
+	return { cwd, tmp, cached: cached[step] };
+}
+
+function checkFailure(
+	step: Failure,
+	failure: string,
+	expectedStarts: number,
+	identity: 'match' | 'wrong' = 'match'
+) {
+	const { cwd, tmp, cached } = fixture(step, failure, identity);
 	const result = spawnSync('bun', ['--no-env-file', 'run.js'], {
 		cwd,
 		encoding: 'utf8',
@@ -162,11 +219,11 @@ function checkFailure(
 			HOME: cwd,
 			CI: '1',
 			E2E_SHARD: '10',
+			E2E_CONVEX_ARCHIVE: cached,
 			TMPDIR: tmp,
 			STARTS: join(tmp, 'starts'),
 			REQUESTS: join(cwd, 'requests'),
 			FAILURE: step,
-			IDENTITY: identity,
 			GITHUB_OUTPUT: join(tmp, 'results'),
 			PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_' + Buffer.from('example.invalid$').toString('base64'),
 			CLERK_SECRET_KEY: 'sk_test_invented',
@@ -176,18 +233,14 @@ function checkFailure(
 		}
 	});
 	expect(result.status).toBe(1);
-	const errors = {
-		build: 'Failed: run build',
-		install: 'Failed: x playwright install',
-		identity: 'Unexpected secondary backend identity.'
-	};
 	expect(result.stderr).toContain(errors[step]);
 	const starts = readFileSync(join(tmp, 'starts'), 'utf8')
 		.trim()
 		.split('\n')
+		.filter(Boolean)
 		.map((line) => {
-			const [pid, cloud, dir, home] = line.split('\t');
-			return { pid, cloud, dir, home };
+			const [pid, cloud, dir, home, instance, secretHash, binary] = line.split('\t');
+			return { pid, cloud, dir, home, instance, secretHash, binary };
 		});
 	expect(starts).toHaveLength(expectedStarts);
 	for (const { pid, cloud, dir, home } of starts) {
@@ -197,12 +250,18 @@ function checkFailure(
 		expect(dir).toBeTruthy();
 		expect(home).toBeTruthy();
 	}
-	for (const field of ['pid', 'cloud', 'dir', 'home'] as const)
+	for (const field of ['pid', 'cloud', 'dir', 'home', 'instance', 'secretHash'] as const)
 		expect(new Set(starts.map((start) => start[field])).size).toBe(expectedStarts);
-	expect(readdirSync(tmp)).toEqual(['starts']);
+	expect(readdirSync(tmp).toSorted()).toEqual(['fixture.zip', 'starts']);
+	const requests = readFileSync(join(cwd, 'requests'), 'utf8').trim().split('\n').filter(Boolean);
+	if (!expectedStarts) expect(requests).toEqual([]);
+	else expect(new Set(starts.map((start) => start.binary)).size).toBe(1);
+	if (step === 'primary') {
+		expect(requests).toContain(String(starts[0]?.dir) + ' identity');
+		expect(requests.some((line) => / (environment|functions)$/.test(line))).toBe(false);
+	}
 	const secondaryDir = starts[1]?.dir;
 	if (secondaryDir) {
-		const requests = readFileSync(join(cwd, 'requests'), 'utf8').trim().split('\n');
 		const tested = requests
 			.filter((line) => line.endsWith(' tests'))
 			.map((line) => line.replace(/ tests$/, ''));

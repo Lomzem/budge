@@ -1,0 +1,25 @@
+{
+	"version": "precompiled-2026-11-30-e48d3c8",
+	"assets": {
+		"darwin-arm64": {
+			"name": "convex-local-backend-aarch64-apple-darwin.zip",
+			"size": 56477564,
+			"sha256": "5a6f6d23d8d48b513ce416fdfec18aaea4e249395ef6bc3608c116101ea1252e"
+		},
+		"linux-arm64": {
+			"name": "convex-local-backend-aarch64-unknown-linux-gnu.zip",
+			"size": 63057458,
+			"sha256": "37b7f23aa3b79223e52f30034659b311132c9f48f2d4427725574ef0f95aa0f9"
+		},
+		"darwin-x64": {
+			"name": "convex-local-backend-x86_64-apple-darwin.zip",
+			"size": 60454823,
+			"sha256": "b0e35a6f293dfd3ff8edbc4289a3bca905dd8cc1e0e62b1380d1ffb1b4113a22"
+		},
+		"linux-x64": {
+			"name": "convex-local-backend-x86_64-unknown-linux-gnu.zip",
+			"size": 65180107,
+			"sha256": "ebae14bd0ab6a8086f12df77c47a9e66c2e4ab04470c77bc08aa97254a80d24c"
+		}
+	}
+}

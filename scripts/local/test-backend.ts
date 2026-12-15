@@ -1,13 +1,15 @@
 import type { ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runLocalCommand, spawnAnonymousBackend, waitForAnonymousBackend } from './backend';
 import { copyCheckout } from './checkout';
 import type { Credentials } from './credentials';
+import { requireNoDeploymentOverrides } from './deployment';
 import { claimE2EPorts } from './e2e-ports';
 import { processGroupAlive, stopProcessGroup } from './processes';
-import { startSecondaryBackend } from './secondary-backend';
+import { startShardBackend } from './shard-backend';
+import { installShardBinary } from './shard-binary';
 
 type Identity = Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>;
 type PortClaim = Awaited<ReturnType<typeof claimE2EPorts>>;
@@ -25,6 +27,7 @@ export async function withTestBackend(
 	run: (first: TestBackend, startSecondary?: () => Promise<TestBackend>) => Promise<void>
 ) {
 	const dirs: string[] = [];
+	let release: ReturnType<typeof installShardBinary> | undefined;
 	const claims: PortClaim[] = [];
 	const pids = new Set<number>();
 	let closing: Promise<void> | undefined;
@@ -74,11 +77,20 @@ export async function withTestBackend(
 			ensureOpen();
 			const runtime = { home, ensureOpen, track };
 			let ready: TestBackend['ready'];
-			if (first) {
-				ready = startSecondaryBackend(first.dir, dir, ports, identity, runtime);
+			if (home) {
+				requireNoDeploymentOverrides(dir, 'start the shard backend');
+				mkdirSync(home, { mode: 0o700 });
+				if (!release) {
+					const tools = mkdtempSync(join(tmpdir(), 'budge-convex-'));
+					dirs.push(tools);
+					release = installShardBinary(tools, runtime);
+				}
+				ready = release.then((installed) =>
+					startShardBackend(installed, dir, ports, identity, runtime)
+				);
 			} else {
 				const logPath = join(dir, 'convex.log');
-				const backend = spawnAnonymousBackend(dir, logPath, ports, home);
+				const backend = spawnAnonymousBackend(dir, logPath, ports);
 				track(backend);
 				ready = waitForAnonymousBackend(backend, dir, logPath, ports, identity, runtime);
 			}

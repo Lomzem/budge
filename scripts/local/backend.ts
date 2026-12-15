@@ -36,7 +36,7 @@ export const convexCli = join(
 	'main.js'
 );
 
-export function anonymousConvexEnv(): NodeJS.ProcessEnv {
+function anonymousConvexEnv(): NodeJS.ProcessEnv {
 	return { ...inheritedEnvWithoutDeploymentSettings(), CONVEX_AGENT_MODE: 'anonymous' };
 }
 
@@ -145,17 +145,12 @@ function anonymousSelection(dir: string) {
 	return path;
 }
 
-export function spawnAnonymousBackend(
-	dir: string,
-	logPath: string,
-	ports: BackendPorts,
-	home?: string
-) {
+export function spawnAnonymousBackend(dir: string, logPath: string, ports: BackendPorts) {
 	requireNoDeploymentOverrides(dir, 'start the local backend');
 	return spawnLogged({
 		cwd: dir,
 		logPath,
-		env: { ...anonymousConvexEnv(), ...(home ? { HOME: home, TMPDIR: home } : {}) },
+		env: anonymousConvexEnv(),
 		secretConfig: localConfigPath(dir),
 		command: [
 			process.execPath,
