@@ -39,7 +39,6 @@ export const test = base.extend<
 			try {
 				const page = await context.newPage();
 				await signInAsTestUser(page, email);
-				await page.goto('/');
 				state = await context.storageState();
 			} finally {
 				await context.close();
