@@ -30,9 +30,11 @@ export interface UndoEntry {
 }
 
 export interface BudgetUndoRecord {
+	readonly id: number;
 	readonly label: string;
 	readonly month: string;
 	readonly entries: readonly UndoEntry[];
+	readonly showNotice: boolean;
 }
 
 export interface UndoNotice {
@@ -44,7 +46,7 @@ export interface ApplyPlanOptions {
 	readonly label: string;
 	readonly month?: string;
 	readonly expected?: readonly { categoryId: Id<'categories'>; assigned: number }[];
-	readonly recordUndo?: boolean;
+	readonly expectedAvailable?: readonly { categoryId: Id<'categories'>; available: number }[];
 }
 
 const MAX_UNDO_HISTORY = 50;
@@ -59,14 +61,7 @@ function categoryIn(view: BudgetView, id: Id<'categories'>) {
 }
 
 function uniqueCategoryIds(ids: readonly Id<'categories'>[]): Id<'categories'>[] {
-	const seen = Object.create(null) as Record<string, true>;
-	const unique: Id<'categories'>[] = [];
-	for (const id of ids) {
-		if (seen[id]) continue;
-		seen[id] = true;
-		unique.push(id);
-	}
-	return unique;
+	return [...new Set(ids)];
 }
 
 interface AssignmentEdit {
@@ -93,11 +88,12 @@ export class BudgetMonth {
 	readonly #mutationEpoch = new SvelteMap<string, number>();
 	readonly #queuedRetries = new SvelteMap<string, ReturnType<typeof setTimeout>>();
 	#destroyed = false;
-	#undoStack = $state<BudgetUndoRecord[]>([]);
-	#redoStack = $state<BudgetUndoRecord[]>([]);
-	#undoNotice = $state<UndoNotice | null>(null);
+	#nextUndoId = 1;
+	readonly #undoStacks = new SvelteMap<string, BudgetUndoRecord[]>();
+	readonly #redoStacks = new SvelteMap<string, BudgetUndoRecord[]>();
+	#activeNoticeId = $state<number | null>(null);
 	#actionError = $state('');
-	#applyingPlan = $state(false);
+	#applyingPlanCount = $state(0);
 	readonly hasRefusedAssignmentEdits = $derived.by(() => {
 		const view = this.shown;
 		return (
@@ -121,13 +117,21 @@ export class BudgetMonth {
 	readonly #applyPlan = useMutation(api.budget.applyPlan);
 	readonly #setTarget = useMutation(api.categories.setTarget);
 
-	readonly canUndo = $derived.by(() => this.#undoStack.length > 0 && !this.#applyingPlan);
-	readonly canRedo = $derived.by(() => this.#redoStack.length > 0 && !this.#applyingPlan);
-	readonly undoLabel = $derived.by(() => this.#undoStack.at(-1)?.label ?? null);
-	readonly redoLabel = $derived.by(() => this.#redoStack.at(-1)?.label ?? null);
-	readonly undoNotice = $derived.by(() => this.#undoNotice);
+	readonly canUndo = $derived.by(
+		() => (this.#undoStacks.get(this.month)?.length ?? 0) > 0 && this.#applyingPlanCount === 0
+	);
+	readonly canRedo = $derived.by(
+		() => (this.#redoStacks.get(this.month)?.length ?? 0) > 0 && this.#applyingPlanCount === 0
+	);
+	readonly undoLabel = $derived.by(() => this.#undoStacks.get(this.month)?.at(-1)?.label ?? null);
+	readonly redoLabel = $derived.by(() => this.#redoStacks.get(this.month)?.at(-1)?.label ?? null);
+	readonly undoNotice = $derived.by((): UndoNotice | null => {
+		const top = this.#undoStacks.get(this.month)?.at(-1);
+		if (top === undefined || top.id !== this.#activeNoticeId) return null;
+		return { label: top.label, count: top.entries.length };
+	});
 	readonly actionError = $derived.by(() => this.#actionError);
-	readonly applyingPlan = $derived.by(() => this.#applyingPlan);
+	readonly applyingPlan = $derived.by(() => this.#applyingPlanCount > 0);
 
 	readonly view: BudgetView | undefined = $derived.by(() => {
 		const data = this.#query.data;
@@ -178,23 +182,29 @@ export class BudgetMonth {
 		});
 	}
 
+	#setMonth(next: string) {
+		if (next === this.month) return;
+		this.#activeNoticeId = null;
+		this.month = next;
+	}
+
 	previous() {
-		if (this.canGoBack) this.month = addMonths(this.month, -1);
+		if (this.canGoBack) this.#setMonth(addMonths(this.month, -1));
 	}
 
 	next() {
-		this.month = addMonths(this.month, 1);
+		this.#setMonth(addMonths(this.month, 1));
 	}
 
 	goTo(month: string) {
 		const first = this.firstMonth;
-		this.month = first !== null && month < first ? first : month;
+		this.#setMonth(first !== null && month < first ? first : month);
 	}
 
 	readonly onThisMonth = $derived.by(() => this.month === monthOf(this.today));
 
 	thisMonth() {
-		this.month = monthOf(this.today);
+		this.#setMonth(monthOf(this.today));
 	}
 
 	refreshToday() {
@@ -202,20 +212,40 @@ export class BudgetMonth {
 	}
 
 	dismissUndoNotice() {
-		this.#undoNotice = null;
+		this.#activeNoticeId = null;
 	}
 
 	dismissActionError() {
 		this.#actionError = '';
 	}
 
+	#pushRecord(map: SvelteMap<string, BudgetUndoRecord[]>, month: string, record: BudgetUndoRecord) {
+		const current = map.get(month) ?? [];
+		const next = [...current, record];
+		map.set(month, next.length > MAX_UNDO_HISTORY ? next.slice(-MAX_UNDO_HISTORY) : next);
+	}
+
+	#removeRecord(map: SvelteMap<string, BudgetUndoRecord[]>, month: string, id: number) {
+		const current = map.get(month);
+		if (current === undefined) return;
+		const next = current.filter((item) => item.id !== id);
+		if (next.length === 0) map.delete(month);
+		else map.set(month, next);
+	}
+
 	#recordUndo(label: string, month: string, entries: readonly UndoEntry[], showNotice: boolean) {
 		const changed = entries.filter((entry) => entry.before !== entry.after);
 		if (changed.length === 0) return;
-		const next = [...this.#undoStack, { label, month, entries: changed }];
-		this.#undoStack = next.length > MAX_UNDO_HISTORY ? next.slice(-MAX_UNDO_HISTORY) : next;
-		this.#redoStack = [];
-		if (showNotice) this.#undoNotice = { label, count: changed.length };
+		const record: BudgetUndoRecord = {
+			id: this.#nextUndoId++,
+			label,
+			month,
+			entries: changed,
+			showNotice
+		};
+		this.#pushRecord(this.#undoStacks, month, record);
+		this.#redoStacks.delete(month);
+		this.#activeNoticeId = showNotice && month === this.month ? record.id : null;
 	}
 
 	#key(month: string, categoryId: Id<'categories'>) {
@@ -321,7 +351,7 @@ export class BudgetMonth {
 				if (!next) return;
 				for (const { id, assigned } of bases) {
 					const row = categoryIn(next, id);
-					if (!row || assigned === undefined || row.assigned > MAX_CENTS) return;
+					if (!row || assigned === undefined || Math.abs(row.assigned) > MAX_CENTS) return;
 					this.#confirmedAssigned.set(row, assigned);
 				}
 				store.setQuery(api.budget.month, args, next);
@@ -350,7 +380,7 @@ export class BudgetMonth {
 				if (!current || current.month !== month) return;
 				if (bases.some(({ id, assigned }) => categoryIn(current, id)?.assigned !== assigned))
 					return;
-				const next = applyAssignedBatch(current, month, changes, { allowOverspent: true });
+				const next = applyAssignedBatch(current, args.today, changes, { allowOverspent: true });
 				if (!next) return;
 				for (const { id, assigned } of bases) {
 					const row = categoryIn(next, id);
@@ -378,6 +408,7 @@ export class BudgetMonth {
 		if (this.#assignmentEdits.get(key) !== edit) return;
 		if (saved.ok) {
 			this.#assignmentEdits.delete(key);
+			this.#actionError = '';
 			if (before !== undefined && before !== amount) {
 				const label = categoryName ? `Assign ${categoryName}` : 'Assign';
 				this.#recordUndo(label, month, [{ categoryId, before, after: amount }], false);
@@ -519,6 +550,7 @@ export class BudgetMonth {
 			.then((result) => {
 				succeeded = true;
 				value = result;
+				this.#actionError = '';
 				return result;
 			})
 			.finally(() => {
@@ -677,15 +709,39 @@ export class BudgetMonth {
 		return funded;
 	}
 
+	#expectedFor(
+		month: string,
+		changes: readonly { categoryId: Id<'categories'>; amount: number }[],
+		provided: readonly { categoryId: Id<'categories'>; assigned: number }[] | undefined
+	): { categoryId: Id<'categories'>; assigned: number }[] | undefined {
+		if (provided !== undefined) return [...provided];
+		const view = this.view;
+		if (!view || view.month !== month || this.#query.isStale) return undefined;
+		const expected: { categoryId: Id<'categories'>; assigned: number }[] = [];
+		for (const { categoryId } of changes) {
+			const assigned = this.#assignedIn(view, categoryId);
+			if (assigned === undefined) return undefined;
+			expected.push({ categoryId, assigned });
+		}
+		return expected;
+	}
+
 	async applyPlan(
 		changes: readonly { categoryId: Id<'categories'>; amount: number }[],
 		options: ApplyPlanOptions
 	): Promise<boolean> {
 		if (changes.length === 0) return true;
 		const month = options.month ?? this.month;
+		if (this.#applyingPlanCount > 0 || month !== this.month) return false;
+		const expected = this.#expectedFor(month, changes, options.expected);
+		if (expected === undefined) return false;
 		const categoryIds = changes.map((change) => change.categoryId);
 		const mutationOptions = this.#optimisticBatch(month, changes);
-		this.#applyingPlan = true;
+		const availabilityArgs =
+			options.expectedAvailable !== undefined && options.expectedAvailable.length > 0
+				? { expectedAvailable: [...options.expectedAvailable], today: this.today }
+				: {};
+		this.#applyingPlanCount += 1;
 		this.#actionError = '';
 		const saved = await attempt(() =>
 			this.#runPendingMutation(
@@ -693,56 +749,104 @@ export class BudgetMonth {
 				categoryIds,
 				() =>
 					this.#applyPlan(
-						{
-							month,
-							changes: [...changes],
-							...(options.expected === undefined ? {} : { expected: [...options.expected] })
-						},
+						{ month, changes: [...changes], expected, ...availabilityArgs },
 						mutationOptions
 					),
 				(result) => result.applied.some((entry) => entry.before !== entry.after)
 			)
 		);
-		this.#applyingPlan = false;
+		this.#applyingPlanCount -= 1;
 		if (!saved.ok) {
 			this.#actionError = saved.error?.message ?? "Couldn't update the budget. Try again.";
 			return false;
 		}
-		if (options.recordUndo !== false) {
-			this.#recordUndo(options.label, month, saved.value.applied, true);
-		}
+		this.#recordUndo(options.label, month, saved.value.applied, true);
 		return true;
 	}
 
 	async moveToReadyToAssign(categoryId: Id<'categories'>, amountCents: number): Promise<boolean> {
 		const view = this.view;
-		if (!view || amountCents <= 0) return false;
+		if (
+			!view ||
+			amountCents <= 0 ||
+			this.#query.isStale ||
+			this.hasPendingBudgetMutation(view.month, categoryId) ||
+			this.assignmentEdit(view.month, categoryId)?.status === 'saving'
+		) {
+			return false;
+		}
 		const row = categoryIn(view, categoryId);
 		if (!row) return false;
-		const before = this.#assignedIn(view, categoryId) ?? row.assigned;
-		return await this.applyPlan([{ categoryId, amount: before - amountCents }], {
+		const base = this.#confirmedAssigned.get(row) ?? row.assigned;
+		if (base !== row.assigned) return false;
+		return await this.applyPlan([{ categoryId, amount: row.assigned - amountCents }], {
 			label: 'Move to Ready to Assign',
 			month: view.month,
-			expected: [{ categoryId, assigned: before }],
-			recordUndo: true
+			expected: [{ categoryId, assigned: row.assigned }],
+			expectedAvailable: [{ categoryId, available: row.available }]
 		});
 	}
 
+	#isStaleHistory(
+		record: BudgetUndoRecord,
+		expected: readonly { categoryId: Id<'categories'>; assigned: number }[]
+	): boolean {
+		const view = this.view;
+		if (!view || view.month !== record.month || this.#query.isStale) return false;
+		return expected.some(
+			({ categoryId, assigned }) => this.#assignedIn(view, categoryId) !== assigned
+		);
+	}
+
+	#discardStaleHistory(
+		sourceMap: SvelteMap<string, BudgetUndoRecord[]>,
+		record: BudgetUndoRecord,
+		direction: 'undo' | 'redo'
+	) {
+		this.#removeRecord(sourceMap, record.month, record.id);
+		if (this.#activeNoticeId === record.id) this.#activeNoticeId = null;
+		this.#actionError =
+			direction === 'undo'
+				? 'Budget changed elsewhere. Undo cleared.'
+				: 'Budget changed elsewhere. Redo cleared.';
+	}
+
+	#handleHistoryFailure(
+		sourceMap: SvelteMap<string, BudgetUndoRecord[]>,
+		record: BudgetUndoRecord,
+		direction: 'undo' | 'redo',
+		error: { readonly code: string; readonly message?: string } | undefined
+	) {
+		if (error?.code === 'INVALID_INPUT' || error?.code === 'NOT_FOUND') {
+			this.#discardStaleHistory(sourceMap, record, direction);
+			return;
+		}
+		this.#actionError =
+			error?.message ??
+			(direction === 'undo' ? "Couldn't undo. Try again." : "Couldn't redo. Try again.");
+	}
+
 	async #stepHistory(direction: 'undo' | 'redo'): Promise<boolean> {
-		const source = direction === 'undo' ? this.#undoStack : this.#redoStack;
-		const record = source.at(-1);
-		if (this.#applyingPlan || record === undefined) return false;
+		const sourceMap = direction === 'undo' ? this.#undoStacks : this.#redoStacks;
+		const targetMap = direction === 'undo' ? this.#redoStacks : this.#undoStacks;
+		const record = sourceMap.get(this.month)?.at(-1);
+		if (this.#applyingPlanCount > 0 || record === undefined) return false;
+		const isUndo = direction === 'undo';
 		const changes = record.entries.map((entry) => ({
 			categoryId: entry.categoryId,
-			amount: direction === 'undo' ? entry.before : entry.after
+			amount: isUndo ? entry.before : entry.after
 		}));
 		const expected = record.entries.map((entry) => ({
 			categoryId: entry.categoryId,
-			assigned: direction === 'undo' ? entry.after : entry.before
+			assigned: isUndo ? entry.after : entry.before
 		}));
+		if (this.#isStaleHistory(record, expected)) {
+			this.#discardStaleHistory(sourceMap, record, direction);
+			return false;
+		}
 		const categoryIds = changes.map((change) => change.categoryId);
 		const mutationOptions = this.#optimisticBatch(record.month, changes);
-		this.#applyingPlan = true;
+		this.#applyingPlanCount += 1;
 		this.#actionError = '';
 		const saved = await attempt(() =>
 			this.#runPendingMutation(
@@ -752,28 +856,15 @@ export class BudgetMonth {
 				(result) => result.applied.some((entry) => entry.before !== entry.after)
 			)
 		);
-		this.#applyingPlan = false;
+		this.#applyingPlanCount -= 1;
 		if (!saved.ok) {
-			this.#actionError =
-				saved.error?.message ??
-				(direction === 'undo'
-					? "Couldn't undo. Assigned amounts changed."
-					: "Couldn't redo. Assigned amounts changed.");
+			this.#handleHistoryFailure(sourceMap, record, direction, saved.error);
 			return false;
 		}
-		if (direction === 'undo') {
-			this.#undoStack = this.#undoStack.slice(0, -1);
-			const nextRedo = [...this.#redoStack, record];
-			this.#redoStack =
-				nextRedo.length > MAX_UNDO_HISTORY ? nextRedo.slice(-MAX_UNDO_HISTORY) : nextRedo;
-			this.#undoNotice = null;
-		} else {
-			this.#redoStack = this.#redoStack.slice(0, -1);
-			const nextUndo = [...this.#undoStack, record];
-			this.#undoStack =
-				nextUndo.length > MAX_UNDO_HISTORY ? nextUndo.slice(-MAX_UNDO_HISTORY) : nextUndo;
-			this.#undoNotice = { label: record.label, count: record.entries.length };
-		}
+		this.#removeRecord(sourceMap, record.month, record.id);
+		this.#pushRecord(targetMap, record.month, record);
+		this.#activeNoticeId =
+			!isUndo && record.showNotice && record.month === this.month ? record.id : null;
 		return true;
 	}
 
@@ -790,6 +881,7 @@ export class BudgetMonth {
 		target: FunctionArgs<typeof api.categories.setTarget>['target']
 	) {
 		await this.#setTarget({ categoryId, target });
+		this.#actionError = '';
 		for (const key of this.#fundingRefusals.keys()) {
 			if (key.endsWith(`:${categoryId}`)) this.#fundingRefusals.delete(key);
 		}

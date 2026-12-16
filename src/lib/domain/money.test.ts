@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import {
+	centsToInput,
 	composeAssignmentIntent,
 	formatAssignmentIntent,
 	formatCents,
@@ -58,7 +59,11 @@ describe('parseAssigned', () => {
 		['25*4', 100],
 		['100+25*4', 200],
 		['+120/3', 150],
-		['100/3', 33.33]
+		['100/3', 33.33],
+		['=0.50*0.29', 0.15],
+		['=-0.50*0.29', -0.15],
+		['0.01/2+0.01/2', 0.01],
+		['=0.01/2+0.01/2', 0.01]
 	])('reads %j against a saved 110.00 as %d dollars', (text, dollars) => {
 		expect(parseAssigned(text, 11_000)).toBe(Math.round(dollars * 100));
 	});
@@ -75,10 +80,12 @@ describe('parseAssigned', () => {
 		'5++5',
 		'5+abc',
 		'120/0',
+		'120/0.00',
 		'120/',
 		'*5',
 		'120**2',
 		'1.2.3+1',
+		'=90071992547409.91*2',
 		'90071992547409.91+0.02-90071992547409.91'
 	])('rejects %j', (text) => {
 		expect(parseAssigned(text, 11_000)).toBeUndefined();
@@ -134,6 +141,19 @@ describe('formatCents', () => {
 		[-45000, '−$450.00']
 	])('shows %i cents as %s', (cents, text) => {
 		expect(formatCents(cents)).toBe(text);
+	});
+});
+
+describe('centsToInput', () => {
+	test.each([
+		[15_000, '150.00'],
+		[-500, '-5.00'],
+		[0, '0.00'],
+		[-0, '0.00'],
+		[5, '0.05'],
+		[123_456, '1234.56']
+	])('formats %i cents as %s', (cents, text) => {
+		expect(centsToInput(cents)).toBe(text);
 	});
 });
 

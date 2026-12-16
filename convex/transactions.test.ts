@@ -4,6 +4,7 @@ import { assert, describe, expect, test } from 'vitest';
 import { BULK_CATEGORIZE_LIMIT } from '../src/lib/domain/bulkCategorize';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import { transferRevisionOf } from './lib/transactions';
 import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
@@ -508,6 +509,47 @@ describe('the Transaction list', () => {
 			'2026-08-10',
 			'2026-08-01'
 		]);
+	});
+	test('transferRevisionOf and list pairRevision include held bank rows while hiding them from bankRows', async () => {
+		const { t, owner, checking, card, page } = await budgetWithTwoAccounts();
+		const transferId = await owner.mutation(api.transactions.create, {
+			accountId: checking,
+			date: '2026-08-14',
+			amount: -10_000,
+			payee: '',
+			memo: '',
+			transferAccountId: card
+		});
+		const [initialRow] = await page(checking);
+		assert(initialRow?.transfer !== null && initialRow?.transfer !== undefined);
+		const revisionBeforeHeld = initialRow.transfer.pairRevision;
+		const counterpartId = initialRow.transfer.transactionId;
+
+		await t.run(async (ctx) => {
+			await ctx.db.insert('imports', {
+				source: 'csv',
+				accountId: checking,
+				date: '2026-08-14',
+				amount: -10_000,
+				bankText: 'HELD TRANSFER',
+				transactionId: transferId,
+				matched: true,
+				state: 'held'
+			});
+		});
+
+		const [rowWithHeld] = await page(checking);
+		assert(rowWithHeld?.transfer !== null && rowWithHeld?.transfer !== undefined);
+		expect(rowWithHeld.bankRows).toEqual([]);
+		expect(rowWithHeld.transfer.pairRevision).not.toBe(revisionBeforeHeld);
+
+		const directRevision = await t.run(async (ctx) => {
+			const edited = await ctx.db.get('transactions', transferId);
+			const other = await ctx.db.get('transactions', counterpartId);
+			assert(edited !== null && other !== null);
+			return await transferRevisionOf(ctx, edited, other);
+		});
+		expect(rowWithHeld.transfer.pairRevision).toBe(directRevision);
 	});
 });
 

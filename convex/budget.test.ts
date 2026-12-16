@@ -507,20 +507,60 @@ describe('applyPlan', () => {
 		]);
 	});
 
-	test('refuses empty, duplicate, over-limit, non-assignable, fractional, and pre-cutover plans', async () => {
+	test('refuses empty, duplicate, over-limit, mismatched expected, non-assignable, fractional, and pre-cutover plans', async () => {
 		const b = await budgetWithCategories();
+		const manyIds: Id<'categories'>[] = [];
+		for (let i = 0; i < 201; i++) {
+			manyIds.push(
+				await b.owner.mutation(api.categories.create, {
+					groupId: b.everyday,
+					name: `Extra ${String(i)}`
+				})
+			);
+		}
 		const invalidPlans = [
-			{ month: '2026-10', changes: [] },
+			{ month: '2026-10', changes: [], expected: [] },
 			{
 				month: '2026-10',
 				changes: [
 					{ categoryId: b.groceries, amount: 100 },
 					{ categoryId: b.groceries, amount: 200 }
+				],
+				expected: [
+					{ categoryId: b.groceries, assigned: 0 },
+					{ categoryId: b.rent, assigned: 0 }
 				]
 			},
-			{ month: '2026-10', changes: [{ categoryId: b.readyToAssignId, amount: 100 }] },
-			{ month: '2026-10', changes: [{ categoryId: b.groceries, amount: 10.5 }] },
-			{ month: '2026-07', changes: [{ categoryId: b.groceries, amount: 100 }] }
+			{
+				month: '2026-10',
+				changes: manyIds.map((categoryId) => ({ categoryId, amount: 100 })),
+				expected: manyIds.map((categoryId) => ({ categoryId, assigned: 0 }))
+			},
+			{
+				month: '2026-10',
+				changes: [{ categoryId: b.groceries, amount: 100 }],
+				expected: []
+			},
+			{
+				month: '2026-10',
+				changes: [{ categoryId: b.groceries, amount: 100 }],
+				expected: [{ categoryId: b.rent, assigned: 0 }]
+			},
+			{
+				month: '2026-10',
+				changes: [{ categoryId: b.readyToAssignId, amount: 100 }],
+				expected: [{ categoryId: b.readyToAssignId, assigned: 0 }]
+			},
+			{
+				month: '2026-10',
+				changes: [{ categoryId: b.groceries, amount: 10.5 }],
+				expected: [{ categoryId: b.groceries, assigned: 0 }]
+			},
+			{
+				month: '2026-07',
+				changes: [{ categoryId: b.groceries, amount: 100 }],
+				expected: [{ categoryId: b.groceries, assigned: 0 }]
+			}
 		];
 		for (const plan of invalidPlans) {
 			expect(await publicErrorCode(b.owner.mutation(api.budget.applyPlan, plan))).toBe(
@@ -528,6 +568,38 @@ describe('applyPlan', () => {
 			);
 		}
 		expect((await b.view('2026-10')).readyToAssign.amount).toBe(300_000);
+	});
+
+	test('rejects atomically when expectedAvailable mismatches current computed available', async () => {
+		const b = await budgetWithCategories();
+		await b.assign('2026-10', b.groceries, 20_000);
+		await b.spend('2026-10-12', -5_000, b.groceries);
+
+		expect(
+			await publicErrorCode(
+				b.owner.mutation(api.budget.applyPlan, {
+					month: '2026-10',
+					changes: [{ categoryId: b.groceries, amount: 0 }],
+					expected: [{ categoryId: b.groceries, assigned: 20_000 }],
+					expectedAvailable: [{ categoryId: b.groceries, available: 20_000 }]
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect((await b.view('2026-10')).groups[0]?.categories[0]).toMatchObject({
+			assigned: 20_000,
+			available: 15_000
+		});
+
+		await b.owner.mutation(api.budget.applyPlan, {
+			month: '2026-10',
+			changes: [{ categoryId: b.groceries, amount: 5_000 }],
+			expected: [{ categoryId: b.groceries, assigned: 20_000 }],
+			expectedAvailable: [{ categoryId: b.groceries, available: 15_000 }]
+		});
+		expect((await b.view('2026-10')).groups[0]?.categories[0]).toMatchObject({
+			assigned: 5_000,
+			available: 0
+		});
 	});
 });
 

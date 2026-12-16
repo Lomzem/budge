@@ -2,7 +2,7 @@ import { v, type Infer } from 'convex/values';
 
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
-import { addAssigned } from './budget';
+import { moveCategoryAssignments } from './budget';
 import { publicError } from './publicError';
 import { moveCategoryHistory } from './transactions';
 
@@ -316,14 +316,7 @@ export async function mergeCategory(
 	}
 
 	await moveCategoryHistory(ctx, category._id, destination._id);
-
-	const assignments = ctx.db
-		.query('assignments')
-		.withIndex('by_category_month', (q) => q.eq('categoryId', category._id));
-	for await (const row of assignments) {
-		await ctx.db.delete('assignments', row._id);
-		await addAssigned(ctx, row.month, destination._id, row.amount);
-	}
+	await moveCategoryAssignments(ctx, category._id, destination._id);
 
 	await ctx.db.delete('categories', category._id);
 }

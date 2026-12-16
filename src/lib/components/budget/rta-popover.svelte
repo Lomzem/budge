@@ -21,6 +21,13 @@
 
 	async function assignUnderfunded() {
 		if (underfunded.changes.length === 0 || budget.applyingPlan) return;
+		const availableById = new Map(
+			view.groups.flatMap((group) => group.categories.map((row) => [row.id, row.available]))
+		);
+		const expectedAvailable = underfunded.changes.flatMap(({ categoryId }) => {
+			const available = availableById.get(categoryId);
+			return available === undefined ? [] : [{ categoryId, available }];
+		});
 		const ok = await budget.applyPlan(
 			underfunded.changes.map(({ categoryId, after }) => ({ categoryId, amount: after })),
 			{
@@ -30,7 +37,7 @@
 					categoryId,
 					assigned: before
 				})),
-				recordUndo: true
+				expectedAvailable
 			}
 		);
 		if (ok) open = false;

@@ -27,7 +27,19 @@ for (const name of ['test', 'expect'])
 	}
 for (const file of ['lib/transactions', 'lib/monthlyTotals', 'migrations', 'seed'])
 	cases.push(['owned-writes', 'convex/' + file + '.ts', raw, 0]);
-for (const table of ['transactions', 'transactionSplits', 'imports', 'monthlyTotals']) {
+for (const file of ['lib/budget', 'migrations', 'seed'])
+	cases.push(['owned-writes', 'convex/' + file + '.ts', "ctx.db.insert('assignments',row)", 0]);
+cases.push(
+	['owned-writes', 'convex/lib/budget.ts', raw, 1],
+	['owned-writes', 'convex/lib/transactions.ts', "ctx.db.patch('assignments',id,{})", 1]
+);
+for (const table of [
+	'transactions',
+	'transactionSplits',
+	'imports',
+	'monthlyTotals',
+	'assignments'
+]) {
 	for (const folder of ['convex', 'convex/lib'])
 		cases.push([
 			'owned-writes',
@@ -162,8 +174,20 @@ cases.push(
 	[
 		'budget-mutation-owner',
 		'src/lib/direct-budget-helper.ts',
-		'const { moveMoney } = api.budget; const b = api.budget; b.cover; api.budget["assignNeeded"]; api.budget.fundTargets;',
-		4
+		'const { moveMoney } = api.budget; const b = api.budget; b.cover; api.budget["assignNeeded"]; api.budget.fundTargets; api.budget.futureMutation;',
+		5
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/aliased-budget-import.ts',
+		'import { api as x } from "$convex/_generated/api"; x.budget.setAssigned; x.budget.month; const { budget: { futureMutation, month } } = x;',
+		2
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/nested-destructure-budget.ts',
+		'const { budget: { setAssigned, month } } = api;',
+		1
 	],
 	[
 		'budget-mutation-owner',

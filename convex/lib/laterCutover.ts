@@ -7,7 +7,13 @@ import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { saveStartingBalance, startingBalanceOf } from './accounts';
 import { accountKind } from './accountKind';
-import { readBudgetInput, type BudgetInputs, type BudgetRead } from './budget';
+import {
+	deleteAssignments,
+	readBudgetInput,
+	restoreAssignments,
+	type BudgetInputs,
+	type BudgetRead
+} from './budget';
 import { requireTodaySomewhere } from './input';
 import { keyOf, lineCounted, type Counted } from './monthlyTotals';
 import { publicError } from './publicError';
@@ -269,7 +275,7 @@ export async function applyLaterCutover(
 	for (const startingBalance of startingBalances) {
 		saved.push(await moveStartingBalance(ctx, startingBalance));
 	}
-	for (const row of earlierAssignments) await ctx.db.delete('assignments', row._id);
+	await deleteAssignments(ctx, earlierAssignments);
 
 	const moveId = await ctx.db.insert('cutoverMoves', {
 		from: planned.preview.from,
@@ -353,7 +359,7 @@ export async function undoLaterCutover(ctx: MutationCtx, moveId: Id<'cutoverMove
 				[]
 			);
 	}
-	for (const row of move.assignments) await ctx.db.insert('assignments', row);
+	await restoreAssignments(ctx, move.assignments);
 	await ctx.db.patch('cutoverMoves', moveId, { state: 'undone' });
 }
 

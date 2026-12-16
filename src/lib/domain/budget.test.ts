@@ -4,6 +4,7 @@ import {
 	applyAssignedBatch,
 	applyAssignedDelta,
 	computeBudget,
+	overfundedOf,
 	type BudgetChange,
 	type BudgetInput,
 	type Target
@@ -1128,23 +1129,43 @@ describe('assignment projections', () => {
 		expect(applyAssignedDelta(cash, '2026-11-01', move)).toBeUndefined();
 	});
 
-	test('projects monthly targets whose due day already passed this month', () => {
-		for (const mode of ['refill', 'setAside'] as const) {
-			const target: Target = { kind: 'monthly', mode, dueDay: 1, amount: 500 };
-			const input = budget({
-				monthlyTotals: [income],
-				categories: budget().categories.map((c) => (c.id === 'groceries' ? { ...c, target } : c))
-			});
-			const view = computeBudget(input);
-			expect(view.upcoming[0]?.dueDate).toBe('2026-11-01');
-			const expected = computeBudget({
-				...input,
+	test('projects setAside monthly targets whose due day already passed and falls back for next-month refill', () => {
+		const setAside: Target = { kind: 'monthly', mode: 'setAside', dueDay: 1, amount: 500 };
+		const setAsideInput = budget({
+			monthlyTotals: [income],
+			categories: budget().categories.map((c) =>
+				c.id === 'groceries' ? { ...c, target: setAside } : c
+			)
+		});
+		const setAsideView = computeBudget(setAsideInput);
+		expect(setAsideView.upcoming[0]?.dueDate).toBe('2026-11-01');
+		expect(
+			applyAssignedDelta(setAsideView, today, { kind: 'assignNeeded', categoryId: 'groceries' })
+		).toEqual(
+			computeBudget({
+				...setAsideInput,
 				assignments: [{ month, categoryId: 'groceries', amount: 500 }]
-			});
-			expect(
-				applyAssignedDelta(view, today, { kind: 'assignNeeded', categoryId: 'groceries' })
-			).toEqual(expected);
-		}
+			})
+		);
+
+		const refill: Target = { kind: 'monthly', mode: 'refill', dueDay: 1, amount: 500 };
+		const refillView = computeBudget(
+			budget({
+				monthlyTotals: [income],
+				categories: budget().categories.map((c) =>
+					c.id === 'groceries' ? { ...c, target: refill } : c
+				)
+			})
+		);
+		expect(refillView.upcoming[0]?.dueDate).toBe('2026-11-01');
+		expect(
+			applyAssignedDelta(refillView, today, { kind: 'assignNeeded', categoryId: 'groceries' })
+		).toBeUndefined();
+		expect(
+			applyAssignedBatch(refillView, today, [{ categoryId: 'groceries', amount: 500 }], {
+				allowOverspent: true
+			})
+		).toBeUndefined();
 	});
 
 	test('projects partial negative-RTA recovery, negative carryover assignments, and atomic batches', () => {
@@ -1177,7 +1198,7 @@ describe('assignment projections', () => {
 		);
 		expect(partialRecovery?.readyToAssign.amount).toBe(-8_000);
 
-		const batch = applyAssignedBatch(view, month, [
+		const batch = applyAssignedBatch(view, today, [
 			{ categoryId: 'groceries', amount: -8_000 },
 			{ categoryId: 'rent', amount: 10_000 }
 		]);
@@ -1194,25 +1215,24 @@ describe('assignment projections', () => {
 		expect(batch?.readyToAssign.amount).toBe(0);
 		expect(batch && category(batch, 'Groceries').history.overfunded).toBe(0);
 
-		const cardInput = withCard({
-			monthlyTotals: [
-				income,
-				{ month, accountId: 'discover', bucket: 'groceries', amount: -5_000, count: 1 }
-			],
-			assignments: [
-				{ month, categoryId: 'groceries', amount: 3_000 },
-				{ month, categoryId: 'rent', amount: 4_000 },
-				{ month, categoryId: 'discoverPayment', amount: 1_000 }
-			]
-		});
-		const cardView = computeBudget(cardInput);
+		const cashOverspend = computeBudget(
+			budget({
+				monthlyTotals: [
+					income,
+					{ month, accountId: 'checking', bucket: 'groceries', amount: -5_000, count: 1 }
+				],
+				assignments: [
+					{ month, categoryId: 'groceries', amount: 3_000 },
+					{ month, categoryId: 'rent', amount: 4_000 }
+				]
+			})
+		);
 		const relaxed = applyAssignedBatch(
-			cardView,
-			month,
+			cashOverspend,
+			today,
 			[
 				{ categoryId: 'groceries', amount: 0 },
-				{ categoryId: 'rent', amount: 0 },
-				{ categoryId: 'discoverPayment', amount: 0 }
+				{ categoryId: 'rent', amount: 0 }
 			],
 			{ allowOverspent: true }
 		);
@@ -1227,6 +1247,79 @@ describe('assignment projections', () => {
 			available: 0
 		});
 		expect(relaxed?.overspent).toEqual([{ id: 'groceries', name: 'Groceries', available: -5_000 }]);
+	});
+
+	test('falls back conservatively in applyAssignedBatch for non-current month, waitingOn, and overfunded card reductions', () => {
+		const view = computeBudget(
+			budget({
+				month: '2026-11',
+				today: '2026-10-15',
+				monthlyTotals: [income],
+				assignments: [{ month: '2026-11', categoryId: 'rent', amount: 5_000 }]
+			})
+		);
+		expect(
+			applyAssignedBatch(view, '2026-10-15', [{ categoryId: 'rent', amount: 2_000 }], {
+				allowOverspent: true
+			})
+		).toBeUndefined();
+
+		const cardView = computeBudget(
+			withCard({
+				monthlyTotals: [
+					income,
+					{ month, accountId: 'discover', bucket: 'groceries', amount: -5_000, count: 1 }
+				],
+				assignments: [
+					{ month, categoryId: 'groceries', amount: 3_000 },
+					{ month, categoryId: 'discoverPayment', amount: 2_000 }
+				]
+			})
+		);
+		expect(
+			applyAssignedBatch(cardView, today, [{ categoryId: 'groceries', amount: 0 }], {
+				allowOverspent: true
+			})
+		).toBeUndefined();
+		expect(
+			applyAssignedBatch(cardView, today, [{ categoryId: 'discoverPayment', amount: 1_000 }], {
+				allowOverspent: true
+			})
+		).toBeUndefined();
+	});
+});
+
+describe('overfundedOf', () => {
+	test('computes setAside from monthly excess without raiding carryover, and refill/byDate from excess available', () => {
+		const setAside = {
+			definition: { kind: 'monthly', mode: 'setAside', amount: 10_000 } as const,
+			needed: 0,
+			progress: 1,
+			dueDate: null
+		};
+		expect(overfundedOf(510_000, 10_000, setAside, false)).toBe(0);
+		expect(overfundedOf(515_000, 15_000, setAside, false)).toBe(5_000);
+		expect(overfundedOf(3_000, 15_000, setAside, false)).toBe(3_000);
+		expect(overfundedOf(515_000, 15_000, { ...setAside, needed: 100 }, false)).toBe(0);
+		expect(overfundedOf(515_000, 15_000, setAside, true)).toBe(0);
+
+		const refill = {
+			definition: { kind: 'monthly', mode: 'refill', amount: 10_000 } as const,
+			needed: 0,
+			progress: 1,
+			dueDate: null
+		};
+		expect(overfundedOf(17_000, 12_000, refill, false)).toBe(7_000);
+		expect(overfundedOf(8_000, 12_000, refill, false)).toBe(0);
+
+		const byDate = {
+			definition: { kind: 'byDate', amount: 50_000, firstDate: '2026-12-01' } as const,
+			needed: 0,
+			progress: 1,
+			dueDate: '2026-12-01'
+		};
+		expect(overfundedOf(62_000, 12_000, byDate, false)).toBe(12_000);
+		expect(overfundedOf(40_000, 20_000, byDate, false)).toBe(0);
 	});
 });
 

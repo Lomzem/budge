@@ -52,6 +52,13 @@
 		resetModes.map((entry) => ({ ...entry, plan: planAutoAssign(view, entry.mode, scope) }))
 	);
 
+	const AVAILABILITY_MODES = new Set<AutoAssignMode>([
+		'underfunded',
+		'coverOverspent',
+		'reduceOverfunding',
+		'resetAvailable'
+	]);
+
 	function apply(
 		label: string,
 		plan: ReturnType<typeof planAutoAssign<Id<'categories'>, Id<'categoryGroups'>, Id<'accounts'>>>
@@ -62,11 +69,21 @@
 			categoryId,
 			assigned: before
 		}));
+		let expectedAvailable: { categoryId: Id<'categories'>; available: number }[] | undefined;
+		if (AVAILABILITY_MODES.has(plan.mode)) {
+			const availableById = new Map(
+				view.groups.flatMap((group) => group.categories.map((row) => [row.id, row.available]))
+			);
+			expectedAvailable = plan.changes.flatMap(({ categoryId }) => {
+				const available = availableById.get(categoryId);
+				return available === undefined ? [] : [{ categoryId, available }];
+			});
+		}
 		void budget.applyPlan(changes, {
 			label,
 			month: view.month,
 			expected,
-			recordUndo: true
+			...(expectedAvailable === undefined ? {} : { expectedAvailable })
 		});
 	}
 </script>

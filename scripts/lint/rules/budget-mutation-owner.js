@@ -1,5 +1,7 @@
 import path from 'node:path';
 
+const API_IMPORT = /(?:^|\/)_generated\/api(?:\.[cm]?[jt]s)?$/;
+
 const keyName = (node, computed) => {
 	if (!computed) return node.type === 'Identifier' ? node.name : undefined;
 	return node.type === 'Literal' ? node.value : undefined;
@@ -23,9 +25,9 @@ export default {
 				type: 'object',
 				properties: {
 					owner: { type: 'string' },
-					mutations: { type: 'array', items: { type: 'string' }, minItems: 1 }
+					allowQueries: { type: 'array', items: { type: 'string' } }
 				},
-				required: ['owner', 'mutations'],
+				required: ['owner', 'allowQueries'],
 				additionalProperties: false
 			}
 		],
@@ -35,59 +37,114 @@ export default {
 		}
 	},
 	create(context) {
-		const [{ owner, mutations }] = context.options;
+		const [{ owner, allowQueries }] = context.options;
 		if (path.resolve(context.filename) === path.resolve(context.cwd, owner)) return {};
-		const restricted = new Set(mutations);
+		const allowed = new Set(allowQueries);
 		const sourceCode = context.sourceCode;
+		const apiAliases = new Set();
+		const apiModuleAliases = new Set();
 		const budgetAliases = new Set();
 
-		const isBudgetAlias = (node) => {
-			if (node.type !== 'Identifier') return false;
-			const variable = findVariable(sourceCode.getScope(node), node.name);
-			return variable !== undefined && budgetAliases.has(variable);
+		const variableOf = (node) =>
+			node.type === 'Identifier' ? findVariable(sourceCode.getScope(node), node.name) : undefined;
+
+		const remember = (set, identifier) => {
+			const variable = variableOf(identifier);
+			if (variable) set.add(variable);
 		};
 
-		const isBudgetApi = (node) =>
-			isBudgetAlias(node) ||
-			(node.type === 'MemberExpression' &&
-				node.object.type === 'Identifier' &&
-				node.object.name === 'api' &&
-				propertyName(node) === 'budget');
-
-		const rememberBudget = (identifier) => {
-			const variable = findVariable(sourceCode.getScope(identifier), identifier.name);
-			if (variable) budgetAliases.add(variable);
+		const isApiModule = (node) => {
+			const variable = variableOf(node);
+			return variable !== undefined && apiModuleAliases.has(variable);
 		};
 
-		const checkPattern = (pattern, source) => {
-			if (pattern.type === 'Identifier' && isBudgetApi(source)) {
-				rememberBudget(pattern);
+		const isApiRoot = (node) => {
+			if (node.type === 'Identifier') {
+				const variable = variableOf(node);
+				if (variable !== undefined) return apiAliases.has(variable);
+				return node.name === 'api';
+			}
+			return (
+				node.type === 'MemberExpression' && isApiModule(node.object) && propertyName(node) === 'api'
+			);
+		};
+
+		const isBudgetApi = (node) => {
+			const variable = variableOf(node);
+			if (variable !== undefined && budgetAliases.has(variable)) return true;
+			return (
+				node.type === 'MemberExpression' &&
+				isApiRoot(node.object) &&
+				propertyName(node) === 'budget'
+			);
+		};
+
+		const kindOfSource = (source) => {
+			if (isBudgetApi(source)) return 'budget';
+			if (isApiRoot(source)) return 'api';
+			return undefined;
+		};
+
+		const reportForbidden = (node, mutation) => {
+			context.report({
+				node,
+				messageId: 'useOwner',
+				data: { owner, mutation: mutation ?? '[computed]' }
+			});
+		};
+
+		const checkPattern = (pattern, kind) => {
+			if (pattern.type === 'AssignmentPattern') {
+				checkPattern(pattern.left, kind);
+				return;
+			}
+			if (pattern.type === 'Identifier') {
+				remember(kind === 'api' ? apiAliases : budgetAliases, pattern);
 				return;
 			}
 			if (pattern.type !== 'ObjectPattern') return;
-			const isApiObject = source.type === 'Identifier' && source.name === 'api';
-			const isBudgetObject = isBudgetApi(source);
 			for (const property of pattern.properties) {
 				if (property.type !== 'Property') continue;
 				const key = keyName(property.key, property.computed);
-				if (isApiObject && key === 'budget' && property.value.type === 'Identifier')
-					rememberBudget(property.value);
-				if (isBudgetObject && restricted.has(key))
-					context.report({ node: property, messageId: 'useOwner', data: { owner, mutation: key } });
+				if (kind === 'api' && key === 'budget') checkPattern(property.value, 'budget');
+				if (kind === 'budget' && (key === undefined || !allowed.has(key))) {
+					reportForbidden(property, key);
+				}
 			}
 		};
 
 		return {
+			ImportDeclaration(node) {
+				if (node.importKind === 'type') return;
+				if (typeof node.source.value !== 'string' || !API_IMPORT.test(node.source.value)) return;
+				for (const specifier of node.specifiers) {
+					if (specifier.type === 'ImportNamespaceSpecifier') {
+						remember(apiModuleAliases, specifier.local);
+					} else if (
+						specifier.type === 'ImportSpecifier' &&
+						specifier.importKind !== 'type' &&
+						specifier.imported.type === 'Identifier' &&
+						specifier.imported.name === 'api'
+					) {
+						remember(apiAliases, specifier.local);
+					}
+				}
+			},
 			VariableDeclarator(node) {
-				if (node.init) checkPattern(node.id, node.init);
+				if (!node.init) return;
+				const kind = kindOfSource(node.init);
+				if (kind) checkPattern(node.id, kind);
 			},
 			AssignmentExpression(node) {
-				if (node.operator === '=') checkPattern(node.left, node.right);
+				if (node.operator !== '=') return;
+				const kind = kindOfSource(node.right);
+				if (kind) checkPattern(node.left, kind);
 			},
 			MemberExpression(node) {
+				if (!isBudgetApi(node.object)) return;
 				const mutation = propertyName(node);
-				if (!restricted.has(mutation) || !isBudgetApi(node.object)) return;
-				context.report({ node, messageId: 'useOwner', data: { owner, mutation } });
+				if (mutation !== undefined && allowed.has(mutation)) return;
+				reportForbidden(node, mutation);
 			}
 		};
 	}

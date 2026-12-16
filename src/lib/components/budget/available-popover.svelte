@@ -11,7 +11,7 @@
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import { neededOf } from '$lib/domain/budget';
 	import { planRecoverReadyToAssign } from '$lib/domain/budgetPlan';
-	import { formatCents, parseCents } from '$lib/domain/money';
+	import { centsToInput, formatCents, parseCents } from '$lib/domain/money';
 
 	import { availableStatus } from './status';
 
@@ -82,7 +82,7 @@
 		error = '';
 		destination = READY_TO_ASSIGN;
 		const suggested = deficit > 0 ? neededForRta : category.available;
-		amount = suggested > 0 ? formatCents(suggested).replace('$', '') : '';
+		amount = suggested > 0 ? centsToInput(suggested) : '';
 	}
 
 	async function moveToRta(cents: number) {

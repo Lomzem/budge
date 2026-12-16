@@ -24,6 +24,13 @@
 
 	async function coverFromFunded() {
 		if (recovery.autoChanges.length === 0 || budget.applyingPlan) return;
+		const availableById = new Map(
+			recovery.donors.map((donor) => [donor.categoryId, donor.available])
+		);
+		const expectedAvailable = recovery.autoChanges.flatMap(({ categoryId }) => {
+			const available = availableById.get(categoryId);
+			return available === undefined ? [] : [{ categoryId, available }];
+		});
 		const ok = await budget.applyPlan(
 			recovery.autoChanges.map(({ categoryId, after }) => ({ categoryId, amount: after })),
 			{
@@ -33,7 +40,7 @@
 					categoryId,
 					assigned: before
 				})),
-				recordUndo: true
+				expectedAvailable
 			}
 		);
 		if (ok) open = false;
@@ -55,8 +62,7 @@
 				expected: resetPlan.changes.map(({ categoryId, before }) => ({
 					categoryId,
 					assigned: before
-				})),
-				recordUndo: true
+				}))
 			}
 		);
 		if (ok) open = false;

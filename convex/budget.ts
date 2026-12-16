@@ -7,6 +7,7 @@ import { mutation, query, type MutationCtx } from './_generated/server';
 import { MAX_ASSIGN_OPERATIONS } from './lib/agentLimits';
 import { planFunding } from './lib/assignMoney';
 import {
+	categoryIn,
 	overspendingOf,
 	readBudget,
 	readBudgetInput,
@@ -14,7 +15,8 @@ import {
 	requireAssignable,
 	requireBudgetMonth,
 	shortfallOf,
-	updateAssigned
+	updateAssigned,
+	writeAssigned
 } from './lib/budget';
 import { requireCents, requireTodaySomewhere } from './lib/input';
 import { requireIsoDate } from './lib/settings';
@@ -264,26 +266,6 @@ async function readExistingAssignments(
 	return new Map(entries);
 }
 
-async function writeAssignmentRow(
-	ctx: MutationCtx,
-	month: string,
-	categoryId: Id<'categories'>,
-	existing: Doc<'assignments'> | null,
-	amount: number
-) {
-	if (existing === null) {
-		if (amount !== 0) await ctx.db.insert('assignments', { month, categoryId, amount });
-		return;
-	}
-	if (amount === 0) {
-		await ctx.db.delete('assignments', existing._id);
-		return;
-	}
-	if (existing.amount !== amount) {
-		await ctx.db.patch('assignments', existing._id, { amount });
-	}
-}
-
 function validatePlanChanges(
 	changes: readonly { categoryId: Id<'categories'>; amount: number }[]
 ): { categoryId: Id<'categories'>; amount: number }[] {
@@ -304,32 +286,69 @@ function validatePlanChanges(
 }
 
 function validateExpectedAssignments(
-	expected: readonly { categoryId: Id<'categories'>; assigned: number }[] | undefined
-): { categoryId: Id<'categories'>; assigned: number }[] | undefined {
-	if (expected === undefined) return undefined;
-	if (expected.length > MAX_PLAN_CHANGES) {
-		throw publicError(
-			'INVALID_INPUT',
-			`Check at most ${String(MAX_PLAN_CHANGES)} expected Categories at once.`
-		);
+	expected: readonly { categoryId: Id<'categories'>; assigned: number }[],
+	changes: readonly { categoryId: Id<'categories'>; amount: number }[]
+): { categoryId: Id<'categories'>; assigned: number }[] {
+	if (expected.length !== changes.length) {
+		throw publicError('INVALID_INPUT', 'Expected assignments must match each changed Category.');
 	}
+	const changedIds = new Set<Id<'categories'>>(changes.map(({ categoryId }) => categoryId));
 	const seen = new Set<Id<'categories'>>();
 	return expected.map(({ categoryId, assigned }) => {
-		if (seen.has(categoryId)) {
-			throw publicError('INVALID_INPUT', 'Each expected Category may appear only once.');
+		if (seen.has(categoryId) || !changedIds.has(categoryId)) {
+			throw publicError('INVALID_INPUT', 'Expected assignments must match each changed Category.');
 		}
 		seen.add(categoryId);
 		return { categoryId, assigned: requireCents(assigned) };
 	});
 }
 
+function validateExpectedAvailable(
+	expectedAvailable: readonly { categoryId: Id<'categories'>; available: number }[] | undefined
+): { categoryId: Id<'categories'>; available: number }[] | undefined {
+	if (expectedAvailable === undefined || expectedAvailable.length === 0) return undefined;
+	if (expectedAvailable.length > MAX_PLAN_CHANGES) {
+		throw publicError(
+			'INVALID_INPUT',
+			`Check at most ${String(MAX_PLAN_CHANGES)} expected Categories at once.`
+		);
+	}
+	const seen = new Set<Id<'categories'>>();
+	return expectedAvailable.map(({ categoryId, available }) => {
+		if (seen.has(categoryId)) {
+			throw publicError('INVALID_INPUT', 'Each expected Category may appear only once.');
+		}
+		seen.add(categoryId);
+		return { categoryId, available: requireCents(available) };
+	});
+}
+
+async function requireMatchingAvailable(
+	ctx: MutationCtx,
+	month: string,
+	today: string,
+	expectedAvailable: readonly { categoryId: Id<'categories'>; available: number }[]
+) {
+	const budget = await readBudget(ctx, month, today);
+	for (const item of expectedAvailable) {
+		if (categoryIn(budget, item.categoryId)?.available !== item.available) {
+			throw publicError(
+				'INVALID_INPUT',
+				'Budget changed since this action was prepared. Refresh and try again.'
+			);
+		}
+	}
+}
+
 export const applyPlan = mutation({
 	args: {
 		month: v.string(),
 		changes: v.array(v.object({ categoryId: v.id('categories'), amount: v.number() })),
-		expected: v.optional(
-			v.array(v.object({ categoryId: v.id('categories'), assigned: v.number() }))
-		)
+		expected: v.array(v.object({ categoryId: v.id('categories'), assigned: v.number() })),
+		expectedAvailable: v.optional(
+			v.array(v.object({ categoryId: v.id('categories'), available: v.number() }))
+		),
+		today: v.optional(v.string())
 	},
 	returns: v.object({
 		month: v.string(),
@@ -344,24 +363,35 @@ export const applyPlan = mutation({
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
 		await requireBudgetMonth(ctx, args.month);
+		const today = args.today ?? serverToday();
+		if (args.today !== undefined) {
+			requireIsoDate(today);
+			requireTodaySomewhere(today, Date.now());
+		}
 		const changes = validatePlanChanges(args.changes);
-		const expected = validateExpectedAssignments(args.expected);
-		await Promise.all(changes.map(({ categoryId }) => requireAssignable(ctx, categoryId)));
-		const allIds = new Set<Id<'categories'>>(changes.map(({ categoryId }) => categoryId));
-		for (const item of expected ?? []) allIds.add(item.categoryId);
-		const existing = await readExistingAssignments(ctx, args.month, [...allIds]);
-		for (const item of expected ?? []) {
-			const stored = existing.get(item.categoryId)?.amount ?? 0;
-			if (stored !== item.assigned) {
+		const expected = validateExpectedAssignments(args.expected, changes);
+		const expectedAvailable = validateExpectedAvailable(args.expectedAvailable);
+		const categoryIds = changes.map(({ categoryId }) => categoryId);
+		await Promise.all(categoryIds.map((categoryId) => requireAssignable(ctx, categoryId)));
+		const existing = await readExistingAssignments(ctx, args.month, categoryIds);
+		for (const item of expected) {
+			if ((existing.get(item.categoryId)?.amount ?? 0) !== item.assigned) {
 				throw publicError('INVALID_INPUT', 'Assigned amounts changed. Review and try again.');
 			}
 		}
+		if (expectedAvailable !== undefined) {
+			await requireMatchingAvailable(ctx, args.month, today, expectedAvailable);
+		}
 		const applied: { categoryId: Id<'categories'>; before: number; after: number }[] = [];
 		for (const { categoryId, amount } of changes) {
-			const row = existing.get(categoryId) ?? null;
-			const before = row?.amount ?? 0;
-			await writeAssignmentRow(ctx, args.month, categoryId, row, amount);
-			applied.push({ categoryId, before, after: amount });
+			const result = await writeAssigned(
+				ctx,
+				args.month,
+				categoryId,
+				() => amount,
+				existing.get(categoryId) ?? null
+			);
+			applied.push({ categoryId, ...result });
 		}
 		return { month: args.month, applied };
 	}
