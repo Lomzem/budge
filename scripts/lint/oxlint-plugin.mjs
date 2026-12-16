@@ -3,6 +3,7 @@ import { DIRECTIVE, BANNED_COPY, EMPTY_STATE } from './policy.ts';
 import ownedWrites from './rules/owned-writes.js';
 import noEffectDefects from './rules/no-effect-defects.js';
 import shellQueries from './rules/shell-queries.js';
+import budgetMutationOwner from './rules/budget-mutation-owner.js';
 import convex from './rules/convex.mjs';
 const browser = new Set([
 	...Object.keys(globals.browser).filter(
@@ -76,6 +77,7 @@ export default {
 		'owned-writes': ownedWrites,
 		'no-effect-defects': noEffectDefects,
 		'shell-queries': shellQueries,
+		'budget-mutation-owner': budgetMutationOwner,
 		'banned-copy': {
 			create: (context) =>
 				strings(context, (node, text) => {

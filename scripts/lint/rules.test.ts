@@ -150,6 +150,38 @@ cases.push(
 		'convex/safe.ts',
 		"import schema from './schema'; const id=schema.id('t')",
 		0
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/components/budget/direct-mutation.svelte',
+		script(
+			'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);'
+		),
+		2
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/direct-budget-helper.ts',
+		'const { moveMoney } = api.budget; const b = api.budget; b.cover; api.budget["assignNeeded"]; api.budget.fundTargets;',
+		4
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/budget.svelte.ts',
+		'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);const move=useMutation(api.budget.moveMoney);const cover=useMutation(api.budget.cover);const need=useMutation(api.budget.assignNeeded);const fund=useMutation(api.budget.fundTargets);',
+		0
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/budget-query-reader.ts',
+		'const q=useQuery(api.budget.month,{month,today});',
+		0
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/budget-consumer.test.ts',
+		'handle(api.budget.setAssigned,fn);handle(api.budget.applyPlan,fn);',
+		0
 	]
 );
 
@@ -157,6 +189,7 @@ const isTemplate = ([id, path, code]: [string, string, string, number]) =>
 	path.endsWith('.svelte') &&
 	![
 		'shell-queries',
+		'budget-mutation-owner',
 		'dialog-attempt',
 		'keep-in-url',
 		'result-errors',

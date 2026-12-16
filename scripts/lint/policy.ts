@@ -49,7 +49,8 @@ export const GUARDED_RULES = new Set([
 	'local/no-pills',
 	'local/banned-copy',
 	'local/concise-copy',
-	'local/shell-queries'
+	'local/shell-queries',
+	'local/budget-mutation-owner'
 ]);
 export const POPUP_CONTENT =
 	/^src\/lib\/components\/ui\/(?:context-menu|dropdown-menu|popover|select)\/[^/]+-content\.svelte$/;

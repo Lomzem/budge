@@ -322,7 +322,24 @@ export default defineConfig({
 		{
 			files: ['src/**/*.{ts,svelte}'],
 			excludeFiles: ['src/**/*.test.ts'],
-			rules: { 'local/banned-copy': 'error', 'local/no-ui-prose': 'error' }
+			rules: {
+				'local/banned-copy': 'error',
+				'local/no-ui-prose': 'error',
+				'local/budget-mutation-owner': [
+					'error',
+					{
+						owner: 'src/lib/budget.svelte.ts',
+						mutations: [
+							'setAssigned',
+							'moveMoney',
+							'cover',
+							'assignNeeded',
+							'fundTargets',
+							'applyPlan'
+						]
+					}
+				]
+			}
 		},
 		{ files: ['src/lib/domain/**'], rules: { 'local/domain': 'error' } },
 		{ files: ['e2e/**/*.ts'], rules: { 'local/e2e-imports': 'error' } }
