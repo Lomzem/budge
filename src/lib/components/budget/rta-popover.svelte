@@ -4,7 +4,7 @@
 	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
-	import { planAutoAssign, planNeedsConfirmation } from '$lib/domain/budgetPlan';
+	import { MAX_PLAN_CHANGES, planAutoAssign, planNeedsConfirmation } from '$lib/domain/budgetPlan';
 	import { formatCents } from '$lib/domain/money';
 	import { firstVisible, mainRegion } from '$lib/focusReturn';
 
@@ -38,7 +38,13 @@
 	});
 
 	async function assignUnderfunded() {
-		if (disabled || underfunded.changes.length === 0 || budget.applyingPlan) return;
+		if (
+			disabled ||
+			underfunded.changes.length === 0 ||
+			underfunded.exceedsLimit ||
+			budget.applyingPlan
+		)
+			return;
 		const snapshot = snapshotPlan(view, 'Auto-Assign underfunded', underfunded, true);
 		if (planNeedsConfirmation(underfunded)) {
 			open = false;
@@ -119,13 +125,20 @@
 					Fix {formatCents(ready.amount)}
 				</Button>
 			{:else if ready.amount > 0 && underfunded.totalDelta > 0}
-				<Button
-					size="wrap"
-					disabled={disabled || budget.applyingPlan}
-					onclick={() => void assignUnderfunded()}
-				>
-					Auto-Assign underfunded ({formatCents(underfunded.totalDelta)})
-				</Button>
+				<div class="flex flex-col gap-1">
+					<Button
+						size="wrap"
+						disabled={disabled || underfunded.exceedsLimit || budget.applyingPlan}
+						onclick={() => void assignUnderfunded()}
+					>
+						Auto-Assign underfunded ({formatCents(underfunded.totalDelta)})
+					</Button>
+					{#if underfunded.exceedsLimit}
+						<p class="text-xs text-muted-foreground">
+							Select up to {MAX_PLAN_CHANGES} categories
+						</p>
+					{/if}
+				</div>
 			{/if}
 		</div>
 	</Popover.Content>

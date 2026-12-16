@@ -1397,6 +1397,28 @@ export const budget = {
 						.toBe(vacAvailableBefore);
 				}
 			);
+
+			await step(
+				'final donor Take with keyboard restores focus to main when optimistic projection is skipped',
+				async () => {
+					await page.getByRole('button', { name: 'Next month', exact: true }).click();
+					await expect(emergencyFund).toHaveValue('0.00');
+					await emergencyFund.fill('50.00');
+					await emergencyFund.press('Enter');
+					await expect.poll(readyToAssign).toBe(-5_000);
+					await expect(emergencyFund).not.toHaveAttribute('aria-busy', 'true');
+
+					await page.locator('[data-fix-rta-action]').click();
+					const take = page.locator('[data-donor-take]').filter({ hasText: 'Take $50.00' }).first();
+					await take.focus();
+					await page.keyboard.press('Enter');
+					await expect.poll(readyToAssign).toBe(0);
+					await expect(page.locator('[data-fix-rta-action]')).toHaveCount(0);
+					await expect
+						.poll(() => page.evaluate(() => document.activeElement?.id ?? ''))
+						.toBe('main');
+				}
+			);
 		}
 	},
 	'auto-assign-undo': {

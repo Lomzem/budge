@@ -191,9 +191,21 @@ cases.push(
 	],
 	[
 		'budget-mutation-owner',
-		'src/lib/quoted-destructure-budget.ts',
-		"const { 'month': query } = api.budget; const { 'budget': b } = api; b.setAssigned; const { [dynamicKey]: fn } = api.budget;",
-		2
+		'src/lib/quoted-month-destructure-budget.ts',
+		"const { 'month': query } = api.budget;",
+		0
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/quoted-budget-alias-destructure.ts',
+		"const { 'budget': b } = api; b.setAssigned;",
+		1
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/computed-key-destructure-budget.ts',
+		'const { [dynamicKey]: fn } = api.budget;',
+		1
 	],
 	[
 		'budget-mutation-owner',

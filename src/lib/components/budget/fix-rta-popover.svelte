@@ -51,7 +51,6 @@
 
 	$effect(() => {
 		return () => {
-			if (!open) return;
 			open = false;
 			queueMicrotask(() => {
 				const active = document.activeElement;
