@@ -138,8 +138,8 @@ export async function updateAssigned(
 	month: string,
 	categoryId: Id<'categories'>,
 	change: (assigned: number) => number
-) {
-	await writeAssigned(ctx, month, categoryId, (assigned) => requireCents(change(assigned)));
+): Promise<{ before: number; after: number }> {
+	return await writeAssigned(ctx, month, categoryId, (assigned) => requireCents(change(assigned)));
 }
 
 export async function addAssigned(
@@ -151,22 +151,53 @@ export async function addAssigned(
 	await writeAssigned(ctx, month, categoryId, (assigned) => assigned + amount);
 }
 
-async function writeAssigned(
+export async function writeAssigned(
 	ctx: MutationCtx,
 	month: string,
 	categoryId: Id<'categories'>,
-	change: (assigned: number) => number
-) {
-	const row = await ctx.db
-		.query('assignments')
-		.withIndex('by_month_category', (q) => q.eq('month', month).eq('categoryId', categoryId))
-		.unique();
-	const amount = change(row?.amount ?? 0);
+	change: (assigned: number) => number,
+	existing?: Doc<'assignments'> | null
+): Promise<{ before: number; after: number }> {
+	const row =
+		existing === undefined
+			? await ctx.db
+					.query('assignments')
+					.withIndex('by_month_category', (q) => q.eq('month', month).eq('categoryId', categoryId))
+					.unique()
+			: existing;
+	const before = row?.amount ?? 0;
+	const after = change(before);
 	if (row === null) {
-		if (amount !== 0) await ctx.db.insert('assignments', { month, categoryId, amount });
-	} else if (amount === 0) {
+		if (after !== 0) await ctx.db.insert('assignments', { month, categoryId, amount: after });
+	} else if (after === 0) {
 		await ctx.db.delete('assignments', row._id);
-	} else {
-		await ctx.db.patch('assignments', row._id, { amount });
+	} else if (row.amount !== after) {
+		await ctx.db.patch('assignments', row._id, { amount: after });
 	}
+	return { before, after };
+}
+
+export async function moveCategoryAssignments(
+	ctx: MutationCtx,
+	fromCategoryId: Id<'categories'>,
+	toCategoryId: Id<'categories'>
+) {
+	const assignments = ctx.db
+		.query('assignments')
+		.withIndex('by_category_month', (q) => q.eq('categoryId', fromCategoryId));
+	for await (const row of assignments) {
+		await ctx.db.delete('assignments', row._id);
+		await addAssigned(ctx, row.month, toCategoryId, row.amount);
+	}
+}
+
+export async function deleteAssignments(ctx: MutationCtx, rows: readonly Doc<'assignments'>[]) {
+	for (const row of rows) await ctx.db.delete('assignments', row._id);
+}
+
+export async function restoreAssignments(
+	ctx: MutationCtx,
+	rows: readonly { month: string; categoryId: Id<'categories'>; amount: number }[]
+) {
+	for (const row of rows) await ctx.db.insert('assignments', row);
 }

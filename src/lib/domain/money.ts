@@ -10,19 +10,108 @@ export function parseCents(text: string): number | undefined {
 	return sign && cents !== 0 ? -cents : cents;
 }
 
+interface Rational {
+	readonly num: bigint;
+	readonly den: bigint;
+}
+
+const MAX_SAFE_CENTS = BigInt(Number.MAX_SAFE_INTEGER);
+const MAX_SCALAR_DIGITS = 18;
+const SCALAR = /^(?:(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?|\.(\d+))$/;
+
+function absBigInt(value: bigint): bigint {
+	return value < 0n ? -value : value;
+}
+
+function gcd(a: bigint, b: bigint): bigint {
+	let x = absBigInt(a);
+	let y = absBigInt(b);
+	while (y !== 0n) {
+		const next = x % y;
+		x = y;
+		y = next;
+	}
+	return x === 0n ? 1n : x;
+}
+
+function reduceRational(num: bigint, den: bigint): Rational | undefined {
+	if (den === 0n) return undefined;
+	const normNum = den < 0n ? -num : num;
+	const normDen = den < 0n ? -den : den;
+	const divisor = gcd(normNum, normDen);
+	const reducedNum = normNum / divisor;
+	const reducedDen = normDen / divisor;
+	if (absBigInt(reducedNum) > MAX_SAFE_CENTS * reducedDen) return undefined;
+	return { num: reducedNum, den: reducedDen };
+}
+
+function parseScalarRational(text: string): Rational | undefined {
+	const match = SCALAR.exec(text);
+	if (!match) return undefined;
+	const whole = (match[1] ?? '').replaceAll(',', '');
+	const fraction = match[2] ?? match[3] ?? '';
+	if (whole.length > MAX_SCALAR_DIGITS || fraction.length > MAX_SCALAR_DIGITS) return undefined;
+	const digits = `${whole || '0'}${fraction}`;
+	const den = 10n ** BigInt(fraction.length);
+	return reduceRational(BigInt(digits), den);
+}
+
+function applyFactor(value: Rational, operator: string, text: string): Rational | undefined {
+	const scalar = parseScalarRational(text);
+	if (scalar === undefined) return undefined;
+	if (operator === '*') return reduceRational(value.num * scalar.num, value.den * scalar.den);
+	if (scalar.num === 0n) return undefined;
+	return reduceRational(value.num * scalar.den, value.den * scalar.num);
+}
+
+function addRationals(left: Rational, right: Rational, subtract: boolean): Rational | undefined {
+	const rightNum = subtract ? -right.num : right.num;
+	return reduceRational(left.num * right.den + rightNum * left.den, left.den * right.den);
+}
+
+function roundHalfAwayFromZero({ num, den }: Rational): bigint {
+	const negative = num < 0n;
+	const absNum = negative ? -num : num;
+	const quotient = absNum / den;
+	const remainder = absNum % den;
+	const rounded = remainder * 2n >= den ? quotient + 1n : quotient;
+	return negative ? -rounded : rounded;
+}
+
+const PRODUCT = /^[^*/]+(?:[*/][^*/]+)*$/;
+
+function parseProductTerm(text: string): Rational | undefined {
+	if (!PRODUCT.test(text)) return undefined;
+	let value: Rational | undefined;
+	for (const [, operator = '', factor = ''] of text.matchAll(/([*/]?)([^*/]+)/g)) {
+		const trimmed = factor.trim();
+		if (operator === '') {
+			const cents = parseCents(trimmed);
+			value = cents === undefined ? undefined : { num: BigInt(cents), den: 1n };
+		} else if (value !== undefined) {
+			value = applyFactor(value, operator, trimmed);
+		}
+		if (value === undefined) return undefined;
+	}
+	return value;
+}
+
 const SUM = /^[-−]?[^+\-−]+(?:[+\-−][^+\-−]+)*$/;
 
 function parseCentsSum(text: string): number | undefined {
 	const trimmed = text.trim();
 	if (!SUM.test(trimmed)) return undefined;
-	let total = 0;
+	let total: Rational = { num: 0n, den: 1n };
 	for (const [, operator, term = ''] of trimmed.matchAll(/([+\-−]?)([^+\-−]+)/g)) {
-		const cents = parseCents(term.trim());
-		if (cents === undefined) return undefined;
-		total += operator === '' || operator === '+' ? cents : -cents;
-		if (!Number.isSafeInteger(total)) return undefined;
+		const rational = parseProductTerm(term.trim());
+		if (rational === undefined) return undefined;
+		const next = addRationals(total, rational, operator !== '' && operator !== '+');
+		if (next === undefined) return undefined;
+		total = next;
 	}
-	return total;
+	const rounded = roundHalfAwayFromZero(total);
+	if (absBigInt(rounded) > MAX_SAFE_CENTS) return undefined;
+	return Number(rounded) || 0;
 }
 
 export type AssignmentIntent = { kind: 'set'; amount: number } | { kind: 'delta'; amount: number };
@@ -52,6 +141,10 @@ export function parseAssignmentIntent(
 	prior?: AssignmentIntent
 ): AssignmentIntent | undefined {
 	const trimmed = text.trim();
+	if (trimmed.startsWith('=')) {
+		const cents = parseCentsSum(trimmed.slice(1));
+		return cents === undefined ? undefined : { kind: 'set', amount: cents };
+	}
 	const relative = /^[+−-]/.test(trimmed) && !(absolute ?? beginsWithSavedAmount(trimmed, saved));
 	const cents = parseCentsSum(relative ? `0${trimmed}` : trimmed);
 	if (cents === undefined) return undefined;
@@ -89,6 +182,14 @@ export function parseAssigned(
 ): number | undefined {
 	const intent = parseAssignmentIntent(text, saved, absolute, prior);
 	return intent === undefined ? undefined : applyAssignmentIntent(intent, saved);
+}
+
+export function centsToInput(cents: number): string {
+	const sign = cents < 0 ? '-' : '';
+	const abs = Math.abs(Math.trunc(cents));
+	const whole = Math.floor(abs / 100);
+	const fraction = String(abs % 100).padStart(2, '0');
+	return `${sign}${String(whole)}.${fraction}`;
 }
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });

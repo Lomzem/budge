@@ -1,24 +1,26 @@
-import { createServer, type Server } from 'node:http';
+import { rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, test } from 'vitest';
+import { describe, expect, test, type TestContext } from 'vitest';
 
-import { fakeCheckout, removeFakeCheckouts, runApp } from './test-support';
+import { fakeCheckout, runApp } from './test-support';
 
-const servers: Server[] = [];
+type RegisterCleanup = TestContext['onTestFinished'];
 
-afterEach(async () => {
-	removeFakeCheckouts();
-	await Promise.all(
-		servers.splice(0).map((server) => new Promise((resolve) => server.close(resolve)))
-	);
-});
+function testCheckout(onTestFinished: RegisterCleanup, files: Record<string, string> = {}) {
+	const checkout = fakeCheckout(files);
+	onTestFinished(() => {
+		rmSync(checkout, { recursive: true, force: true });
+	});
+	return checkout;
+}
 
 interface SeenRequest {
 	path: string;
 	authorization: string;
 }
 
-async function fakeBackend({ versionStatus = 200 } = {}) {
+async function fakeBackend(onTestFinished: RegisterCleanup, { versionStatus = 200 } = {}) {
 	const seen: SeenRequest[] = [];
 	const server = createServer((request, response) => {
 		seen.push({
@@ -29,8 +31,15 @@ async function fakeBackend({ versionStatus = 200 } = {}) {
 		response.statusCode = request.url === '/version' ? versionStatus : 500;
 		response.end(request.url === '/version' ? '"invented"' : '{}');
 	});
-	servers.push(server);
 	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+	onTestFinished(
+		() =>
+			new Promise<void>((resolve) => {
+				server.close(() => {
+					resolve();
+				});
+			})
+	);
 	const { port } = server.address() as AddressInfo;
 	return { port, seen, beyondVersion: () => seen.filter((request) => request.path !== '/version') };
 }
@@ -55,9 +64,9 @@ function anonymousEnvLocal(port: number) {
 	].join('\n');
 }
 
-describe('seed --list', () => {
-	test('names every fixture an agent can load', async () => {
-		const { code, stdout } = await runApp(['seed', '--list']);
+describe.concurrent('seed --list', () => {
+	test('names every fixture an agent can load', async ({ onTestFinished }) => {
+		const { code, stdout } = await runApp(['seed', '--list'], testCheckout(onTestFinished));
 
 		expect(code).toBe(0);
 		const names = stdout
@@ -103,31 +112,34 @@ const CONFLICTING_SELECTORS = {
 	'a cloud deployment in .env': { file: '.env', line: 'CONVEX_DEPLOYMENT=dev:invented-otter-123' }
 };
 
-describe.each([['reset'], ['seed', 'budget-with-accounts']])('%s', (...verb) => {
-	test.each(Object.entries(NON_LOCAL_DEPLOYMENTS))('refuses %s', async (_, envLocal) => {
-		const checkout = fakeCheckout({
-			'.env.local': envLocal,
-			'.convex/local/default/config.json': localConfig(3210)
-		});
+describe.concurrent.each([['reset'], ['seed', 'budget-with-accounts']])('%s', (...verb) => {
+	test.for(Object.entries(NON_LOCAL_DEPLOYMENTS))(
+		'refuses %s',
+		async ([, envLocal], { onTestFinished }) => {
+			const checkout = testCheckout(onTestFinished, {
+				'.env.local': envLocal,
+				'.convex/local/default/config.json': localConfig(3210)
+			});
 
-		const { code, stdout, stderr } = await runApp(verb, checkout);
+			const { code, stdout, stderr } = await runApp(verb, checkout);
 
-		expect(code).toBe(1);
-		expect(stderr).toMatch(/refus/i);
-		expect(stdout).toBe('');
-	});
+			expect(code).toBe(1);
+			expect(stderr).toMatch(/refus/i);
+			expect(stdout).toBe('');
+		}
+	);
 
-	test.each(Object.entries(CONFLICTING_SELECTORS))(
+	test.for(Object.entries(CONFLICTING_SELECTORS))(
 		'refuses %s, even beside a running local backend',
-		async (_, { file, line }) => {
-			const backend = await fakeBackend();
+		async ([, { file, line }], { onTestFinished }) => {
+			const backend = await fakeBackend(onTestFinished);
 			const files: Record<string, string> = {
 				'.env.local': anonymousEnvLocal(backend.port),
 				'.convex/local/default/config.json': localConfig(backend.port)
 			};
 			files[file] = `${files[file] ?? ''}\n${line}\n`;
 
-			const { code, stdout, stderr } = await runApp(verb, fakeCheckout(files));
+			const { code, stdout, stderr } = await runApp(verb, testCheckout(onTestFinished, files));
 
 			expect(code).toBe(1);
 			expect(stderr).toMatch(/refus/i);
@@ -137,9 +149,9 @@ describe.each([['reset'], ['seed', 'budget-with-accounts']])('%s', (...verb) => 
 		}
 	);
 
-	test('refuses a deploy key in the process environment', async () => {
-		const backend = await fakeBackend();
-		const checkout = fakeCheckout({
+	test('refuses a deploy key in the process environment', async ({ onTestFinished }) => {
+		const backend = await fakeBackend(onTestFinished);
+		const checkout = testCheckout(onTestFinished, {
 			'.env.local': anonymousEnvLocal(backend.port),
 			'.convex/local/default/config.json': localConfig(backend.port)
 		});
@@ -154,9 +166,9 @@ describe.each([['reset'], ['seed', 'budget-with-accounts']])('%s', (...verb) => 
 		expect(backend.beyondVersion()).toEqual([]);
 	});
 
-	test('refuses a local config that names a different deployment', async () => {
-		const backend = await fakeBackend();
-		const checkout = fakeCheckout({
+	test('refuses a local config that names a different deployment', async ({ onTestFinished }) => {
+		const backend = await fakeBackend(onTestFinished);
+		const checkout = testCheckout(onTestFinished, {
 			'.env.local': anonymousEnvLocal(backend.port),
 			'.convex/local/default/config.json': localConfig(backend.port, {
 				deploymentName: 'anonymous-invented-other'
@@ -170,9 +182,9 @@ describe.each([['reset'], ['seed', 'budget-with-accounts']])('%s', (...verb) => 
 		expect(backend.beyondVersion()).toEqual([]);
 	});
 
-	test('refuses a local config that serves a different port', async () => {
-		const backend = await fakeBackend();
-		const checkout = fakeCheckout({
+	test('refuses a local config that serves a different port', async ({ onTestFinished }) => {
+		const backend = await fakeBackend(onTestFinished);
+		const checkout = testCheckout(onTestFinished, {
 			'.env.local': anonymousEnvLocal(backend.port),
 			'.convex/local/default/config.json': localConfig(backend.port + 7)
 		});
@@ -185,8 +197,10 @@ describe.each([['reset'], ['seed', 'budget-with-accounts']])('%s', (...verb) => 
 	});
 });
 
-test('reset refuses an anonymous deployment whose state is not in this checkout', async () => {
-	const checkout = fakeCheckout({ '.env.local': anonymousEnvLocal(3210) });
+test.concurrent('reset refuses an anonymous deployment whose state is not in this checkout', async ({
+	onTestFinished
+}) => {
+	const checkout = testCheckout(onTestFinished, { '.env.local': anonymousEnvLocal(3210) });
 
 	const { code, stderr } = await runApp(['reset'], checkout);
 
@@ -194,9 +208,11 @@ test('reset refuses an anonymous deployment whose state is not in this checkout'
 	expect(stderr).toMatch(/refus/i);
 });
 
-test("reset talks only to the local config's backend, with its admin key", async () => {
-	const backend = await fakeBackend();
-	const checkout = fakeCheckout({
+test.concurrent("reset talks only to the local config's backend, with its admin key", async ({
+	onTestFinished
+}) => {
+	const backend = await fakeBackend(onTestFinished);
+	const checkout = testCheckout(onTestFinished, {
 		'.env.local': anonymousEnvLocal(backend.port),
 		'.convex/local/default/config.json': localConfig(backend.port)
 	});
@@ -209,9 +225,11 @@ test("reset talks only to the local config's backend, with its admin key", async
 	}
 });
 
-test('reset treats a backend that answers with an error as not running', async () => {
-	const backend = await fakeBackend({ versionStatus: 500 });
-	const checkout = fakeCheckout({
+test.concurrent('reset treats a backend that answers with an error as not running', async ({
+	onTestFinished
+}) => {
+	const backend = await fakeBackend(onTestFinished, { versionStatus: 500 });
+	const checkout = testCheckout(onTestFinished, {
 		'.env.local': anonymousEnvLocal(backend.port),
 		'.convex/local/default/config.json': localConfig(backend.port)
 	});

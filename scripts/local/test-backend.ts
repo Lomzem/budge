@@ -20,12 +20,21 @@ interface TestBackend {
 	execute: (command: string[], env: NodeJS.ProcessEnv) => Promise<number>;
 }
 
+function isHostedLinux() {
+	return process.platform === 'linux' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+}
+
+function usesShardBackend(purpose: 'capacity' | 'e2e' | 'shard', hostedLinux: boolean) {
+	return purpose === 'shard' || (purpose === 'capacity' && hostedLinux);
+}
+
 export async function withTestBackend(
 	checkout: string,
 	purpose: 'capacity' | 'e2e' | 'shard',
 	identity: Identity,
 	run: (first: TestBackend, startSecondary?: () => Promise<TestBackend>) => Promise<void>
 ) {
+	const hostedLinux = isHostedLinux();
 	const dirs: string[] = [];
 	let release: ReturnType<typeof installShardBinary> | undefined;
 	const claims: PortClaim[] = [];
@@ -65,12 +74,12 @@ export async function withTestBackend(
 				throw new Error('Expected a clean test checkout.');
 			writeFileSync(
 				join(dir, 'convex/testReset.ts'),
-				"export { clear } from '../scripts/local/test-reset';\n",
+				"export { clear, reset } from '../scripts/local/test-reset';\n",
 				{ flag: 'wx' }
 			);
 			if (purpose === 'capacity')
 				copyFileSync(join(dir, 'scripts/capacity/harness.js'), join(dir, 'convex/capacity.js'));
-			const home = purpose === 'shard' ? join(dir, '.local-app') : undefined;
+			const home = usesShardBackend(purpose, hostedLinux) ? join(dir, '.local-app') : undefined;
 			const claim = await claimE2EPorts(dir, first ? Object.values(first.ports) : []);
 			claims.push(claim);
 			const { ports } = claim;
@@ -80,10 +89,7 @@ export async function withTestBackend(
 			if (home) {
 				requireNoDeploymentOverrides(dir, 'start the shard backend');
 				mkdirSync(home, { mode: 0o700 });
-				const dataDir =
-					process.platform === 'linux' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
-						? mkdtempSync('/dev/shm/budge-shard-')
-						: undefined;
+				const dataDir = hostedLinux ? mkdtempSync('/dev/shm/budge-' + purpose + '-') : undefined;
 				if (dataDir) dirs.push(dataDir);
 				if (!release) {
 					const tools = mkdtempSync(join(tmpdir(), 'budge-convex-'));

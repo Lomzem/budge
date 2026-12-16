@@ -640,24 +640,29 @@ export function toPublicError(error: SyncError): PublicError {
 	return { code: 'BANK_UNAVAILABLE', message: "Couldn't reach the bank; try again later." };
 }
 
+export async function flagBankItem(
+	ctx: MutationCtx,
+	{ itemId, code }: { itemId: string; code: string }
+) {
+	const failure = failureOfPlaidCode(code);
+	if (failure.status !== 'needsAttention') return null;
+	const connection = await ctx.db
+		.query('bankConnections')
+		.withIndex('by_itemId', (q) => q.eq('provider.itemId', itemId))
+		.first();
+	if (connection === null) return null;
+	await ctx.db.patch('bankConnections', connection._id, {
+		status: 'needsAttention',
+		attentionNotices: (connection.attentionNotices ?? 0) + 1,
+		lastError: { at: Date.now(), message: failure.message }
+	});
+	return null;
+}
+
 export const flagItem = internalMutation({
 	args: { itemId: v.string(), code: v.string() },
 	returns: v.null(),
-	handler: async (ctx, { itemId, code }) => {
-		const failure = failureOfPlaidCode(code);
-		if (failure.status !== 'needsAttention') return null;
-		const connection = await ctx.db
-			.query('bankConnections')
-			.withIndex('by_itemId', (q) => q.eq('provider.itemId', itemId))
-			.first();
-		if (connection === null) return null;
-		await ctx.db.patch('bankConnections', connection._id, {
-			status: 'needsAttention',
-			attentionNotices: (connection.attentionNotices ?? 0) + 1,
-			lastError: { at: Date.now(), message: failure.message }
-		});
-		return null;
-	}
+	handler: flagBankItem
 });
 
 export const credentials = internalQuery({
@@ -676,6 +681,28 @@ export const credentials = internalQuery({
 	}
 });
 
+export async function recordBankConsent(
+	ctx: MutationCtx,
+	{
+		connectionId,
+		consentExpiresAt,
+		checkedByLease
+	}: {
+		connectionId: Id<'bankConnections'>;
+		consentExpiresAt: number | null;
+		checkedByLease: number;
+	}
+) {
+	const connection = await ctx.db.get('bankConnections', connectionId);
+	if (connection === null) return null;
+	if (checkedByLease <= (connection.consentCheckedByLease ?? -Infinity)) return null;
+	await ctx.db.patch('bankConnections', connectionId, {
+		consentExpiresAt: consentExpiresAt ?? undefined,
+		consentCheckedByLease: checkedByLease
+	});
+	return null;
+}
+
 export const recordConsent = internalMutation({
 	args: {
 		connectionId: v.id('bankConnections'),
@@ -683,17 +710,57 @@ export const recordConsent = internalMutation({
 		checkedByLease: v.number()
 	},
 	returns: v.null(),
-	handler: async (ctx, { connectionId, consentExpiresAt, checkedByLease }) => {
-		const connection = await ctx.db.get('bankConnections', connectionId);
-		if (connection === null) return null;
-		if (checkedByLease <= (connection.consentCheckedByLease ?? -Infinity)) return null;
-		await ctx.db.patch('bankConnections', connectionId, {
-			consentExpiresAt: consentExpiresAt ?? undefined,
-			consentCheckedByLease: checkedByLease
-		});
-		return null;
-	}
+	handler: recordBankConsent
 });
+
+export async function takeSyncLease(
+	ctx: MutationCtx,
+	{
+		connectionId,
+		resume,
+		resumeFrom,
+		discover
+	}: {
+		connectionId: Id<'bankConnections'>;
+		resume: boolean;
+		resumeFrom?: number | undefined;
+		discover: boolean;
+	}
+) {
+	const connection = await ctx.db.get('bankConnections', connectionId);
+	if (connection === null) return { kind: 'missing' as const };
+	const now = Date.now();
+	const accountsCheckRequestedAt = discover
+		? await requestAccountsCheck(ctx, connection)
+		: (connection.accountsCheckRequestedAt ?? null);
+	if ((connection.syncLeaseUntil ?? 0) > now) {
+		await ctx.db.patch('bankConnections', connectionId, { syncRequestedDuringLease: true });
+		return { kind: 'busy' as const };
+	}
+	const { provider } = connection;
+	if (provider.kind !== 'plaid') return { kind: 'noToken' as const };
+	const attentionNotices = connection.attentionNotices ?? 0;
+	const authorized = resume || resumeFrom === attentionNotices;
+	if (connection.status === 'needsAttention' && !authorized) return { kind: 'paused' as const };
+	const cutoverDate = await requireCutoverDate(ctx);
+	const lease = now + LEASE_MS;
+	await ctx.db.patch('bankConnections', connectionId, {
+		syncLeaseUntil: lease,
+		syncRequestedDuringLease: undefined
+	});
+	return {
+		kind: 'taken' as const,
+		lease,
+		itemId: provider.itemId,
+		encryptedToken: provider.encryptedToken,
+		cursor: provider.cursor ?? null,
+		updateStart:
+			provider.updateStart === undefined ? (provider.cursor ?? null) : provider.updateStart,
+		cutoverDate,
+		attentionNotices,
+		accountsCheckRequestedAt
+	};
+}
 
 export const takeLease = internalMutation({
 	args: {
@@ -703,112 +770,88 @@ export const takeLease = internalMutation({
 		discover: v.boolean()
 	},
 	returns: leaseResult,
-	handler: async (ctx, { connectionId, resume, resumeFrom, discover }) => {
-		const connection = await ctx.db.get('bankConnections', connectionId);
-		if (connection === null) return { kind: 'missing' as const };
-		const now = Date.now();
-		const accountsCheckRequestedAt = discover
-			? await requestAccountsCheck(ctx, connection)
-			: (connection.accountsCheckRequestedAt ?? null);
-		if ((connection.syncLeaseUntil ?? 0) > now) {
-			await ctx.db.patch('bankConnections', connectionId, { syncRequestedDuringLease: true });
-			return { kind: 'busy' as const };
-		}
-		const { provider } = connection;
-		if (provider.kind !== 'plaid') return { kind: 'noToken' as const };
-		const attentionNotices = connection.attentionNotices ?? 0;
-		const authorized = resume || resumeFrom === attentionNotices;
-		if (connection.status === 'needsAttention' && !authorized) return { kind: 'paused' as const };
-		const cutoverDate = await requireCutoverDate(ctx);
-		const lease = now + LEASE_MS;
-		await ctx.db.patch('bankConnections', connectionId, {
-			syncLeaseUntil: lease,
-			syncRequestedDuringLease: undefined
-		});
-		return {
-			kind: 'taken' as const,
-			lease,
-			itemId: provider.itemId,
-			encryptedToken: provider.encryptedToken,
-			cursor: provider.cursor ?? null,
-			updateStart:
-				provider.updateStart === undefined ? (provider.cursor ?? null) : provider.updateStart,
-			cutoverDate,
-			attentionNotices,
-			accountsCheckRequestedAt
-		};
-	}
+	handler: takeSyncLease
 });
+
+export async function applySyncPage(
+	ctx: MutationCtx,
+	{
+		connectionId,
+		lease,
+		fromCursor,
+		nextCursor,
+		hasMore,
+		rows,
+		modified,
+		removed,
+		release,
+		attentionNotices
+	}: {
+		connectionId: Id<'bankConnections'>;
+		lease: number;
+		fromCursor: string | null;
+		nextCursor: string;
+		hasMore: boolean;
+		rows: Infer<typeof syncRow>[];
+		modified: Infer<typeof syncRow>[];
+		removed: Infer<typeof syncRemoval>[];
+		release: boolean;
+		attentionNotices: number;
+	}
+) {
+	const connection = await ctx.db.get('bankConnections', connectionId);
+	if (
+		connection?.provider.kind !== 'plaid' ||
+		connection.syncLeaseUntil !== lease ||
+		(connection.provider.cursor ?? null) !== fromCursor
+	) {
+		return { kind: 'stale' as const };
+	}
+	if (rows.length + modified.length + removed.length > MAX_SYNC_ROWS) {
+		throw publicError('INVALID_INPUT', `A sync batch holds at most ${String(MAX_SYNC_ROWS)} rows.`);
+	}
+	const cutoverDate = await requireCutoverDate(ctx);
+	const payees = new ImportedPayees();
+	const totals = await applyByBankAccount(
+		ctx,
+		connectionId,
+		rowsByBankAccount(rows, cutoverDate),
+		payees
+	);
+	const changes = await applyBankChanges(ctx, connectionId, modified, cutoverDate, payees);
+	totals.added += changes.added;
+	totals.matched += changes.matched;
+	totals.held += changes.held;
+	const removedCount = await applyBankRemovals(ctx, connectionId, removed);
+
+	const now = Date.now();
+	const nextLease = release ? undefined : now + LEASE_MS;
+	const { updateStart, ...provider } = connection.provider;
+	const updateStartUntilItsLastPage = hasMore
+		? { updateStart: updateStart === undefined ? fromCursor : updateStart }
+		: {};
+	await ctx.db.patch('bankConnections', connectionId, {
+		provider: { ...provider, cursor: nextCursor, ...updateStartUntilItsLastPage },
+		syncLeaseUntil: nextLease,
+		...(release ? finishedSync(connection, now, attentionNotices) : {})
+	});
+	if (release) await syncAgainIfRequested(ctx, connection);
+	const accountsCheckRequestedAt =
+		(await ctx.db.get('bankConnections', connectionId))?.accountsCheckRequestedAt ?? null;
+	return {
+		kind: 'applied' as const,
+		lease: nextLease ?? null,
+		...totals,
+		updated: changes.updated,
+		removed: removedCount,
+		accountsCheckRequestedAt
+	};
+}
 
 export const apply = internalMutation({
 	args: applyArgs,
 	returns: applyResult,
-	handler: async (
-		ctx,
-		{
-			connectionId,
-			lease,
-			fromCursor,
-			nextCursor,
-			hasMore,
-			rows,
-			modified,
-			removed,
-			release,
-			attentionNotices
-		}
-	) => {
-		const connection = await ctx.db.get('bankConnections', connectionId);
-		if (
-			connection?.provider.kind !== 'plaid' ||
-			connection.syncLeaseUntil !== lease ||
-			(connection.provider.cursor ?? null) !== fromCursor
-		) {
-			return { kind: 'stale' as const };
-		}
-		if (rows.length + modified.length + removed.length > MAX_SYNC_ROWS) {
-			throw publicError(
-				'INVALID_INPUT',
-				`A sync batch holds at most ${String(MAX_SYNC_ROWS)} rows.`
-			);
-		}
-		const cutoverDate = await requireCutoverDate(ctx);
-		const payees = new ImportedPayees();
-		const totals = await applyByBankAccount(
-			ctx,
-			connectionId,
-			rowsByBankAccount(rows, cutoverDate),
-			payees
-		);
-		const changes = await applyBankChanges(ctx, connectionId, modified, cutoverDate, payees);
-		totals.added += changes.added;
-		totals.matched += changes.matched;
-		totals.held += changes.held;
-		const removedCount = await applyBankRemovals(ctx, connectionId, removed);
-
-		const now = Date.now();
-		const nextLease = release ? undefined : now + LEASE_MS;
-		const { updateStart, ...provider } = connection.provider;
-		const updateStartUntilItsLastPage = hasMore
-			? { updateStart: updateStart === undefined ? fromCursor : updateStart }
-			: {};
-		await ctx.db.patch('bankConnections', connectionId, {
-			provider: { ...provider, cursor: nextCursor, ...updateStartUntilItsLastPage },
-			syncLeaseUntil: nextLease,
-			...(release ? finishedSync(connection, now, attentionNotices) : {})
-		});
-		if (release) await syncAgainIfRequested(ctx, connection);
-		const accountsCheckRequestedAt =
-			(await ctx.db.get('bankConnections', connectionId))?.accountsCheckRequestedAt ?? null;
-		return {
-			kind: 'applied' as const,
-			lease: nextLease ?? null,
-			...totals,
-			updated: changes.updated,
-			removed: removedCount,
-			accountsCheckRequestedAt
-		};
-	}
+	handler: applySyncPage
 });
 
 function finishedSync(
@@ -997,54 +1040,70 @@ async function syncAgainIfRequested(ctx: MutationCtx, connection: Doc<'bankConne
 	await ctx.scheduler.runAfter(0, internal.bankConnections.sync, { connectionId: connection._id });
 }
 
+export async function saveBankConnection(
+	ctx: MutationCtx,
+	{
+		name,
+		itemId,
+		encryptedToken,
+		accounts,
+		accountsCheckRequestedAt
+	}: {
+		name: string;
+		itemId: string;
+		encryptedToken: string;
+		accounts: { externalId: string; accountId: Id<'accounts'> }[];
+		accountsCheckRequestedAt?: number | undefined;
+	}
+) {
+	for (const { accountId } of accounts) {
+		if ((await ctx.db.get('accounts', accountId)) === null) throw publicError('NOT_FOUND');
+	}
+	const existing = await ctx.db
+		.query('bankConnections')
+		.withIndex('by_itemId', (q) => q.eq('provider.itemId', itemId))
+		.first();
+	let connectionId: Id<'bankConnections'>;
+	if (existing?.provider.kind === 'plaid') {
+		connectionId = existing._id;
+		await ctx.db.patch('bankConnections', connectionId, {
+			name,
+			status: 'ok',
+			provider: { ...existing.provider, encryptedToken },
+			...(accountsCheckRequestedAt === undefined ||
+			(existing.accountsCheckRequestedAt ?? 0) >= accountsCheckRequestedAt
+				? {}
+				: { accountsCheckRequestedAt })
+		});
+	} else {
+		if (await atConnectionLimit(ctx)) throw publicError('INVALID_INPUT', CONNECTION_LIMIT_REACHED);
+		connectionId = await ctx.db.insert('bankConnections', {
+			name,
+			status: 'ok',
+			provider: { kind: 'plaid', itemId, encryptedToken },
+			...(accountsCheckRequestedAt === undefined ? {} : { accountsCheckRequestedAt })
+		});
+	}
+	for (const { externalId, accountId } of accounts) {
+		const known = await findConnectionAccount(ctx, connectionId, externalId);
+		const mapped = { connectionId, externalId, state: 'mapped' as const, accountId };
+		if (known === null) await ctx.db.insert('connectionAccounts', mapped);
+		else {
+			const { name, mask } = known;
+			await ctx.db.replace('connectionAccounts', known._id, {
+				...mapped,
+				...(name === undefined ? {} : { name }),
+				...(mask === undefined ? {} : { mask })
+			});
+		}
+	}
+	return connectionId;
+}
+
 export const save = internalMutation({
 	args: saveArgs,
 	returns: v.id('bankConnections'),
-	handler: async (ctx, { name, itemId, encryptedToken, accounts, accountsCheckRequestedAt }) => {
-		for (const { accountId } of accounts) {
-			if ((await ctx.db.get('accounts', accountId)) === null) throw publicError('NOT_FOUND');
-		}
-		const existing = await ctx.db
-			.query('bankConnections')
-			.withIndex('by_itemId', (q) => q.eq('provider.itemId', itemId))
-			.first();
-		let connectionId: Id<'bankConnections'>;
-		if (existing?.provider.kind === 'plaid') {
-			connectionId = existing._id;
-			await ctx.db.patch('bankConnections', connectionId, {
-				name,
-				status: 'ok',
-				provider: { ...existing.provider, encryptedToken },
-				...(accountsCheckRequestedAt === undefined ||
-				(existing.accountsCheckRequestedAt ?? 0) >= accountsCheckRequestedAt
-					? {}
-					: { accountsCheckRequestedAt })
-			});
-		} else {
-			if (await atConnectionLimit(ctx))
-				throw publicError('INVALID_INPUT', CONNECTION_LIMIT_REACHED);
-			connectionId = await ctx.db.insert('bankConnections', {
-				name,
-				status: 'ok',
-				provider: { kind: 'plaid', itemId, encryptedToken },
-				...(accountsCheckRequestedAt === undefined ? {} : { accountsCheckRequestedAt })
-			});
-		}
-		for (const { externalId, accountId } of accounts) {
-			const known = await findConnectionAccount(ctx, connectionId, externalId);
-			const mapped = { connectionId, externalId, state: 'mapped' as const, accountId };
-			if (known === null) await ctx.db.insert('connectionAccounts', mapped);
-			else {
-				const { name, mask } = known;
-				await ctx.db.replace('connectionAccounts', known._id, {
-					...mapped,
-					...(name === undefined ? {} : { name }),
-					...(mask === undefined ? {} : { mask })
-				});
-			}
-		}
-		return connectionId;
-	}
+	handler: saveBankConnection
 });
 
 export async function findConnectionAccount(

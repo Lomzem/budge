@@ -3,7 +3,7 @@ import { scopesOf } from './scopes.mjs';
 import { reactivity, styleDirectives, unusedIgnores } from './reactivity.mjs';
 import { parse } from 'svelte/compiler';
 import { parseSync } from 'oxc-parser';
-import { DIRECTIVE, GENERATED_UI_PATHS, GUARDED_RULES } from '../policy.ts';
+import { BUDGET_MUTATION_OWNER, DIRECTIVE, GENERATED_UI_PATHS, GUARDED_RULES } from '../policy.ts';
 import { lintStyle } from './shadcn.mjs';
 import { template } from './template.mjs';
 import { attr, attrTexts } from './variants.mjs';
@@ -138,6 +138,9 @@ function checkExpression(node, warn) {
 	if (typeof expression.value === 'string' && !expression.value.includes('{'))
 		warn('no-useless-mustaches', node, 'Use plain text.');
 }
+const formatMessage = (text, data) =>
+	data ? text.replace(/\{\{(\w+)\}\}/g, (_, key) => String(data[key] ?? '')) : text;
+
 function expressionRules(nodes, start, file, scopes, report) {
 	const sourceCode = {
 		getScope: scopes.getScope,
@@ -149,15 +152,25 @@ function expressionRules(nodes, start, file, scopes, report) {
 		}
 	};
 	let inTemplate = false;
-	const visitors = ['result-errors', 'no-effect-defects'].map((name) => {
+	const entries = [
+		['result-errors', []],
+		['no-effect-defects', []],
+		['budget-mutation-owner', [BUDGET_MUTATION_OWNER]]
+	];
+	const visitors = entries.map(([name, options]) => {
 		const rule = local.rules[name];
 		return rule.create({
 			filename: file,
+			cwd: process.cwd(),
 			sourceCode,
-			options: [],
-			report({ node, message, messageId }) {
+			options,
+			report({ node, message, messageId, data }) {
 				if (inTemplate)
-					report('local/' + name, node.start, message ?? rule.meta.messages[messageId]);
+					report(
+						'local/' + name,
+						node.start,
+						formatMessage(message ?? rule.meta.messages[messageId], data)
+					);
 			}
 		});
 	});

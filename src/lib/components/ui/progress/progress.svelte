@@ -17,14 +17,14 @@
 	bind:ref
 	data-slot="progress"
 	class={cn(
-		'relative flex h-1.5 w-full items-center overflow-x-hidden rounded-full bg-muted',
+		'relative flex h-1 w-full items-center overflow-x-hidden rounded-full bg-muted',
 		className
 	)}
 	{...rootProps}
 >
 	<div
 		data-slot="progress-indicator"
-		class="size-full flex-1 transform-(--progress-transform) bg-primary transition-all"
+		class="size-full flex-1 transform-(--progress-transform) bg-funded transition-all"
 		style:--progress-transform="translateX(-{String(100 - (100 * (value ?? 0)) / max)}%)"
 	></div>
 </ProgressPrimitive.Root>

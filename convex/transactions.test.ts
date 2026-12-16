@@ -4,6 +4,7 @@ import { assert, describe, expect, test } from 'vitest';
 import { BULK_CATEGORIZE_LIMIT } from '../src/lib/domain/bulkCategorize';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import { holdBankRow, matchBankRow, transferRevisionOf, updateBankRow } from './lib/transactions';
 import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
@@ -508,6 +509,83 @@ describe('the Transaction list', () => {
 			'2026-08-10',
 			'2026-08-01'
 		]);
+	});
+	test('list pairRevision matches transferRevisionOf with held and linked bank rows', async () => {
+		const { t, owner, checking, card, page } = await budgetWithTwoAccounts();
+		const transferId = await owner.mutation(api.transactions.create, {
+			accountId: checking,
+			date: '2026-08-14',
+			amount: -10_000,
+			payee: '',
+			memo: '',
+			transferAccountId: card
+		});
+		const [initialRow] = await page(checking);
+		assert(initialRow?.transfer !== null && initialRow?.transfer !== undefined);
+		const revisionBefore = initialRow.transfer.pairRevision;
+		const counterpartId = initialRow.transfer.transactionId;
+
+		await t.run(async (ctx) => {
+			await holdBankRow(ctx, {
+				source: 'csv',
+				accountId: checking,
+				date: '2026-08-14',
+				amount: -10_000,
+				bankText: 'HELD TRANSFER'
+			});
+		});
+
+		const [rowAfterHold] = await page(checking);
+		assert(rowAfterHold?.transfer !== null && rowAfterHold?.transfer !== undefined);
+		expect(rowAfterHold.bankRows).toEqual([]);
+		expect(rowAfterHold.transfer.pairRevision).toBe(revisionBefore);
+
+		await t.run(async (ctx) => {
+			await matchBankRow(ctx, transferId, {
+				source: 'csv',
+				accountId: checking,
+				date: '2026-08-14',
+				amount: -10_000,
+				bankText: 'LINKED TRANSFER'
+			});
+			await matchBankRow(ctx, transferId, {
+				source: 'csv',
+				accountId: checking,
+				date: '2026-08-14',
+				amount: -10_000,
+				bankText: 'CHANGED TRANSFER'
+			});
+			await matchBankRow(ctx, counterpartId, {
+				source: 'csv',
+				accountId: card,
+				date: '2026-08-14',
+				amount: 10_000,
+				bankText: 'CARD PAYMENT'
+			});
+			const rows = await ctx.db
+				.query('imports')
+				.withIndex('by_transactionId_state', (q) => q.eq('transactionId', transferId))
+				.collect();
+			const changed = rows.find((row) => row.bankText === 'CHANGED TRANSFER');
+			assert(changed !== undefined);
+			await updateBankRow(ctx, changed, { state: 'changed' });
+		});
+
+		const [rowWithLinked] = await page(checking);
+		assert(rowWithLinked?.transfer !== null && rowWithLinked?.transfer !== undefined);
+		expect(rowWithLinked.bankRows.map((row) => [row.state, row.bankText])).toEqual([
+			['changed', 'CHANGED TRANSFER'],
+			['linked', 'LINKED TRANSFER']
+		]);
+		expect(rowWithLinked.transfer.pairRevision).not.toBe(revisionBefore);
+
+		const directRevision = await t.run(async (ctx) => {
+			const edited = await ctx.db.get('transactions', transferId);
+			const other = await ctx.db.get('transactions', counterpartId);
+			assert(edited !== null && other !== null);
+			return await transferRevisionOf(ctx, edited, other);
+		});
+		expect(rowWithLinked.transfer.pairRevision).toBe(directRevision);
 	});
 });
 

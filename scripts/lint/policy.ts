@@ -49,8 +49,13 @@ export const GUARDED_RULES = new Set([
 	'local/no-pills',
 	'local/banned-copy',
 	'local/concise-copy',
-	'local/shell-queries'
+	'local/shell-queries',
+	'local/budget-mutation-owner'
 ]);
+export const BUDGET_MUTATION_OWNER = {
+	owner: 'src/lib/budget.svelte.ts',
+	allowQueries: ['month']
+};
 export const POPUP_CONTENT =
 	/^src\/lib\/components\/ui\/(?:context-menu|dropdown-menu|popover|select)\/[^/]+-content\.svelte$/;
 export const DIRECTIVE =

@@ -1,21 +1,13 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { expect, test, type TestContext } from 'vitest';
 
-import { fakeCheckout, hermeticEnv, removeFakeCheckouts, runApp } from '../test-support';
+import { fakeCheckout, hermeticEnv, runApp } from '../test-support';
+
+type RegisterCleanup = TestContext['onTestFinished'];
 
 const fixture = new URL('owned.fixture.ts', import.meta.url).pathname;
-const children: ChildProcess[] = [];
-const groups: number[] = [];
-
-afterEach(() => {
-	const leaders = [...children.splice(0).map(({ pid }) => pid), ...groups.splice(0)];
-	for (const leader of leaders) {
-		if (leader !== undefined && groupAlive(leader)) process.kill(-leader, 'SIGKILL');
-	}
-	removeFakeCheckouts();
-});
 
 function groupAlive(leader: number) {
 	try {
@@ -24,6 +16,20 @@ function groupAlive(leader: number) {
 	} catch {
 		return false;
 	}
+}
+
+function trackGroup(onTestFinished: RegisterCleanup, leader: number | undefined) {
+	onTestFinished(() => {
+		if (leader !== undefined && groupAlive(leader)) process.kill(-leader, 'SIGKILL');
+	});
+}
+
+function testCheckout(onTestFinished: RegisterCleanup, files: Record<string, string> = {}) {
+	const checkout = fakeCheckout(files);
+	onTestFinished(() => {
+		rmSync(checkout, { recursive: true, force: true });
+	});
+	return checkout;
 }
 
 async function eventually(condition: () => boolean, seconds = 20) {
@@ -37,12 +43,12 @@ function runningPath(checkout: string) {
 	return join(checkout, '.local-app', 'running.json');
 }
 
-function recordedBackendPid(checkout: string) {
+function recordedBackendPid(onTestFinished: RegisterCleanup, checkout: string) {
 	const running = JSON.parse(readFileSync(runningPath(checkout), 'utf8')) as {
 		processes: { backend: { pid: number } };
 	};
 	const pid = running.processes.backend.pid;
-	groups.push(pid);
+	trackGroup(onTestFinished, pid);
 	return pid;
 }
 
@@ -57,12 +63,12 @@ function childrenOf(pid: number) {
 	}
 }
 
-function startFixture(checkout: string, command: string[] = []) {
+function startFixture(onTestFinished: RegisterCleanup, checkout: string, command: string[] = []) {
 	const child = spawn('bun', ['--no-env-file', fixture, checkout, ...command], {
 		env: hermeticEnv(),
 		stdio: ['ignore', 'pipe', 'inherit']
 	});
-	children.push(child);
+	trackGroup(onTestFinished, child.pid);
 	return new Promise<ChildProcess>((resolve, reject) => {
 		child.stdout.on('data', (chunk: Buffer) => {
 			if (chunk.toString().includes('started')) resolve(child);
@@ -73,9 +79,9 @@ function startFixture(checkout: string, command: string[] = []) {
 	});
 }
 
-function stranger() {
+function stranger(onTestFinished: RegisterCleanup) {
 	const child = spawn('sleep', ['300'], { env: hermeticEnv(), detached: true, stdio: 'ignore' });
-	children.push(child);
+	trackGroup(onTestFinished, child.pid);
 	if (child.pid === undefined) throw new Error('sleep did not start');
 	return child.pid;
 }
@@ -100,10 +106,12 @@ const STRANGER_RECORDS: Record<string, (pid: number) => object> = {
 	'the format without identities': (pid) => ({ ...URLS, backendPid: pid, vitePid: pid })
 };
 
-test('a start interrupted by SIGINT stops what it started and forgets it', async () => {
-	const checkout = fakeCheckout();
-	const starter = await startFixture(checkout);
-	const pid = recordedBackendPid(checkout);
+test.concurrent('a start interrupted by SIGINT stops what it started and forgets it', async ({
+	onTestFinished
+}) => {
+	const checkout = testCheckout(onTestFinished);
+	const starter = await startFixture(onTestFinished, checkout);
+	const pid = recordedBackendPid(onTestFinished, checkout);
 	expect(groupAlive(pid)).toBe(true);
 
 	const exited = new Promise((resolve) => starter.once('close', resolve));
@@ -114,10 +122,10 @@ test('a start interrupted by SIGINT stops what it started and forgets it', async
 	expect(existsSync(runningPath(checkout))).toBe(false);
 });
 
-test('down stops what a killed start left behind', async () => {
-	const checkout = fakeCheckout();
-	const starter = await startFixture(checkout);
-	const pid = recordedBackendPid(checkout);
+test.concurrent('down stops what a killed start left behind', async ({ onTestFinished }) => {
+	const checkout = testCheckout(onTestFinished);
+	const starter = await startFixture(onTestFinished, checkout);
+	const pid = recordedBackendPid(onTestFinished, checkout);
 	const exited = new Promise((resolve) => starter.once('close', resolve));
 	starter.kill('SIGKILL');
 	await exited;
@@ -136,10 +144,12 @@ async function abandon(starter: ChildProcess) {
 	await exited;
 }
 
-test('down stops the command a killed wrapper left behind', async () => {
-	const checkout = fakeCheckout();
-	const starter = await startFixture(checkout);
-	const wrapper = recordedBackendPid(checkout);
+test.concurrent('down stops the command a killed wrapper left behind', async ({
+	onTestFinished
+}) => {
+	const checkout = testCheckout(onTestFinished);
+	const starter = await startFixture(onTestFinished, checkout);
+	const wrapper = recordedBackendPid(onTestFinished, checkout);
 	expect(await eventually(() => childrenOf(wrapper).length === 1)).toBe(true);
 	await abandon(starter);
 	process.kill(wrapper, 'SIGKILL');
@@ -153,10 +163,12 @@ test('down stops the command a killed wrapper left behind', async () => {
 	expect(existsSync(runningPath(checkout))).toBe(false);
 });
 
-test('down keeps the record and fails when it cannot verify what survives', async () => {
-	const checkout = fakeCheckout();
-	const starter = await startFixture(checkout, ['sh', '-c', 'sleep 300 & wait']);
-	const wrapper = recordedBackendPid(checkout);
+test.concurrent('down keeps the record and fails when it cannot verify what survives', async ({
+	onTestFinished
+}) => {
+	const checkout = testCheckout(onTestFinished);
+	const starter = await startFixture(onTestFinished, checkout, ['sh', '-c', 'sleep 300 & wait']);
+	const wrapper = recordedBackendPid(onTestFinished, checkout);
 	expect(await eventually(() => childrenOf(wrapper).length === 1)).toBe(true);
 	const [shell = 0] = childrenOf(wrapper);
 	expect(await eventually(() => childrenOf(shell).length === 1)).toBe(true);
@@ -174,9 +186,11 @@ test('down keeps the record and fails when it cannot verify what survives', asyn
 });
 
 for (const [shape, record] of Object.entries(STRANGER_RECORDS)) {
-	test(`down leaves alone a process it did not start, recorded with ${shape}`, async () => {
-		const checkout = fakeCheckout();
-		const pid = stranger();
+	test.concurrent(`down leaves alone a process it did not start, recorded with ${shape}`, async ({
+		onTestFinished
+	}) => {
+		const checkout = testCheckout(onTestFinished);
+		const pid = stranger(onTestFinished);
 		recordStranger(checkout, record(pid));
 
 		const result = await runApp(['down'], checkout);
@@ -186,9 +200,11 @@ for (const [shape, record] of Object.entries(STRANGER_RECORDS)) {
 		expect(existsSync(runningPath(checkout))).toBe(false);
 	});
 
-	test(`up does not count a process it did not start as up, recorded with ${shape}`, async () => {
-		const checkout = fakeCheckout({ 'node_modules/.keep': '' });
-		const pid = stranger();
+	test.concurrent(`up does not count a process it did not start as up, recorded with ${shape}`, async ({
+		onTestFinished
+	}) => {
+		const checkout = testCheckout(onTestFinished, { 'node_modules/.keep': '' });
+		const pid = stranger(onTestFinished);
 		recordStranger(checkout, record(pid));
 
 		const result = await runApp(['up'], checkout);

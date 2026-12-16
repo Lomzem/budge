@@ -362,6 +362,8 @@ export const transactions = {
 			await step(
 				'All Accounts filtered to Savings starts there, and Change can save to Checking instead',
 				async () => {
+					const filters = page.getByRole('button', { name: /^Filters\b/ });
+					if ((await filters.getAttribute('aria-expanded')) !== 'true') await filters.click();
 					await choose(page.getByLabel('Account', { exact: true }), 'Savings');
 					await page.getByRole('button', { name: 'Add Transaction' }).click();
 					await expect(dialog.getByText('Account Savings', { exact: true })).toBeVisible();

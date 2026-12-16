@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { useMutation } from 'convex-svelte';
-	import { api } from '$convex/_generated/api';
 	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -11,7 +9,6 @@
 
 	type Group = BudgetView['groups'][number];
 	const budget = getBudgetMonth();
-	const fundTargets = useMutation(api.budget.fundTargets);
 	const dialog = new DialogSession<ReturnType<typeof preview>>();
 	let opener = '';
 	let error = $state('');
@@ -43,15 +40,16 @@
 
 	async function fund() {
 		if (!plan || pending || plan.remaining < 0) return;
-		const { month, today, groupId, total, targets } = plan;
+		const { month, today, groupId, name, total, targets } = plan;
 		error = '';
 		const saved = await dialog.run('save', () =>
-			fundTargets({
+			budget.fundTargets({
 				month,
 				today,
 				groupId,
-				expectedTotalCents: total,
-				expectedTargets: targets.map(({ categoryId, needed }) => ({ categoryId, needed }))
+				groupName: name,
+				total,
+				targets: targets.map(({ categoryId, needed }) => ({ categoryId, needed }))
 			})
 		);
 		if (saved.ok) dialog.dismiss();

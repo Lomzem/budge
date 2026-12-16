@@ -1,13 +1,16 @@
 import { defineConfig } from 'oxlint';
+import { BUDGET_MUTATION_OWNER } from './scripts/lint/policy.ts';
 import typed from './scripts/lint/typed-rules.json' with { type: 'json' };
-const owners = [
-	'convex/lib/transactions.ts',
-	'convex/lib/monthlyTotals.ts',
+const sharedOwners = [
 	'convex/migrations.ts',
 	'convex/seed.ts',
 	'convex/**/*.test.ts',
 	'convex/test.helper.ts'
 ];
+const transactionOwners = ['convex/lib/transactions.ts', 'convex/lib/monthlyTotals.ts'];
+const assignmentOwners = ['convex/lib/budget.ts'];
+const transactionTables = ['transactions', 'transactionSplits', 'imports', 'monthlyTotals'];
+const assignmentTables = ['assignments'];
 export default defineConfig({
 	categories: { correctness: 'off' },
 	plugins: ['typescript'],
@@ -302,13 +305,23 @@ export default defineConfig({
 		},
 		{
 			files: ['convex/**/*.ts'],
-			excludeFiles: owners,
+			excludeFiles: [...sharedOwners, ...transactionOwners, ...assignmentOwners],
 			rules: {
-				'local/owned-writes': [
-					'error',
-					{ tables: ['transactions', 'transactionSplits', 'imports', 'monthlyTotals'] }
-				],
+				'local/owned-writes': ['error', { tables: [...transactionTables, ...assignmentTables] }],
 				'local/derived-imports': 'error'
+			}
+		},
+		{
+			files: assignmentOwners,
+			rules: {
+				'local/owned-writes': ['error', { tables: transactionTables }],
+				'local/derived-imports': 'error'
+			}
+		},
+		{
+			files: transactionOwners,
+			rules: {
+				'local/owned-writes': ['error', { tables: assignmentTables }]
 			}
 		},
 		{
@@ -322,7 +335,11 @@ export default defineConfig({
 		{
 			files: ['src/**/*.{ts,svelte}'],
 			excludeFiles: ['src/**/*.test.ts'],
-			rules: { 'local/banned-copy': 'error', 'local/no-ui-prose': 'error' }
+			rules: {
+				'local/banned-copy': 'error',
+				'local/no-ui-prose': 'error',
+				'local/budget-mutation-owner': ['error', BUDGET_MUTATION_OWNER]
+			}
 		},
 		{ files: ['src/lib/domain/**'], rules: { 'local/domain': 'error' } },
 		{ files: ['e2e/**/*.ts'], rules: { 'local/e2e-imports': 'error' } }

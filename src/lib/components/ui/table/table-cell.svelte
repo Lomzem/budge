@@ -21,7 +21,7 @@
 	bind:this={ref}
 	data-slot="table-cell"
 	class={cn(
-		'px-2 py-2 align-middle whitespace-nowrap sm:px-3',
+		'px-2 py-2 align-middle whitespace-nowrap sm:px-3 sm:py-2.5',
 		tableColumnVariants({ align, width, showFrom, hideFrom, numeric }),
 		className
 	)}

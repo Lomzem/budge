@@ -7,6 +7,11 @@ import schema from '../../convex/schema';
 
 const origin = 'http://127.0.0.1:3430';
 const clear = makeFunctionReference<'mutation', { origin: string }, number>('testReset:clear');
+const reset = makeFunctionReference<
+	'mutation',
+	{ origin: string; seeds: string[] },
+	{ deleted: number; seeded: boolean }
+>('testReset:reset');
 const modules = {
 	...import.meta.glob('../../convex/**/*.ts'),
 	'../../convex/testReset.ts': () => import('./test-reset')
@@ -34,6 +39,10 @@ test('a disposable backend can load bank sync, empty every table and seed again'
 	});
 	await t.mutation(internal.seed.run, {});
 	expect(await t.run((ctx) => ctx.db.query('accounts').first())).not.toBeNull();
+	const receipt = await t.mutation(reset, { origin, seeds: ['seed:run', 'seedBankSync:run'] });
+	expect(receipt.deleted).toBeGreaterThan(0);
+	expect(receipt.seeded).toBe(true);
+	expect(await t.run((ctx) => ctx.db.query('bankConnections').collect())).toHaveLength(4);
 });
 
 test.each([
@@ -48,5 +57,8 @@ test.each([
 	const t = convexTest(schema, modules);
 	const id = await t.run((ctx) => ctx.db.insert('settings', { cutoverDate: '2024-01-01' }));
 	await expect(t.mutation(clear, { origin })).rejects.toThrow('Refusing to clear');
+	await expect(t.mutation(reset, { origin, seeds: ['seed:run'] })).rejects.toThrow(
+		'Refusing to clear'
+	);
 	expect(await t.run((ctx) => ctx.db.get('settings', id))).not.toBeNull();
 });

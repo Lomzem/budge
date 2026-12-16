@@ -22,10 +22,13 @@ export async function payeeNamed(
 
 export async function lastCategoryOf(
 	ctx: QueryCtx,
-	payee: Doc<'payees'>
+	payee: Doc<'payees'>,
+	readCategory: (categoryId: Id<'categories'>) => Promise<Doc<'categories'> | null> = (
+		categoryId
+	) => ctx.db.get('categories', categoryId)
 ): Promise<Id<'categories'> | undefined> {
 	if (payee.lastCategoryId === undefined) return undefined;
-	const category = await ctx.db.get('categories', payee.lastCategoryId);
+	const category = await readCategory(payee.lastCategoryId);
 	return category === null || category.kind === 'creditCardPayment' ? undefined : category._id;
 }
 

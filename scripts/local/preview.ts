@@ -1,19 +1,156 @@
 import { spawn } from 'node:child_process';
+import { existsSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import type { Server as SvelteKitServer, SSRManifest } from '@sveltejs/kit';
 
 import { exitCode, portInUse } from './processes';
 
-const port = Number(process.argv[2]);
+interface BunHttpServer {
+	stop(closeActiveConnections?: boolean): Promise<void>;
+}
+
+interface BunRuntime {
+	file(path: string): Blob;
+	serve(options: {
+		hostname: string;
+		port: number;
+		fetch(request: Request): Response | Promise<Response>;
+	}): BunHttpServer;
+}
+
+interface ServerModule {
+	Server: new (manifest: SSRManifest) => SvelteKitServer;
+}
+
+interface ManifestModule {
+	manifest: SSRManifest;
+}
+
+interface StaticAsset {
+	filePath: string;
+	immutable: boolean;
+}
+
 const collision = "This run's preview port was claimed; allocate a new run-owned port.";
-if (await portInUse(port)) throw new Error(collision);
-const child = spawn(
-	'bun',
-	['run', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
-	{
-		stdio: ['inherit', 'inherit', 'pipe']
+const immutablePrefix = `_app${sep}immutable${sep}`;
+const viteMetadataPrefix = `.vite${sep}`;
+
+function getBunRuntime(): BunRuntime | undefined {
+	const candidate = Reflect.get(globalThis, 'Bun') as unknown;
+	if (
+		typeof candidate === 'object' &&
+		candidate !== null &&
+		'serve' in candidate &&
+		'file' in candidate &&
+		typeof candidate.serve === 'function' &&
+		typeof candidate.file === 'function'
+	)
+		return candidate as BunRuntime;
+	return undefined;
+}
+
+function resolveStaticAsset(clientDir: string, pathname: string): StaticAsset | undefined {
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(pathname);
+	} catch {
+		return undefined;
 	}
-);
-child.stderr.on('data', (chunk: Buffer) => {
-	const message = chunk.toString();
-	process.stderr.write(message.includes('already in use') ? `${collision}\n` : message);
-});
-process.exitCode = await exitCode(child);
+	if (decoded.includes('\0')) return undefined;
+	const candidate = resolve(clientDir, decoded.replace(/^\/+/, ''));
+	const rel = relative(clientDir, candidate);
+	if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
+	if (rel === '.vite' || rel.startsWith(viteMetadataPrefix)) return undefined;
+	try {
+		if (!statSync(candidate).isFile()) return undefined;
+	} catch {
+		return undefined;
+	}
+	return { filePath: candidate, immutable: rel.startsWith(immutablePrefix) };
+}
+
+function staticResponse(bun: BunRuntime, asset: StaticAsset, headOnly: boolean) {
+	const file = bun.file(asset.filePath);
+	const headers = new Headers();
+	if (asset.immutable) headers.set('cache-control', 'public, max-age=31536000, immutable');
+	if (!headOnly) return new Response(file, { headers });
+	headers.set('content-type', file.type);
+	headers.set('content-length', String(file.size));
+	return new Response(null, { status: 200, headers });
+}
+
+function stringEnv() {
+	const env: Record<string, string> = {};
+	for (const [key, value] of Object.entries(process.env)) {
+		if (typeof value === 'string') env[key] = value;
+	}
+	return env;
+}
+
+async function servePrebuilt(bun: BunRuntime, port: number) {
+	const outputDir = resolve('.svelte-kit/output');
+	const clientDir = join(outputDir, 'client');
+	const serverDir = join(outputDir, 'server');
+	const serverIndex = join(serverDir, 'index.js');
+	const manifestPath = join(serverDir, 'manifest-full.js');
+	if (!existsSync(serverIndex) || !existsSync(manifestPath)) return false;
+	const { Server } = (await import(pathToFileURL(serverIndex).href)) as ServerModule;
+	const { manifest } = (await import(pathToFileURL(manifestPath).href)) as ManifestModule;
+	const app = new Server(manifest);
+	await app.init({
+		env: stringEnv(),
+		read: (file) => {
+			const clientPath = join(clientDir, file);
+			return bun.file(existsSync(clientPath) ? clientPath : join(serverDir, file)).stream();
+		}
+	});
+	let httpServer: BunHttpServer;
+	try {
+		httpServer = bun.serve({
+			hostname: '127.0.0.1',
+			port,
+			fetch(request) {
+				if (request.method === 'GET' || request.method === 'HEAD') {
+					const asset = resolveStaticAsset(clientDir, new URL(request.url).pathname);
+					if (asset) return staticResponse(bun, asset, request.method === 'HEAD');
+				}
+				return app.respond(request, { getClientAddress: () => '127.0.0.1' });
+			}
+		});
+	} catch (error) {
+		if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE')
+			throw new Error(collision, { cause: error });
+		throw error;
+	}
+	function shutdown() {
+		void httpServer.stop(true).finally(() => {
+			process.exit(0);
+		});
+	}
+	process.once('SIGINT', shutdown);
+	process.once('SIGTERM', shutdown);
+	console.log(`  ➜  Local:   http://127.0.0.1:${String(port)}/`);
+	return true;
+}
+
+async function runVitePreview(port: number) {
+	const child = spawn(
+		'bun',
+		['run', 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+		{
+			stdio: ['inherit', 'inherit', 'pipe']
+		}
+	);
+	child.stderr.on('data', (chunk: Buffer) => {
+		const message = chunk.toString();
+		process.stderr.write(message.includes('already in use') ? `${collision}\n` : message);
+	});
+	process.exitCode = await exitCode(child);
+}
+
+const port = Number(process.argv[2]);
+if (await portInUse(port)) throw new Error(collision);
+const bun = process.env.E2E_PREBUILT === '1' ? getBunRuntime() : undefined;
+if (!bun || !(await servePrebuilt(bun, port))) await runVitePreview(port);

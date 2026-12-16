@@ -30,7 +30,7 @@ export default {
 		],
 		messages: {
 			ownedTable:
-				'Write `{{table}}` through an operation in convex/lib/transactions.ts, which keeps search text, Cleared state, and monthly totals correct.',
+				'Write `{{table}}` through its owner module (convex/lib/budget.ts for assignments; convex/lib/transactions.ts for transactions, splits, imports, and monthly totals).',
 			unnamedTable: 'Name the table as the first argument of a database write.',
 			databaseArgument:
 				'Pass the helper `ctx`, query results or a read method instead of the database, so the tables it writes stay checked.',

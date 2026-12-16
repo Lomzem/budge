@@ -14,6 +14,7 @@
 	import MenuEntries from '$lib/components/menu/menu-entries.svelte';
 	import type { MenuEntry } from '$lib/components/menu/types';
 	import { Button } from '$lib/components/ui/button';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import * as ContextMenu from '$lib/components/ui/context-menu';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Table from '$lib/components/ui/table';
@@ -24,6 +25,7 @@
 	import { clickedTheRow } from '$lib/rowClick';
 
 	import ActivityLink from './activity-link.svelte';
+	import AvailablePopover from './available-popover.svelte';
 	import FundTargetsDialog from './fund-targets-dialog.svelte';
 	import AssignNeededButton from './assign-needed-button.svelte';
 	import AssignedInput from './assigned-input.svelte';
@@ -34,19 +36,29 @@
 	type CategoryBudget = Group['categories'][number];
 
 	let {
+		view,
 		groups,
 		month,
 		selectedId,
+		checkedIds,
+		selecting = false,
+		disabled = false,
 		collapsed,
 		onselect,
 		onwaiting,
 		ontoggle,
+		ontoggleCheck,
+		ontoggleGroupCheck,
 		onadd
 	}: {
+		view: BudgetView;
 		groups: BudgetView['groups'];
 		month: string;
 
 		selectedId: Id<'categories'> | null;
+		checkedIds: ReadonlySet<Id<'categories'>>;
+		selecting?: boolean;
+		disabled?: boolean;
 
 		collapsed: ReadonlySet<Id<'categoryGroups'>>;
 
@@ -54,6 +66,8 @@
 		onselect: (id: Id<'categories'>) => void;
 
 		ontoggle: (id: Id<'categoryGroups'>) => void;
+		ontoggleCheck: (id: Id<'categories'>) => void;
+		ontoggleGroupCheck: (group: Group) => void;
 
 		onadd: (group: { id: Id<'categoryGroups'>; name: string }) => void;
 	} = $props();
@@ -268,9 +282,10 @@
 {#snippet name(category: CategoryBudget, group: Group)}
 	{@const status = availableStatus(category)}
 	{@const selected = category.id === selectedId}
+	{@const checked = checkedIds.has(category.id)}
 	{@const needed = neededOf(category)}
 	{@const nameEditing = editing(category.id)}
-	<div class="flex items-center">
+	<div class="group/row flex items-center gap-1">
 		<div class="min-w-0 flex-1">
 			<InlineName
 				name={category.name}
@@ -318,28 +333,41 @@
 				{/snippet}
 			</InlineName>
 		</div>
+		{#if selecting && !nameEditing.current}
+			<span class="inline-flex shrink-0">
+				<Checkbox
+					{checked}
+					aria-label="Select {category.name}"
+					onCheckedChange={() => {
+						ontoggleCheck(category.id);
+					}}
+				/>
+			</span>
+		{/if}
 		{#if group.kind === 'normal' && !nameEditing.current}
-			<DropdownMenu.Root onOpenChange={tracksMenu(category.id)}>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button
-							variant="ghost"
-							size="icon-xs"
-							aria-label="Row actions for {category.name}"
-							{...props}
-						>
-							<EllipsisIcon aria-hidden="true" />
-						</Button>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(category.id)}>
-					<MenuEntries menu="dropdown" entries={categoryEntries(category, group)} />
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
+			<span class="shrink-0 text-muted-foreground hover:text-foreground">
+				<DropdownMenu.Root onOpenChange={tracksMenu(category.id)}>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								aria-label="Row actions for {category.name}"
+								{...props}
+							>
+								<EllipsisIcon aria-hidden="true" />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(category.id)}>
+						<MenuEntries menu="dropdown" entries={categoryEntries(category, group)} />
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</span>
 		{/if}
 	</div>
 	{#if category.target}
-		<div class="mt-1 xs:pl-3">
+		<div class="mt-1.5 xs:pl-3">
 			<TargetBar target={category.target} name={category.name} />
 		</div>
 	{/if}
@@ -347,13 +375,13 @@
 		<span class="block text-xs whitespace-normal xs:pl-3 {status.class}">{status.text}</span>
 	{/if}
 	{#if needed > 0}
-		<div class="mt-1 max-sm:mt-0 xs:pl-3 pointer-coarse:*:min-h-11">
+		<div class="mt-1.5 max-sm:mt-0 xs:pl-3 pointer-coarse:*:min-h-11">
 			<AssignNeededButton
 				categoryId={category.id}
 				{needed}
 				label="Assign {formatCents(needed)} to {category.name}"
 				size="xs"
-				variant="outline"
+				variant="subtle"
 				onassigned={() => {
 					focusName(category.id);
 				}}
@@ -364,7 +392,7 @@
 		{#each category.payment.waitingOn as item (item.id)}
 			<button
 				type="button"
-				class="hidden w-full items-center justify-between gap-x-1 rounded-sm pl-3 text-left text-xs whitespace-normal text-warning underline-offset-4 hover:underline sm:flex pointer-coarse:min-h-11"
+				class="hidden w-full max-w-sm items-center justify-between gap-x-1 rounded-sm pl-3 text-left text-xs whitespace-normal text-warning underline-offset-4 hover:underline sm:flex pointer-coarse:min-h-11"
 				onclick={() => {
 					onwaiting(item.id);
 				}}
@@ -390,7 +418,10 @@
 {#snippet groupHeader(group: Group, shut: boolean)}
 	{@const overspent = group.categories.filter((c) => c.status === 'overspent').length}
 	{@const nameEditing = editing(group.id)}
-	<div class="flex items-center gap-1">
+	{@const groupCheckedCount = group.categories.filter((c) => checkedIds.has(c.id)).length}
+	{@const allChecked = group.categories.length > 0 && groupCheckedCount === group.categories.length}
+	{@const someChecked = groupCheckedCount > 0 && !allChecked}
+	<div class="group/row flex items-center gap-1">
 		<InlineName
 			name={group.name}
 			label="Category Group name"
@@ -418,9 +449,7 @@
 						]}
 					/>
 					<span class="min-w-0">
-						<span
-							class="block text-sm font-semibold break-words whitespace-normal max-sm:leading-5"
-						>
+						<span class="block text-sm font-medium break-words whitespace-normal max-sm:leading-5">
 							{shown}
 						</span>
 						{#if shut && overspent > 0}
@@ -432,19 +461,33 @@
 				</button>
 			{/snippet}
 		</InlineName>
+		{#if selecting && group.categories.length > 0 && !nameEditing.current}
+			<span class="inline-flex shrink-0">
+				<Checkbox
+					checked={allChecked}
+					indeterminate={someChecked}
+					aria-label="Select {group.name}"
+					onCheckedChange={() => {
+						ontoggleGroupCheck(group);
+					}}
+				/>
+			</span>
+		{/if}
 		{#if group.kind === 'normal'}
-			<DropdownMenu.Root onOpenChange={tracksMenu(group.id)}>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button variant="ghost" size="icon-xs" aria-label="{group.name} actions" {...props}>
-							<EllipsisIcon aria-hidden="true" />
-						</Button>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(group.id)}>
-					<MenuEntries menu="dropdown" entries={groupEntries(group)} />
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
+			<span class="shrink-0 text-muted-foreground hover:text-foreground">
+				<DropdownMenu.Root onOpenChange={tracksMenu(group.id)}>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button variant="ghost" size="icon-xs" aria-label="{group.name} actions" {...props}>
+								<EllipsisIcon aria-hidden="true" />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(group.id)}>
+						<MenuEntries menu="dropdown" entries={groupEntries(group)} />
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</span>
 		{/if}
 	</div>
 	{#if actions.failure?.id === group.id}
@@ -470,7 +513,7 @@
 {/snippet}
 
 <div
-	class="@container max-sm:-mx-2 max-sm:[&_tbody_td]:py-0 max-sm:[&_tbody_th]:py-0 max-sm:[&_thead_th]:h-9 max-sm:[&_thead_th]:pb-1 max-sm:[&_thead_th]:leading-4"
+	class="@container max-sm:-mx-2 max-sm:[&_tbody_td]:py-0 max-sm:[&_tbody_th]:py-0 max-sm:[&_thead_th]:h-7 max-sm:[&_thead_th]:pb-0 max-sm:[&_thead_th]:leading-4"
 >
 	<Table.Root layout="fixed">
 		<Table.Header>
@@ -518,6 +561,7 @@
 					{#each group.categories as category (category.id)}
 						{@const status = availableStatus(category)}
 						{@const selected = category.id === selectedId}
+						{@const checked = checkedIds.has(category.id)}
 						<ContextMenu.Root onOpenChange={tracksMenu(category.id)}>
 							<ContextMenu.Trigger disabled={group.kind !== 'normal'}>
 								{#snippet child({ props }: { props: Record<string, unknown> })}
@@ -527,6 +571,7 @@
 										onpointerdown={outsideFields(props.onpointerdown)}
 										tabindex={undefined}
 										data-state={selected ? 'selected' : undefined}
+										data-checked={checked ? '' : undefined}
 										opens
 										holds={group.kind === 'normal'}
 										onclick={rowClick(category.id, () => {
@@ -546,15 +591,15 @@
 													/>
 												{/key}
 											</div>
-											{@render stackedAvailable(category.available, status?.class ?? '')}
+											<div class="-mt-1 flex justify-end @md:hidden">
+												<AvailablePopover {category} {view} {onselect} compact {disabled} />
+											</div>
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="xl">
 											<ActivityLink {category} {month} />
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="md">
-											<span class={['font-medium', status?.class]}>
-												{formatCents(category.available)}
-											</span>
+											<AvailablePopover {category} {view} {onselect} {disabled} />
 										</Table.Cell>
 									</Table.Row>
 								{/snippet}

@@ -96,7 +96,7 @@ describe('a Transfer', () => {
 			amount: 580_000,
 			uncategorized: 0
 		};
-		expect(before.readyToAssign).toEqual(cashOnlySinceTheCardsStartingDebtTouchesNoCategory);
+		expect(before.readyToAssign).toMatchObject(cashOnlySinceTheCardsStartingDebtTouchesNoCategory);
 	});
 
 	test.each([

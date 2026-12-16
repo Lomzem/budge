@@ -26,6 +26,7 @@ const byJourney: ReferenceRegistry = {
 	'accounts/held-ignore': [heldAccounts.ignore],
 	'bank-changes/take-the-banks': [imports.resolveBankChange],
 	'budget/assign': [budget.month, budget.setAssigned],
+	'budget/rta-recovery': [budget.applyPlan],
 	'categories/manage': [
 		categories.list,
 		categories.createGroup,

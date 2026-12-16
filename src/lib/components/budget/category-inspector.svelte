@@ -117,14 +117,27 @@
 			}
 		})
 	);
+	const READY_TO_ASSIGN_TARGET = '__ready_to_assign__';
+
 	const outgoing = $derived(mode === 'outOfThis');
 	const otherLabel = $derived(outgoing ? 'To' : 'From');
+	const toReadyToAssign = $derived(outgoing && otherId === READY_TO_ASSIGN_TARGET);
 	const other = $derived(others.flatMap((group) => group.categories).find((c) => c.id === otherId));
 	const source = $derived(outgoing ? category : other);
 	const destination = $derived(outgoing ? other : category);
 	const cents = $derived(parseCents(amount));
 	const projected = $derived(cents !== undefined && cents > 0 ? cents : 0);
 	const readyAfterCover = $derived(view.readyToAssign.amount + category.available);
+	const moveChoices = $derived([
+		...(outgoing ? [{ value: READY_TO_ASSIGN_TARGET, label: 'Ready to Assign' }] : []),
+		...others.map((group) => ({
+			group: group.label,
+			choices: group.categories.map((choice) => ({
+				value: choice.id,
+				label: `${choice.name}${choice.payment ? ' payment reserve' : ''} (${formatCents(choice.available)})`
+			}))
+		}))
+	]);
 
 	const breakdown = $derived([
 		{ label: 'Carried forward', cents: category.priorAvailable, assigned: false },
@@ -149,13 +162,51 @@
 		section?.querySelector<HTMLElement>(`#${control}`)?.focus();
 	}
 
+	async function moveBackToReadyToAssign(sentCents: number, sentAmount: string) {
+		moving = true;
+		const ok = await budget.moveToReadyToAssign(category.id, sentCents);
+		moving = false;
+		if (ok) {
+			if (amount === sentAmount) amount = '';
+			done = `Moved ${formatCents(sentCents)} from ${category.name} to Ready to Assign.`;
+		} else {
+			moveError = budget.actionError || "Budge couldn't move the money. Try again.";
+		}
+	}
+
+	async function moveBetweenCategories(
+		target: CategoryBudget,
+		sentCents: number,
+		sentAmount: string
+	) {
+		const from = outgoing ? category : target;
+		const to = outgoing ? target : category;
+		moving = true;
+		const moved = await attempt(() => budget.moveMoney(from.id, to.id, sentCents));
+		moving = false;
+		if (!moved.ok) {
+			moveError = moved.error?.message ?? "Budge couldn't move the money. Try again.";
+			return;
+		}
+		if (amount === sentAmount) {
+			amount = '';
+			if (mode === 'cover') {
+				moveOpen = false;
+				mode = 'intoThis';
+				otherId = '';
+				focusAfterSave();
+			}
+		}
+		done = `Moved ${formatCents(sentCents)} from ${from.name} to ${to.name}.`;
+	}
+
 	async function move(event: SubmitEvent) {
 		event.preventDefault();
 		moveError = '';
 		moveInvalid = null;
 		done = '';
 		if (moving || covering) return;
-		if (other === undefined) {
+		if (!toReadyToAssign && other === undefined) {
 			refuseMove('move-category', 'Pick a Category.');
 			return;
 		}
@@ -163,27 +214,8 @@
 			refuseMove('move-amount', 'Enter an amount above zero, such as 25.00.');
 			return;
 		}
-		const sent = {
-			from: outgoing ? category : other,
-			to: outgoing ? other : category,
-			cents,
-			amount
-		};
-		moving = true;
-		const moved = await attempt(() => budget.moveMoney(sent.from.id, sent.to.id, sent.cents));
-		moving = false;
-		if (moved.ok) {
-			if (amount === sent.amount) {
-				amount = '';
-				if (mode === 'cover') {
-					moveOpen = false;
-					mode = 'intoThis';
-					otherId = '';
-					focusAfterSave();
-				}
-			}
-			done = `Moved ${formatCents(sent.cents)} from ${sent.from.name} to ${sent.to.name}.`;
-		} else moveError = moved.error?.message ?? "Budge couldn't move the money. Try again.";
+		if (toReadyToAssign) await moveBackToReadyToAssign(cents, amount);
+		else if (other !== undefined) await moveBetweenCategories(other, cents, amount);
 	}
 
 	function focusAfterSave() {
@@ -227,6 +259,7 @@
 	}
 
 	function swap() {
+		if (outgoing && otherId === READY_TO_ASSIGN_TARGET) otherId = '';
 		mode = outgoing ? 'intoThis' : 'outOfThis';
 	}
 
@@ -248,7 +281,7 @@
 	id="category-inspector"
 	aria-label={category.name}
 	tabindex="-1"
-	class="flex min-w-0 flex-col gap-3 outline-none sm:gap-4"
+	class="flex min-w-0 flex-col gap-4 outline-none sm:gap-5"
 	onkeydown={keydown}
 >
 	<div
@@ -268,7 +301,7 @@
 			}}
 		>
 			{#snippet children(name: string)}
-				<h2 class="min-w-0 flex-1 text-lg font-bold break-words">
+				<h2 class="min-w-0 flex-1 text-lg font-semibold break-words">
 					{name}
 					{#if hidden}<span class="block text-xs font-normal text-muted-foreground">
 							Hidden
@@ -326,7 +359,7 @@
 			</span>
 			<span
 				class={[
-					'font-bold whitespace-nowrap tabular-nums',
+					'font-semibold whitespace-nowrap tabular-nums',
 					readyToAssign < 0 ? 'text-destructive' : 'text-funded'
 				]}
 			>
@@ -335,7 +368,7 @@
 		</p>
 	{/if}
 
-	<dl class="flex flex-col gap-1 text-sm">
+	<dl class="flex flex-col gap-2 text-sm">
 		{#each breakdown as row (row.label)}
 			{#if editAssigned && row.assigned}
 				<div class="flex items-center justify-between gap-4">
@@ -364,7 +397,7 @@
 				</div>
 			{/if}
 		{/each}
-		<div class="flex justify-between gap-4 border-t pt-1 font-medium">
+		<div class="flex justify-between gap-4 border-t pt-2 font-medium">
 			<dt>Available</dt>
 			<dd class={['text-right tabular-nums', status?.class]}>
 				<span class="whitespace-nowrap">{formatCents(category.available)}</span>
@@ -398,18 +431,23 @@
 	{/if}
 
 	{#if category.available < 0}
-		<div class="flex flex-col gap-1">
+		<div class="flex flex-col gap-2">
 			{#if readyAfterCover < 0}
 				<p class="flex flex-wrap justify-between gap-x-2 text-sm text-destructive tabular-nums">
 					Ready to Assign after cover <span>{formatCents(readyAfterCover)}</span>
 				</p>
 			{/if}
-			<Button size="wrap" disabled={covering || moving} onclick={cover}>
+			<Button
+				size="wrap"
+				variant={readyAfterCover < 0 ? 'outline' : 'default'}
+				disabled={covering || moving}
+				onclick={cover}
+			>
 				Cover {formatCents(-category.available)} from Ready to Assign
 			</Button>
 			<Button
 				size="wrap"
-				variant="outline"
+				variant={readyAfterCover < 0 ? 'default' : 'outline'}
 				disabled={covering || moving}
 				onclick={() => void coverFromCategory()}
 			>
@@ -442,6 +480,7 @@
 					<AssignNeededButton
 						categoryId={openedForId}
 						needed={category.payment.uncovered}
+						variant={category.available < 0 ? 'outline' : 'default'}
 						onassigned={announceAssigned}
 					/>
 				{/if}
@@ -460,6 +499,7 @@
 					<AssignNeededButton
 						categoryId={openedForId}
 						needed={category.target.needed}
+						variant={category.available < 0 ? 'outline' : 'default'}
 						onassigned={announceAssigned}
 					/>
 				{/if}
@@ -515,7 +555,7 @@
 					aria-describedby={moveInvalid === 'move-category' ? 'move-error' : undefined}
 					bind:value={otherId}
 					wrap
-					shown={other?.name}
+					shown={toReadyToAssign ? 'Ready to Assign' : other?.name}
 					placeholder="Pick a Category"
 					onValueChange={() => {
 						if (moveInvalid === 'move-category') {
@@ -527,22 +567,37 @@
 							else section?.querySelector<HTMLInputElement>('#move-amount')?.focus();
 						});
 					}}
-					choices={others.map((group) => ({
-						group: group.label,
-						choices: group.categories.map((other) => ({
-							value: other.id,
-							label: `${other.name}${other.payment ? ' payment reserve' : ''} (${formatCents(other.available)})`
-						}))
-					}))}
+					choices={moveChoices}
 				/>
 			</div>
-			{#if source && destination}
+			{#if source && (destination || toReadyToAssign)}
+				{@const previewBalances = [
+					{
+						id: source.id,
+						name: `${source.name}${source.payment ? ' payment reserve' : ''}`,
+						available: source.available,
+						delta: -projected
+					},
+					toReadyToAssign
+						? {
+								id: READY_TO_ASSIGN_TARGET,
+								name: 'Ready to Assign',
+								available: view.readyToAssign.amount,
+								delta: projected
+							}
+						: {
+								id: destination!.id,
+								name: `${destination!.name}${destination!.payment ? ' payment reserve' : ''}`,
+								available: destination!.available,
+								delta: projected
+							}
+				]}
 				<dl class="flex flex-col gap-1 text-sm tabular-nums">
-					{#each [source, destination] as balance (balance.id)}
-						{@const after = balance.available + (balance.id === source.id ? -projected : projected)}
+					{#each previewBalances as balance (balance.id)}
+						{@const after = balance.available + balance.delta}
 						<div class="flex flex-wrap justify-between gap-x-2">
 							<dt class="min-w-0 break-words">
-								{balance.name}{balance.payment ? ' payment reserve' : ''}
+								{balance.name}
 							</dt>
 							<dd class="ml-auto flex flex-wrap justify-end gap-x-1">
 								<span class="sr-only">Available </span>{formatCents(balance.available)}

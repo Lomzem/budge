@@ -1,66 +1,152 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
 	chmodSync,
 	cpSync,
 	existsSync,
+	mkdirSync,
 	readFileSync,
 	readdirSync,
+	rmSync,
 	symlinkSync,
 	writeFileSync
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
-import { fakeCheckout, removeFakeCheckouts } from '../test-support';
+import { expect, test, type TestContext } from 'vitest';
+import { fakeCheckout } from '../test-support';
 import { processGroupAlive } from './processes';
 
-afterEach(removeFakeCheckouts);
+type RegisterCleanup = TestContext['onTestFinished'];
+
+function runScript(cwd: string, script: string, env: NodeJS.ProcessEnv) {
+	const child = spawn('bun', ['--no-env-file', script], { cwd, env });
+	let stderr = '';
+	child.stderr.on('data', (chunk: Buffer) => {
+		stderr += chunk.toString();
+	});
+	return new Promise<{ status: number | null; stderr: string }>((resolve) => {
+		child.once('close', (status) => {
+			resolve({ status, stderr });
+		});
+	});
+}
 
 const setupSteps = ['build', 'install'] as const;
 const cases = Array.from({ length: 30 }, (_, i) => 'feature/case-' + String(i));
 
-test('three isolated workers pass and publish shard 10 exactly once', () => {
-	checkRun('success', '', 3);
+test.concurrent('three isolated workers pass and publish shard 10 exactly once', async ({
+	onTestFinished
+}) => {
+	await checkRun(onTestFinished, 'success', '', 3);
 });
 
-test('a two-journey shard stops after the primary without testing or publishing', () => {
-	checkRun('undersized', '', 1);
+test.concurrent('a transient backend download failure retries once and passes', async ({
+	onTestFinished
+}) => {
+	await checkRun(onTestFinished, 'transient', '', 3);
 });
 
-test.each(setupSteps)(
+test.concurrent('a two-journey shard stops after the primary without testing or publishing', async ({
+	onTestFinished
+}) => {
+	await checkRun(onTestFinished, 'undersized', '', 1);
+});
+
+test.concurrent.for(setupSteps)(
 	'an early %s failure stops the primary without booting another backend, testing or publishing',
-	(step) => {
-		checkRun(step, 'exit 7', 1);
+	async (step, { onTestFinished }) => {
+		await checkRun(onTestFinished, step, 'exit 7', 1);
 	}
 );
 
-test.each(setupSteps)(
+test.concurrent.for(setupSteps)(
 	'if %s fails during worker startup, all three backends stop without testing or publishing',
-	(step) => {
-		checkRun(step, 'bun fail.js', 3);
+	async (step, { onTestFinished }) => {
+		await checkRun(onTestFinished, step, 'bun fail.js', 3);
 	}
 );
 
-test('a late build failure and a wrong identity on the second backend to start prevent writes to that backend', () => {
-	checkRun('build', 'bun fail.js', 3, 2);
+test.concurrent('a late build failure and a wrong identity on the second backend to start prevent writes to that backend', async ({
+	onTestFinished
+}) => {
+	await checkRun(onTestFinished, 'build', 'bun fail.js', 3, 2);
 });
 
-test.each([2, 3])(
+test.concurrent.for([2, 3] as const)(
 	'a wrong identity on backend %i fails the shard even when the others pass',
-	(worker) => {
-		checkRun('identity', '', 3, worker);
+	async (worker, { onTestFinished }) => {
+		await checkRun(onTestFinished, 'identity', '', 3, worker);
 	}
 );
 
-test.each(['digest', 'cachedDigest', 'missing', 'redirect', 'directory', 'symlink'] as const)(
+test.concurrent.for([
+	'digest',
+	'cachedDigest',
+	'missing',
+	'redirect',
+	'clientError',
+	'directory',
+	'symlink'
+] as const)(
 	'an invalid backend release (%s) stops the shard before any executable or tests run',
-	(step) => {
-		checkRun(step, '', 0);
+	async (step, { onTestFinished }) => {
+		await checkRun(onTestFinished, step, '', 0);
 	}
 );
 
-test('a different instance on the primary port receives no environment or functions', () => {
-	checkRun('primary', '', 1, 1);
+test.concurrent('a different instance on the primary port receives no environment or functions', async ({
+	onTestFinished
+}) => {
+	await checkRun(onTestFinished, 'primary', '', 1, 1);
+});
+
+test.concurrent('capacity on hosted Linux uses the verified shard binary and tmpfs', async ({
+	onTestFinished
+}) => {
+	const { cwd, tmp, cached } = fixture(onTestFinished, 'success', '', 0);
+	mkdirSync(join(cwd, 'scripts/capacity'), { recursive: true });
+	writeFileSync(join(cwd, 'scripts/capacity/harness.js'), 'export const capacity = true;\n');
+	writeFileSync(
+		join(cwd, 'capacity-run.js'),
+		`
+				import { existsSync } from 'node:fs';
+				import { join } from 'node:path';
+				import { withTestBackend } from './scripts/local/test-backend.ts';
+				await withTestBackend(
+					process.cwd(),
+					'capacity',
+					{
+						CLERK_JWT_ISSUER_DOMAIN: 'https://example.invalid',
+						E2E_CLERK_USER_ID: 'user_capacity'
+					},
+					async ({ dir, ready }, startSecondary) => {
+						if (startSecondary !== undefined) throw new Error('Unexpected secondary starter');
+						if (!existsSync(join(dir, 'convex/capacity.js')))
+							throw new Error('Missing capacity harness');
+						await ready;
+					}
+				);
+			`
+	);
+	const result = await runScript(cwd, 'capacity-run.js', {
+		PATH: process.env.PATH,
+		HOME: cwd,
+		RUNNER_ENVIRONMENT: 'github-hosted',
+		E2E_CONVEX_ARCHIVE: cached,
+		TMPDIR: tmp,
+		STARTS: join(tmp, 'starts'),
+		REQUESTS: join(cwd, 'requests')
+	});
+	expect(result.status, result.stderr).toBe(0);
+	const starts = readStarts(tmp, 'github-hosted');
+	expect(starts).toHaveLength(1);
+	const [worker] = starts;
+	expect(worker?.pid).toMatch(/^\d+$/);
+	expect(processGroupAlive(Number(worker?.pid))).toBe(false);
+	const requests = readFileSync(join(cwd, 'requests'), 'utf8').trim().split('\n').filter(Boolean);
+	expect(requests).toContain(String(worker?.dir) + ' identity');
+	expect(requests).toContain(String(worker?.dir) + ' environment');
+	expect(requests).toContain(String(worker?.dir) + ' functions');
 });
 
 const errors = {
@@ -74,14 +160,21 @@ const errors = {
 	directory: 'Invalid backend archive',
 	symlink: 'Invalid backend archive',
 	missing: 'Missing backend executable',
-	redirect: 'Unexpected backend download redirect'
+	redirect: 'Unexpected backend download redirect',
+	clientError: 'Backend download failed.'
 };
-type Scenario = keyof typeof errors | 'success';
-function fixture(step: Scenario, failure: string, wrongWorker: number) {
+type Scenario = keyof typeof errors | 'success' | 'transient';
+function fixture(
+	onTestFinished: RegisterCleanup,
+	step: Scenario,
+	failure: string,
+	wrongWorker: number
+) {
+	const passes = step === 'success' || step === 'transient';
 	const discovered = step === 'undersized' ? cases.slice(0, 20) : cases;
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
-	const runTests = step === 'identity' || step === 'success';
+	const runTests = step === 'identity' || passes;
 	const cwd = fakeCheckout({
 		'.gitignore': 'node_modules/\ntmp/\nrequests\n',
 		'package.json': JSON.stringify({ scripts: { build } }),
@@ -178,18 +271,22 @@ function fixture(step: Scenario, failure: string, wrongWorker: number) {
 		'run.js': `
 			import { readFileSync } from 'node:fs';
 			const realFetch = globalThis.fetch;
-			let requested = false;
+			let attempts = 0;
 			globalThis.fetch = async (url, options) => {
 				if (new URL(url).origin === 'https://api.clerk.com')
 					return Response.json({ email_addresses: [{ email_address: 'test@example.invalid' }] });
 				if (new URL(url).origin === 'https://github.com') {
-					if (requested || options.redirect !== 'manual') throw new Error('Unexpected download');
-					requested = true;
+					const limit = process.env.FAILURE === 'transient' ? 2 : 1;
+					if (attempts >= limit || options.redirect !== 'manual') throw new Error('Unexpected download');
+					attempts++;
+					if (process.env.FAILURE === 'transient' && attempts === 1)
+						return new Response('', { status: 503 });
 					const host = process.env.FAILURE === 'redirect' ? 'example.invalid' : 'release-assets.githubusercontent.com';
 					return Response.redirect('https://' + host + '/archive');
 				}
 				if (new URL(url).origin === 'https://release-assets.githubusercontent.com') {
 					if (options.redirect !== 'error') throw new Error('Unsafe redirect');
+					if (process.env.FAILURE === 'clientError') return new Response('', { status: 404 });
 					const archive = readFileSync('tmp/fixture.zip');
 					return new Response(archive, {headers: {'content-length': String(archive.length)}});
 				}
@@ -198,6 +295,9 @@ function fixture(step: Scenario, failure: string, wrongWorker: number) {
 			};
 			await import('./e2e/run-local.ts');
 		`
+	});
+	onTestFinished(() => {
+		rmSync(cwd, { recursive: true, force: true });
 	});
 	chmodSync(join(cwd, 'node_modules/.bin/playwright'), 0o700);
 	for (const path of ['scripts/local', 'e2e/run-local.ts', 'e2e/shards.ts', 'e2e/median-ms.json'])
@@ -234,6 +334,25 @@ function fixture(step: Scenario, failure: string, wrongWorker: number) {
 	return { cwd, tmp, cached: cached[step], runner, runTests };
 }
 
+function readStarts(tmp: string, runner: string) {
+	return readFileSync(join(tmp, 'starts'), 'utf8')
+		.trim()
+		.split('\n')
+		.filter(Boolean)
+		.map((line) => {
+			const [pid, cloud, dir, home, instance, secretHash, binary, data, storage, mode] =
+				line.split('\t');
+			if (!dir || !data) throw new Error('Missing worker paths.');
+			expect(storage).toBe(data);
+			if (process.platform === 'linux' && runner === 'github-hosted') {
+				expect(dirname(data)).toBe('/dev/shm');
+				expect(Number(mode)).toBe(0o700);
+			} else expect(data).toBe(join(dir, '.convex/local/default'));
+			expect(existsSync(data)).toBe(false);
+			return { pid, cloud, dir, home, instance, secretHash, binary, data };
+		});
+}
+
 function checkReport(output: string) {
 	expect(output).toMatch(/^shard10=[^\n]+\n$/);
 	const report = JSON.parse(output.slice('shard10='.length)) as {
@@ -253,53 +372,50 @@ function checkReport(output: string) {
 	}
 }
 
-function checkRun(step: Scenario, failure: string, expectedStarts: number, wrongWorker = 0) {
-	const { cwd, tmp, cached, runner, runTests } = fixture(step, failure, wrongWorker);
-	const result = spawnSync('bun', ['--no-env-file', 'run.js'], {
-		cwd,
-		encoding: 'utf8',
-		env: {
-			PATH: process.env.PATH,
-			HOME: cwd,
-			CI: '1',
-			E2E_SHARD: '10',
-			RUNNER_ENVIRONMENT: runner,
-			E2E_CONVEX_ARCHIVE: cached,
-			TMPDIR: tmp,
-			STARTS: join(tmp, 'starts'),
-			REQUESTS: join(cwd, 'requests'),
-			FAILURE: step,
-			GITHUB_OUTPUT: join(tmp, 'results'),
-			PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_' + Buffer.from('example.invalid$').toString('base64'),
-			CLERK_SECRET_KEY: 'sk_test_invented',
-			CLERK_JWT_ISSUER_DOMAIN: 'https://example.invalid',
-			E2E_CLERK_USER_ID: 'user_test',
-			E2E_CLERK_USER_EMAIL: 'test@example.invalid'
-		}
+function expectedError(step: Scenario) {
+	return step === 'success' || step === 'transient' ? undefined : errors[step];
+}
+
+async function checkRun(
+	onTestFinished: RegisterCleanup,
+	step: Scenario,
+	failure: string,
+	expectedStarts: number,
+	wrongWorker = 0
+) {
+	const { cwd, tmp, cached, runner, runTests } = fixture(
+		onTestFinished,
+		step,
+		failure,
+		wrongWorker
+	);
+	const result = await runScript(cwd, 'run.js', {
+		PATH: process.env.PATH,
+		HOME: cwd,
+		CI: '1',
+		E2E_SHARD: '10',
+		RUNNER_ENVIRONMENT: runner,
+		E2E_CONVEX_ARCHIVE: cached,
+		TMPDIR: tmp,
+		STARTS: join(tmp, 'starts'),
+		REQUESTS: join(cwd, 'requests'),
+		FAILURE: step,
+		GITHUB_OUTPUT: join(tmp, 'results'),
+		PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_' + Buffer.from('example.invalid$').toString('base64'),
+		CLERK_SECRET_KEY: 'sk_test_invented',
+		CLERK_JWT_ISSUER_DOMAIN: 'https://example.invalid',
+		E2E_CLERK_USER_ID: 'user_test',
+		E2E_CLERK_USER_EMAIL: 'test@example.invalid'
 	});
-	if (step === 'success') {
+	const error = expectedError(step);
+	if (error === undefined) {
 		expect(result.status, result.stderr).toBe(0);
 		checkReport(readFileSync(join(tmp, 'results'), 'utf8'));
 	} else {
 		expect(result.status).toBe(1);
-		expect(result.stderr).toContain(errors[step]);
+		expect(result.stderr).toContain(error);
 	}
-	const starts = readFileSync(join(tmp, 'starts'), 'utf8')
-		.trim()
-		.split('\n')
-		.filter(Boolean)
-		.map((line) => {
-			const [pid, cloud, dir, home, instance, secretHash, binary, data, storage, mode] =
-				line.split('\t');
-			if (!dir || !data) throw new Error('Missing worker paths.');
-			expect(storage).toBe(data);
-			if (process.platform === 'linux' && runner === 'github-hosted') {
-				expect(dirname(data)).toBe('/dev/shm');
-				expect(Number(mode)).toBe(0o700);
-			} else expect(data).toBe(join(dir, '.convex/local/default'));
-			expect(existsSync(data)).toBe(false);
-			return { pid, cloud, dir, home, instance, secretHash, binary, data };
-		});
+	const starts = readStarts(tmp, runner);
 	expect(starts).toHaveLength(expectedStarts);
 	expect(new Set(starts.map((start) => start.data)).size).toBe(expectedStarts);
 	for (const { pid, cloud, dir, home } of starts) {
@@ -312,7 +428,7 @@ function checkRun(step: Scenario, failure: string, expectedStarts: number, wrong
 	for (const field of ['pid', 'cloud', 'dir', 'home', 'instance', 'secretHash'] as const)
 		expect(new Set(starts.map((start) => start[field])).size).toBe(expectedStarts);
 	expect(readdirSync(tmp).toSorted()).toEqual(
-		step === 'success' ? ['fixture.zip', 'results', 'starts'] : ['fixture.zip', 'starts']
+		error === undefined ? ['fixture.zip', 'results', 'starts'] : ['fixture.zip', 'starts']
 	);
 	const requests = readFileSync(join(cwd, 'requests'), 'utf8').trim().split('\n').filter(Boolean);
 	if (!expectedStarts) expect(requests).toEqual([]);

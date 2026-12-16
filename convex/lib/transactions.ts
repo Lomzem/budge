@@ -571,11 +571,12 @@ export async function transferRevisionOf(
 	ctx: QueryCtx,
 	edited: Doc<'transactions'>,
 	other: Doc<'transactions'>,
-	editedRows?: readonly Doc<'imports'>[]
+	editedRows?: readonly Doc<'imports'>[],
+	otherRows?: readonly Doc<'imports'>[]
 ) {
 	const [first, second] = await Promise.all([
 		editedRows ?? bankRowsOf(ctx, edited._id),
-		bankRowsOf(ctx, other._id)
+		otherRows ?? bankRowsOf(ctx, other._id)
 	]);
 	return await revisionOf({
 		edited: transferSideExceptAmountAndDate(edited, first),

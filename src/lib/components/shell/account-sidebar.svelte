@@ -27,7 +27,7 @@
 
 	const total = (list: Account[]) => list.reduce((sum, account) => sum + account.balance, 0);
 	const linkClass =
-		'flex min-h-9 items-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current]:bg-sidebar-accent aria-[current]:font-bold aria-[current]:text-sidebar-accent-foreground';
+		'group flex min-h-9 items-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current]:bg-selected-tint aria-[current]:font-medium aria-[current]:text-primary';
 </script>
 
 <a
@@ -48,7 +48,10 @@
 						aria-current={sectionCurrent(section, page.url.pathname)}
 						class={[linkClass, 'gap-1.5 px-1.5']}
 					>
-						<Icon aria-hidden="true" class="size-5 shrink-0 text-muted-foreground" />
+						<Icon
+							aria-hidden="true"
+							class="size-5 shrink-0 text-muted-foreground group-aria-[current]:text-primary"
+						/>
 						<span class="flex-1">{section.label}</span>
 						{#if section.href === '/transactions'}
 							<span
@@ -83,7 +86,7 @@
 		{#if ready}
 			<div class="flex flex-col gap-3">
 				<div class="flex items-center justify-between gap-2 pl-2.5">
-					<h2 class="text-xs font-bold text-muted-foreground">Accounts</h2>
+					<h2 class="text-xs font-semibold text-muted-foreground">Accounts</h2>
 					<Button
 						variant="ghost"
 						size="icon-sm"

@@ -27,7 +27,19 @@ for (const name of ['test', 'expect'])
 	}
 for (const file of ['lib/transactions', 'lib/monthlyTotals', 'migrations', 'seed'])
 	cases.push(['owned-writes', 'convex/' + file + '.ts', raw, 0]);
-for (const table of ['transactions', 'transactionSplits', 'imports', 'monthlyTotals']) {
+for (const file of ['lib/budget', 'migrations', 'seed'])
+	cases.push(['owned-writes', 'convex/' + file + '.ts', "ctx.db.insert('assignments',row)", 0]);
+cases.push(
+	['owned-writes', 'convex/lib/budget.ts', raw, 1],
+	['owned-writes', 'convex/lib/transactions.ts', "ctx.db.patch('assignments',id,{})", 1]
+);
+for (const table of [
+	'transactions',
+	'transactionSplits',
+	'imports',
+	'monthlyTotals',
+	'assignments'
+]) {
 	for (const folder of ['convex', 'convex/lib'])
 		cases.push([
 			'owned-writes',
@@ -150,6 +162,68 @@ cases.push(
 		'convex/safe.ts',
 		"import schema from './schema'; const id=schema.id('t')",
 		0
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/components/budget/direct-mutation.svelte',
+		script(
+			'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);'
+		),
+		2
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/direct-budget-helper.ts',
+		'const { moveMoney } = api.budget; const b = api.budget; b.cover; api.budget["assignNeeded"]; api.budget.fundTargets; api.budget.futureMutation;',
+		5
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/aliased-budget-import.ts',
+		'import { api as x } from "$convex/_generated/api"; x.budget.setAssigned; x.budget.month; const { budget: { futureMutation, month } } = x;',
+		2
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/nested-destructure-budget.ts',
+		'const { budget: { setAssigned, month } } = api;',
+		1
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/quoted-month-destructure-budget.ts',
+		"const { 'month': query } = api.budget;",
+		0
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/quoted-budget-alias-destructure.ts',
+		"const { 'budget': b } = api; b.setAssigned;",
+		1
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/computed-key-destructure-budget.ts',
+		'const { [dynamicKey]: fn } = api.budget;',
+		1
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/budget.svelte.ts',
+		'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);const move=useMutation(api.budget.moveMoney);const cover=useMutation(api.budget.cover);const need=useMutation(api.budget.assignNeeded);const fund=useMutation(api.budget.fundTargets);',
+		0
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/budget-query-reader.ts',
+		'const q=useQuery(api.budget.month,{month,today});',
+		0
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/budget-consumer.test.ts',
+		'handle(api.budget.setAssigned,fn);handle(api.budget.applyPlan,fn);',
+		0
 	]
 );
 
@@ -157,6 +231,7 @@ const isTemplate = ([id, path, code]: [string, string, string, number]) =>
 	path.endsWith('.svelte') &&
 	![
 		'shell-queries',
+		'budget-mutation-owner',
 		'dialog-attempt',
 		'keep-in-url',
 		'result-errors',
@@ -229,6 +304,7 @@ test('the Svelte command reports template expression offenses at their source li
 			`<script lang="ts">
 import * as E from "effect/Effect";
 import { orDie as fatal } from "effect/Effect";
+import { api as convexApi } from "$convex/_generated/api";
 const Fx = E;
 </script>
 <button onclick={() => { throw Error("failed"); }}>Save</button>
@@ -244,20 +320,29 @@ const Fx = E;
 <h2>Budget</h2><p class="text-muted-foreground">Your monthly spending at a glance</p>
 <p>Choose an account to start.</p>
 <h2>Budget</h2><p class="text-muted-foreground">Net balance {total}</p>
-<p>Choose at most {limit} accounts.</p>`
+<p>Choose at most {limit} accounts.</p>
+<Child mutation={api.budget.setAssigned} />
+<Child mutation={convexApi.budget.applyPlan} />
+<Child query={api.budget.month} />`
 		);
 		const result = spawnSync('bun', ['scripts/lint/svelte-lint.ts', file], { encoding: 'utf8' });
 		expect(result.status, result.stderr).toBe(1);
 		const lines = result.stderr.trim().split('\n');
-		expect(lines).toHaveLength(8);
-		expect(lines[0]).toMatch(/Handlers\.svelte:6:26 local\/result-errors /);
-		expect(lines[1]).toMatch(/Handlers\.svelte:7:26 local\/no-effect-defects /);
-		expect(lines[2]).toMatch(/Handlers\.svelte:8:27 typescript\/no-explicit-any /);
-		expect(lines[3]).toMatch(/Handlers\.svelte:9:\d+ local\/no-effect-defects /);
-		expect(lines[4]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
-		expect(lines[5]).toMatch(/Handlers\.svelte:14:10 no-nested-ternary /);
-		expect(lines[6]).toMatch(/Handlers\.svelte:16:16 local\/no-ui-prose /);
-		expect(lines[7]).toMatch(/Handlers\.svelte:17:1 local\/no-ui-prose /);
+		expect(lines).toHaveLength(10);
+		expect(lines[0]).toMatch(/Handlers\.svelte:7:26 local\/result-errors /);
+		expect(lines[1]).toMatch(/Handlers\.svelte:8:26 local\/no-effect-defects /);
+		expect(lines[2]).toMatch(/Handlers\.svelte:9:27 typescript\/no-explicit-any /);
+		expect(lines[3]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
+		expect(lines[4]).toMatch(/Handlers\.svelte:11:\d+ local\/no-effect-defects /);
+		expect(lines[5]).toMatch(/Handlers\.svelte:15:10 no-nested-ternary /);
+		expect(lines[6]).toMatch(
+			/Handlers\.svelte:21:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.setAssigned/
+		);
+		expect(lines[7]).toMatch(
+			/Handlers\.svelte:22:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.applyPlan/
+		);
+		expect(lines[8]).toMatch(/Handlers\.svelte:17:16 local\/no-ui-prose /);
+		expect(lines[9]).toMatch(/Handlers\.svelte:18:1 local\/no-ui-prose /);
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
 	}

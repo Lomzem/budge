@@ -30,7 +30,7 @@ export function accountsForAgent(rows: Infer<typeof accountRows>) {
 const targetForAgent = (target: StoredTarget) => ({ ...target, amount: dollars(target.amount) });
 
 function categoryForAgent(category: CategoryBudget) {
-	const { target, payment } = category;
+	const { target, payment, history } = category;
 	return {
 		...category,
 		priorAvailable: dollars(category.priorAvailable),
@@ -45,6 +45,13 @@ function categoryForAgent(category: CategoryBudget) {
 		payment: payment && {
 			waitingOn: payment.waitingOn.map((c) => ({ ...c, amount: dollars(c.amount) })),
 			uncovered: dollars(payment.uncovered)
+		},
+		history: {
+			lastMonthAssigned: dollars(history.lastMonthAssigned),
+			lastMonthSpent: dollars(history.lastMonthSpent),
+			avgAssigned: dollars(history.avgAssigned),
+			avgSpent: dollars(history.avgSpent),
+			overfunded: dollars(history.overfunded)
 		}
 	};
 }

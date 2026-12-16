@@ -23,6 +23,7 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Table from '$lib/components/ui/table';
 	import { formatDate, localToday } from '$lib/domain/dates';
+	import { dedupeById } from '$lib/domain/dedupe';
 	import { formatCents } from '$lib/domain/money';
 	import { BANK_CHANGE_LIMIT, bankChangeLabel } from '$lib/domain/bankChanges';
 	import { BULK_CATEGORIZE_LIMIT } from '$lib/domain/bulkCategorize';
@@ -423,9 +424,7 @@
 	});
 
 	const rows = $derived(
-		[...first.results, ...(secondShown ? second.results : [])].filter(
-			(row, index, all) => all.findIndex((other) => other._id === row._id) === index
-		)
+		dedupeById(secondShown ? [...first.results, ...second.results] : first.results)
 	);
 	const shownUnapproved = $derived(
 		filtering
@@ -1154,7 +1153,66 @@
 		const back = firstShown(touchedBy(entry), (row) => shownOf(`[${control}="${row._id}"]`));
 		(back ?? approveAllButton ?? addButton)?.focus();
 	}
+	function shortcutBlocked(event: KeyboardEvent) {
+		if (
+			event.repeat ||
+			event.defaultPrevented ||
+			!event.altKey ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.shiftKey ||
+			event.isComposing
+		)
+			return true;
+		if (
+			event.target instanceof Element &&
+			event.target.closest(
+				'input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-slot="popover-trigger"], [data-slot="select-trigger"]'
+			)
+		)
+			return true;
+		return (
+			document.querySelector(
+				'[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"]), [data-slot="popover-content"]:not([data-state="closed"])'
+			) !== null
+		);
+	}
+
+	function approveFocusedRow(event: KeyboardEvent) {
+		const focusedRowId = document.activeElement
+			?.closest('[data-tx-id]')
+			?.getAttribute('data-tx-id');
+		if (!focusedRowId) return;
+		const focusedRow = listed.find(
+			(row) => row._id === focusedRowId && !row.approved && !rowBusy(row)
+		);
+		if (focusedRow === undefined) return;
+		event.preventDefault();
+		const payee = focusedRow.payeeName ?? (focusedRow.transfer ? 'Transfer' : 'No Payee');
+		void approveRow(focusedRow, payee);
+	}
+
+	function handleRegisterKeydown(event: KeyboardEvent) {
+		if (shortcutBlocked(event)) return;
+		const key = event.key.toLowerCase();
+		if (event.code === 'KeyN' || key === 'n') {
+			if (accountFilterPending) return;
+			event.preventDefault();
+			add();
+			return;
+		}
+		if (event.code !== 'KeyA' && key !== 'a') return;
+		if (selecting) {
+			if (selectedUnapproved.length === 0 || approveAllBlocked) return;
+			event.preventDefault();
+			void approveEvery();
+			return;
+		}
+		approveFocusedRow(event);
+	}
 </script>
+
+<svelte:window onkeydown={handleRegisterKeydown} />
 
 {#snippet transactionRow(row: (typeof rows)[number])}
 	{@const payee = row.payeeName ?? (row.transfer ? 'Transfer' : 'No Payee')}
@@ -1167,6 +1225,7 @@
 		weight={looksApproved ? 'normal' : 'strong'}
 		aria-busy={rowBusy(row)}
 		opens
+		data-tx-id={row._id}
 		data-state={selection.has(row._id) ? 'selected' : undefined}
 		onclick={(event: MouseEvent) => {
 			openFromRow(event, row);
@@ -1518,7 +1577,7 @@
 	</DropdownMenu.CheckboxItem>
 {/snippet}
 
-<div class="flex flex-col gap-1.5 sm:gap-3">
+<div class="flex flex-col gap-3 sm:gap-5">
 	{@render header(compactActions.current ? mobileActions : undefined)}
 	<TransactionFilters
 		bind:values={filterValues}
@@ -1529,6 +1588,7 @@
 		<Button
 			bind:ref={addButton}
 			disabled={accountFilterPending}
+			aria-keyshortcuts="Alt+N"
 			onclick={add}
 			size={compactActions.current ? 'icon-lg' : 'default'}
 		>
@@ -1631,6 +1691,7 @@
 						variant="outline"
 						size={compactActions.current ? 'sm' : 'default'}
 						aria-disabled={approveAllBlocked}
+						aria-keyshortcuts={selecting && selectedUnapproved.length > 0 ? 'Alt+A' : undefined}
 						{...bulkPress}
 						onclick={approveEvery}
 					>

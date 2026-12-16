@@ -120,6 +120,11 @@ function sampleArgs(ids: {
 		'categories:remove': { categoryId, destinationId: categoryId },
 		'categories:removeGroup': { groupId },
 		'categories:setTarget': { categoryId, target: null },
+		'budget:applyPlan': {
+			month: '2026-08',
+			changes: [{ categoryId, amount: 500 }],
+			expected: [{ categoryId, assigned: 0 }]
+		},
 		'budget:fundTargets': { month: '2026-08', groupId },
 		'budget:month': { month: '2026-08', today: '2026-08-14' },
 		'budget:setAssigned': { month: '2026-08', categoryId, amount: 500 },

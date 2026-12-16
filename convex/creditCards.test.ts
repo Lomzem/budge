@@ -51,7 +51,7 @@ describe('creating a Credit Card Account', () => {
 		const b = await budgetWithCard();
 
 		const view = await b.view();
-		expect(view.readyToAssign).toEqual({ amount: 300_000, uncategorized: 0 });
+		expect(view.readyToAssign).toMatchObject({ amount: 300_000, uncategorized: 0 });
 		expect(view.uncategorizedCount).toBe(0);
 		expect(await b.row('Discover')).toMatchObject({
 			activity: 0,
@@ -90,7 +90,10 @@ test('purchases, a refund, a Cover, and a card payment give the Payment Category
 
 	expect(
 		await b.owner.mutation(api.budget.cover, { month: '2026-08', categoryId: b.groceries })
-	).toBe(15_000);
+	).toEqual({
+		added: 15_000,
+		applied: [{ categoryId: b.groceries, before: 30_000, after: 45_000 }]
+	});
 	expect(await b.row('Discover')).toMatchObject({ payment: { waitingOn: [] } });
 
 	await b.owner.mutation(api.transactions.create, {
@@ -121,7 +124,7 @@ test('an Uncategorized card purchase moves its amount out of Ready to Assign', a
 
 	await b.buy('2026-08-03', -4_000);
 
-	expect((await b.view()).readyToAssign).toEqual({ amount: 296_000, uncategorized: -4_000 });
+	expect((await b.view()).readyToAssign).toMatchObject({ amount: 296_000, uncategorized: -4_000 });
 	expect(await b.row('Discover')).toMatchObject({ available: 4_000 });
 });
 
@@ -152,7 +155,10 @@ describe('a Payment Category', () => {
 		});
 
 		const startingDebt = 20_000;
-		expect(assigned).toBe(startingDebt);
+		expect(assigned).toEqual({
+			added: startingDebt,
+			applied: [{ categoryId: discoverPayment, before: 0, after: startingDebt }]
+		});
 		expect(await b.row('Discover')).toMatchObject({
 			assigned: startingDebt,
 			available: 35_000,
@@ -167,7 +173,7 @@ describe('a Payment Category', () => {
 				month: '2026-08',
 				categoryId: discoverPayment
 			})
-		).toBe(0);
+		).toEqual({ added: 0, applied: [] });
 	});
 
 	test('is managed by Budge, so the owner cannot rename, hide, delete, or target it', async () => {

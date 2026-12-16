@@ -191,6 +191,8 @@ export const imports = {
 					await openAccount(page, 'Checking');
 					const checkingBefore = await centsIn(page.getByTestId('account-balance'));
 					await page.goto('/transactions');
+					const filters = page.getByRole('button', { name: /^Filters\b/ });
+					if ((await filters.getAttribute('aria-expanded')) !== 'true') await filters.click();
 					await choose(page.getByLabel('Account', { exact: true }), 'Savings');
 					await page.getByRole('button', { name: 'Import file' }).click();
 					await expect(dialog.getByLabel('Account')).toHaveText('Savings');

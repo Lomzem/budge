@@ -1,3 +1,4 @@
+import { CLEAR_LIMIT } from './clear-limit';
 import { requireLocalAnonymousDeployment } from './deployment';
 import { sleep } from './processes';
 
@@ -11,6 +12,19 @@ export async function setupWrite<T>(write: () => Promise<T>): Promise<T> {
 			await sleep(1000 * (retry + 1));
 		}
 	}
+}
+
+function parseResetReceipt(value: unknown): { deleted: number; seeded: boolean } {
+	if (value === null || typeof value !== 'object') throw new Error('Missing reset receipt.');
+	const { deleted, seeded } = value as { deleted?: unknown; seeded?: unknown };
+	if (
+		typeof deleted !== 'number' ||
+		!Number.isSafeInteger(deleted) ||
+		deleted < 0 ||
+		typeof seeded !== 'boolean'
+	)
+		throw new Error('Missing reset receipt.');
+	return { deleted, seeded };
 }
 
 export async function resetTestData(dir: string, origin: string, seeds: readonly string[] = []) {
@@ -37,11 +51,15 @@ export async function resetTestData(dir: string, origin: string, seeds: readonly
 			return result.value;
 		});
 	}
+	let seeded = false;
 	for (;;) {
-		const rows = await mutate('testReset:clear', { origin });
-		if (rows === 0) break;
-		if (typeof rows !== 'number' || !Number.isSafeInteger(rows) || rows < 1)
-			throw new Error('Missing reset receipt.');
+		const receipt = parseResetReceipt(await mutate('testReset:reset', { origin, seeds }));
+		if (receipt.deleted < CLEAR_LIMIT) {
+			seeded = receipt.seeded;
+			break;
+		}
 	}
-	for (const seed of seeds) await mutate(seed, {});
+	if (!seeded) {
+		for (const seed of seeds) await mutate(seed, {});
+	}
 }
