@@ -86,7 +86,7 @@ async function main() {
 					failSetup
 				)
 			: undefined;
-		const workers = ['primary', ...(startSecondary ? ['secondary', 'tertiary', 'quaternary'] : [])];
+		const workers = ['primary', ...(startSecondary ? ['secondary', 'tertiary'] : [])];
 		async function prepare() {
 			await finish([
 				testUserProblem(credentials).then((problem) => {
