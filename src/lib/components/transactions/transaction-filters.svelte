@@ -202,22 +202,6 @@
 				autocomplete="off"
 			/>
 		</div>
-		<div>
-			<Button
-				bind:ref={filtersToggle}
-				type="button"
-				variant="outline"
-				aria-expanded={filtersOpen}
-				aria-controls="transaction-filter-fields"
-				onclick={() => (filtersOpen = !filtersOpen)}
-			>
-				<SlidersHorizontalIcon aria-hidden="true" />
-				<span class="@max-md:sr-only">Filters</span>
-				<span class={['text-left', narrowed > 0 ? 'min-w-4' : '@max-md:hidden @md:min-w-4']}>
-					{narrowed > 0 ? narrowed : ''}
-				</span>
-			</Button>
-		</div>
 		{#if active}
 			<div class="grid @md:min-w-24">
 				<Button
@@ -235,6 +219,22 @@
 				</Button>
 			</div>
 		{/if}
+		<div>
+			<Button
+				bind:ref={filtersToggle}
+				type="button"
+				variant="outline"
+				aria-expanded={filtersOpen}
+				aria-controls="transaction-filter-fields"
+				onclick={() => (filtersOpen = !filtersOpen)}
+			>
+				<SlidersHorizontalIcon aria-hidden="true" />
+				<span class="@max-md:sr-only">Filters</span>
+				<span class={['text-left', narrowed > 0 ? 'min-w-4' : '@max-md:hidden @md:min-w-4']}>
+					{narrowed > 0 ? narrowed : ''}
+				</span>
+			</Button>
+		</div>
 		{@render children()}
 	</div>
 	{#if activeFilters.length > 0}

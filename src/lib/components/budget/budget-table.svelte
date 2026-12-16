@@ -382,7 +382,7 @@
 		<span class="block text-xs whitespace-normal xs:pl-3 {status.class}">{status.text}</span>
 	{/if}
 	{#if needed > 0}
-		<div class="mt-1.5 xs:pl-3 pointer-coarse:*:min-h-11">
+		<div class="mt-1.5 max-sm:mt-0 xs:pl-3 pointer-coarse:*:min-h-11">
 			<AssignNeededButton
 				categoryId={category.id}
 				{needed}
@@ -529,7 +529,7 @@
 {/snippet}
 
 <div
-	class="@container max-sm:[&_tbody_td]:py-1.5 max-sm:[&_tbody_th]:py-1.5 max-sm:[&_thead_th]:h-9 max-sm:[&_thead_th]:pb-1.5 max-sm:[&_thead_th]:leading-4"
+	class="@container max-sm:-mx-2 max-sm:[&_tbody_td]:py-0 max-sm:[&_tbody_th]:py-0 max-sm:[&_thead_th]:h-9 max-sm:[&_thead_th]:pb-1 max-sm:[&_thead_th]:leading-4"
 >
 	<Table.Root layout="fixed">
 		<Table.Header>

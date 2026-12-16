@@ -26,6 +26,7 @@ const byJourney: ReferenceRegistry = {
 	'accounts/held-ignore': [heldAccounts.ignore],
 	'bank-changes/take-the-banks': [imports.resolveBankChange],
 	'budget/assign': [budget.month, budget.setAssigned],
+	'budget/rta-recovery': [budget.applyPlan],
 	'categories/manage': [
 		categories.list,
 		categories.createGroup,
@@ -76,7 +77,7 @@ const byJourney: ReferenceRegistry = {
 const bySuite: ReferenceRegistry = {
 	'accounts.test.ts': [accounts.rename, accounts.reorder],
 	'bankChanges.test.ts': [transactions.bankChangeCount],
-	'budget.test.ts': [budget.applyPlan, budget.fundTargets],
+	'budget.test.ts': [budget.fundTargets],
 	'imports.test.ts': [imports.unmatch],
 	'payees.test.ts': [payees.get],
 	'plaidWebhook.test.ts': [bankConnections.connect, bankConnections.finishConnect],

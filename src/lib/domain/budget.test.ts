@@ -1193,6 +1193,40 @@ describe('assignment projections', () => {
 		);
 		expect(batch?.readyToAssign.amount).toBe(0);
 		expect(batch && category(batch, 'Groceries').history.overfunded).toBe(0);
+
+		const cardInput = withCard({
+			monthlyTotals: [
+				income,
+				{ month, accountId: 'discover', bucket: 'groceries', amount: -5_000, count: 1 }
+			],
+			assignments: [
+				{ month, categoryId: 'groceries', amount: 3_000 },
+				{ month, categoryId: 'rent', amount: 4_000 },
+				{ month, categoryId: 'discoverPayment', amount: 1_000 }
+			]
+		});
+		const cardView = computeBudget(cardInput);
+		const relaxed = applyAssignedBatch(
+			cardView,
+			month,
+			[
+				{ categoryId: 'groceries', amount: 0 },
+				{ categoryId: 'rent', amount: 0 },
+				{ categoryId: 'discoverPayment', amount: 0 }
+			],
+			{ allowOverspent: true }
+		);
+		expect(relaxed?.readyToAssign.amount).toBe(10_000);
+		expect(relaxed && category(relaxed, 'Groceries')).toMatchObject({
+			assigned: 0,
+			available: -5_000,
+			status: 'overspent'
+		});
+		expect(relaxed && category(relaxed, 'Rent')).toMatchObject({
+			assigned: 0,
+			available: 0
+		});
+		expect(relaxed?.overspent).toEqual([{ id: 'groceries', name: 'Groceries', available: -5_000 }]);
 	});
 });
 

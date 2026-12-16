@@ -350,7 +350,7 @@ export class BudgetMonth {
 				if (!current || current.month !== month) return;
 				if (bases.some(({ id, assigned }) => categoryIn(current, id)?.assigned !== assigned))
 					return;
-				const next = applyAssignedBatch(current, month, changes);
+				const next = applyAssignedBatch(current, month, changes, { allowOverspent: true });
 				if (!next) return;
 				for (const { id, assigned } of bases) {
 					const row = categoryIn(next, id);

@@ -452,11 +452,11 @@
 {:else if !ready || view === undefined}
 	<p role="status" class="text-muted-foreground">Loading…</p>
 {:else}
-	<div class="flex flex-col gap-3 sm:gap-7">
-		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-2 sm:gap-y-4">
-			<div class="flex w-full flex-col gap-1.5 sm:w-auto">
+	<div class="flex flex-col gap-0.5 max-sm:-mt-3 sm:gap-7">
+		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-1 sm:gap-y-4">
+			<div class="flex w-full flex-col gap-1 sm:w-auto sm:gap-1.5">
 				<h1 class="text-2xl font-bold tracking-tight max-sm:sr-only">Budget</h1>
-				<div class="flex items-center justify-between sm:gap-1">
+				<div class="-mx-2 flex items-center justify-between sm:mr-0 sm:gap-1">
 					<Button
 						variant="ghost"
 						size="icon"

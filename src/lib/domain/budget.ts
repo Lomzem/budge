@@ -916,11 +916,24 @@ export type BudgetChange<C extends string> =
 function projectedCategory<C extends string, A extends string>(
 	row: CategoryBudget<C, A>,
 	month: string,
-	assigned: number
+	assigned: number,
+	allowOverspent = false
 ): CategoryBudget<C, A> | undefined {
-	const available = row.available + (assigned - row.assigned);
-	if (row.payment !== null || available < 0) return undefined;
+	const delta = assigned - row.assigned;
+	const available = row.available + delta;
 	if (!Number.isSafeInteger(assigned) || !Number.isSafeInteger(available)) return undefined;
+	if (row.payment !== null) {
+		if (!allowOverspent) return undefined;
+		const uncovered = Math.max(0, row.payment.uncovered - delta);
+		return {
+			...row,
+			assigned,
+			available,
+			status: statusOf(available, null),
+			payment: { ...row.payment, uncovered }
+		};
+	}
+	if (!allowOverspent && available < 0) return undefined;
 	const definition = row.target?.definition;
 	const target =
 		definition === undefined
@@ -951,12 +964,13 @@ function waitingOnCategoryIds<C extends string, G extends string, A extends stri
 	return waiting;
 }
 
-function normalRowsById<C extends string, G extends string, A extends string>(
-	view: Budget<C, G, A>
+function rowsById<C extends string, G extends string, A extends string>(
+	view: Budget<C, G, A>,
+	includeCardPayments: boolean
 ): Map<C, CategoryBudget<C, A>> {
 	const byId = new Map<C, CategoryBudget<C, A>>();
 	for (const group of view.groups) {
-		if (group.kind !== 'normal') continue;
+		if (!includeCardPayments && group.kind !== 'normal') continue;
 		for (const c of group.categories) byId.set(c.id, c);
 	}
 	return byId;
@@ -1029,16 +1043,17 @@ function projectGroupsForBatch<C extends string, G extends string, A extends str
 
 function collectUpdatedRows<C extends string, G extends string, A extends string>(
 	budget: Budget<C, G, A>,
-	changes: readonly { categoryId: C; amount: number }[]
+	changes: readonly { categoryId: C; amount: number }[],
+	allowOverspent: boolean
 ): Map<C, CategoryBudget<C, A>> | undefined {
-	const rows = normalRowsById(budget);
-	const waiting = waitingOnCategoryIds(budget);
+	const rows = rowsById(budget, allowOverspent);
+	const waiting = allowOverspent ? undefined : waitingOnCategoryIds(budget);
 	const updatedById = new Map<C, CategoryBudget<C, A>>();
 	for (const { categoryId, amount } of changes) {
-		if (updatedById.has(categoryId) || waiting.has(categoryId)) return undefined;
+		if (updatedById.has(categoryId) || waiting?.has(categoryId) === true) return undefined;
 		const row = rows.get(categoryId);
 		if (row === undefined) return undefined;
-		const next = projectedCategory(row, budget.month, amount);
+		const next = projectedCategory(row, budget.month, amount, allowOverspent);
 		if (next === undefined) return undefined;
 		updatedById.set(categoryId, next);
 	}
@@ -1058,14 +1073,36 @@ function projectUpcomingForBatch<C extends string, G extends string, A extends s
 	return upcoming;
 }
 
+function projectOverspentForBatch<C extends string, G extends string, A extends string>(
+	budget: Budget<C, G, A>,
+	groups: readonly GroupBudget<C, G, A>[],
+	updatedById: ReadonlyMap<C, CategoryBudget<C, A>>,
+	allowOverspent: boolean
+): Budget<C, G, A>['overspent'] {
+	if (!allowOverspent) return budget.overspent.filter((item) => !updatedById.has(item.id));
+	const overspent: Budget<C, G, A>['overspent'] = [];
+	for (const group of groups) {
+		for (const c of group.categories) {
+			if (c.available < 0) overspent.push({ id: c.id, name: c.name, available: c.available });
+		}
+	}
+	const seen = new Set(overspent.map((item) => item.id));
+	for (const item of budget.overspent) {
+		if (!seen.has(item.id) && !updatedById.has(item.id)) overspent.push(item);
+	}
+	return overspent;
+}
+
 export function applyAssignedBatch<C extends string, G extends string, A extends string>(
 	budget: Budget<C, G, A>,
 	month: string,
-	changes: readonly { categoryId: C; amount: number }[]
+	changes: readonly { categoryId: C; amount: number }[],
+	options?: { allowOverspent?: boolean }
 ): Budget<C, G, A> | undefined {
 	if (budget.month !== month || !budget.firstMonth || budget.month < budget.firstMonth) return;
 	if (changes.length === 0) return budget;
-	const updatedById = collectUpdatedRows(budget, changes);
+	const allowOverspent = options?.allowOverspent === true;
+	const updatedById = collectUpdatedRows(budget, changes, allowOverspent);
 	if (updatedById === undefined) return undefined;
 	const projected = projectGroupsForBatch(budget.groups, updatedById);
 	if (projected === undefined) return undefined;
@@ -1080,7 +1117,7 @@ export function applyAssignedBatch<C extends string, G extends string, A extends
 			amount: ready,
 			breakdown: { ...budget.readyToAssign.breakdown, assignedThisMonth }
 		},
-		overspent: budget.overspent.filter((item) => !updatedById.has(item.id)),
+		overspent: projectOverspentForBatch(budget, projected.groups, updatedById, allowOverspent),
 		upcoming: projectUpcomingForBatch(budget.upcoming, updatedById, budget.month)
 	};
 }
@@ -1105,7 +1142,7 @@ export function applyAssignedDelta<C extends string, G extends string, A extends
 	change: BudgetChange<C>
 ): Budget<C, G, A> | undefined {
 	if (view.month !== monthOf(today) || !view.firstMonth || view.month < view.firstMonth) return;
-	const rows = normalRowsById(view);
+	const rows = rowsById(view, false);
 	if (change.kind === 'moveMoney') {
 		const { fromCategoryId, toCategoryId, amount } = change;
 		if (fromCategoryId === toCategoryId || amount <= 0) return undefined;

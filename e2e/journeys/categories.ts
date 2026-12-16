@@ -478,14 +478,14 @@ export const categories = {
 				}
 			);
 			await step(
-				"with a group's ⋯ menu open, a tap on the Transit name only closes it",
+				"with a group's ⋯ menu open, a tap on an uncovered Category name only closes it",
 				async () => {
 					await tap(page, page.getByRole('button', { name: 'Everyday actions' }));
 					await expect(page.getByRole('menu')).toBeVisible();
-					await tap(page, page.getByRole('button', { name: 'Transit', exact: true }));
+					await tap(page, page.getByRole('button', { name: 'Internet', exact: true }));
 					await expect(page.getByRole('menu')).toHaveCount(0);
 					await expect(page.getByRole('dialog')).toHaveCount(0);
-					await expect(rowOf(page, 'Transit')).not.toHaveAttribute('data-state', 'selected');
+					await expect(rowOf(page, 'Internet')).not.toHaveAttribute('data-state', 'selected');
 					await expect(page.getByRole('button', { name: 'Everyday actions' })).toBeFocused();
 					await stopTouching?.();
 				}
