@@ -94,31 +94,52 @@ describe('the agent budget read', () => {
 	}
 
 	test('reports the month in dollars', async () => {
-		const { t, categories, readyToAssignId } = await rentBudget();
+		const { t, owner, accounts, categories, readyToAssignId } = await rentBudget();
+		await owner.mutation(api.budget.setAssigned, {
+			month: '2026-09',
+			categoryId: categories.Rent,
+			amount: 65_000
+		});
+		await owner.mutation(api.transactions.create, {
+			accountId: accounts.Checking,
+			date: '2026-09-05',
+			amount: -10_000,
+			payee: 'Landlord',
+			categoryId: categories.Rent,
+			memo: ''
+		});
 
-		const response = await agentGet(t, '/agent/budget?month=2026-08&today=2026-08-20');
+		const response = await agentGet(t, '/agent/budget?month=2026-09&today=2026-09-20');
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toMatchObject({
-			month: '2026-08',
-			readyToAssign: { id: readyToAssignId, amount: 700, uncategorized: 0 },
+			month: '2026-09',
+			readyToAssign: { id: readyToAssignId, amount: 50, uncategorized: 0 },
 			uncategorizedCount: 0,
 			groups: [
 				{
 					name: 'Bills',
-					assigned: 500,
-					activity: -123.45,
-					available: 376.55,
+					assigned: 650,
+					activity: -100,
+					available: 926.55,
 					categories: [
 						{
 							id: categories.Rent,
 							name: 'Rent',
-							assigned: 500,
-							activity: -123.45,
-							available: 376.55,
+							priorAvailable: 376.55,
+							assigned: 650,
+							activity: -100,
+							available: 926.55,
 							target: {
 								definition: { kind: 'monthly', amount: 600, mode: 'refill' },
-								needed: 100
+								needed: 0
+							},
+							history: {
+								lastMonthAssigned: 500,
+								lastMonthSpent: 123.45,
+								avgAssigned: 500,
+								avgSpent: 123.45,
+								overfunded: 326.55
 							}
 						}
 					]

@@ -3,8 +3,8 @@ import path from 'node:path';
 const API_IMPORT = /(?:^|\/)_generated\/api(?:\.[cm]?[jt]s)?$/;
 
 const keyName = (node, computed) => {
-	if (!computed) return node.type === 'Identifier' ? node.name : undefined;
-	return node.type === 'Literal' ? node.value : undefined;
+	if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+	return !computed && node.type === 'Identifier' ? node.name : undefined;
 };
 
 const propertyName = (node) => keyName(node.property, node.computed);

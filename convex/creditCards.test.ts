@@ -90,7 +90,10 @@ test('purchases, a refund, a Cover, and a card payment give the Payment Category
 
 	expect(
 		await b.owner.mutation(api.budget.cover, { month: '2026-08', categoryId: b.groceries })
-	).toBe(15_000);
+	).toEqual({
+		added: 15_000,
+		applied: [{ categoryId: b.groceries, before: 30_000, after: 45_000 }]
+	});
 	expect(await b.row('Discover')).toMatchObject({ payment: { waitingOn: [] } });
 
 	await b.owner.mutation(api.transactions.create, {
@@ -152,7 +155,10 @@ describe('a Payment Category', () => {
 		});
 
 		const startingDebt = 20_000;
-		expect(assigned).toBe(startingDebt);
+		expect(assigned).toEqual({
+			added: startingDebt,
+			applied: [{ categoryId: discoverPayment, before: 0, after: startingDebt }]
+		});
 		expect(await b.row('Discover')).toMatchObject({
 			assigned: startingDebt,
 			available: 35_000,
@@ -167,7 +173,7 @@ describe('a Payment Category', () => {
 				month: '2026-08',
 				categoryId: discoverPayment
 			})
-		).toBe(0);
+		).toEqual({ added: 0, applied: [] });
 	});
 
 	test('is managed by Budge, so the owner cannot rename, hide, delete, or target it', async () => {

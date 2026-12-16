@@ -1,5 +1,7 @@
 import type { Budget, CategoryBudget } from './budget';
 
+export const MAX_PLAN_CHANGES = 200;
+
 export type AutoAssignMode =
 	| 'underfunded'
 	| 'coverOverspent'
@@ -26,6 +28,7 @@ export interface AutoAssignPlan<C extends string = string> {
 	nextReadyToAssign: number;
 	affectedCount: number;
 	createsOverspendingCount: number;
+	exceedsLimit: boolean;
 }
 
 export type RecoveryDonorTier = 'surplus' | 'untargeted' | 'funded' | 'upcoming';
@@ -46,6 +49,7 @@ export interface RecoveryPlan<C extends string = string> {
 	autoChanges: PlannedCategoryChange<C>[];
 	coveredAmount: number;
 	remainingDeficit: number;
+	exceedsLimit: boolean;
 }
 
 type TargetAssigner = <C extends string, A extends string>(
@@ -131,7 +135,8 @@ export function planAutoAssign<C extends string, G extends string, A extends str
 		totalDelta,
 		nextReadyToAssign: budget.readyToAssign.amount - totalDelta,
 		affectedCount: changes.length,
-		createsOverspendingCount
+		createsOverspendingCount,
+		exceedsLimit: changes.length > MAX_PLAN_CHANGES
 	};
 }
 
@@ -249,6 +254,7 @@ export function planRecoverReadyToAssign<C extends string, G extends string, A e
 		donors,
 		autoChanges,
 		coveredAmount: deficit - remaining,
-		remainingDeficit: remaining
+		remainingDeficit: remaining,
+		exceedsLimit: autoChanges.length > MAX_PLAN_CHANGES
 	};
 }

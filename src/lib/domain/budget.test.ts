@@ -1129,24 +1129,62 @@ describe('assignment projections', () => {
 		expect(applyAssignedDelta(cash, '2026-11-01', move)).toBeUndefined();
 	});
 
-	test('projects setAside monthly targets whose due day already passed and falls back for next-month refill', () => {
-		const setAside: Target = { kind: 'monthly', mode: 'setAside', dueDay: 1, amount: 500 };
-		const setAsideInput = budget({
+	test('declines projections for next-month monthly targets (both setAside and refill) while projecting same-month targets', () => {
+		const sameMonthSetAside: Target = {
+			kind: 'monthly',
+			mode: 'setAside',
+			dueDay: 20,
+			amount: 500
+		};
+		const sameMonthInput = budget({
 			monthlyTotals: [income],
 			categories: budget().categories.map((c) =>
-				c.id === 'groceries' ? { ...c, target: setAside } : c
+				c.id === 'groceries' ? { ...c, target: sameMonthSetAside } : c
 			)
 		});
-		const setAsideView = computeBudget(setAsideInput);
-		expect(setAsideView.upcoming[0]?.dueDate).toBe('2026-11-01');
+		const sameMonthView = computeBudget(sameMonthInput);
+		expect(sameMonthView.upcoming[0]?.dueDate).toBe('2026-10-20');
 		expect(
-			applyAssignedDelta(setAsideView, today, { kind: 'assignNeeded', categoryId: 'groceries' })
+			applyAssignedDelta(sameMonthView, today, { kind: 'assignNeeded', categoryId: 'groceries' })
 		).toEqual(
 			computeBudget({
-				...setAsideInput,
+				...sameMonthInput,
 				assignments: [{ month, categoryId: 'groceries', amount: 500 }]
 			})
 		);
+
+		const setAside: Target = { kind: 'monthly', mode: 'setAside', dueDay: 1, amount: 500 };
+		const nextMonthSetAsideView = computeBudget(
+			budget({
+				monthlyTotals: [
+					income,
+					{ month: '2026-11', accountId: 'checking', bucket: 'groceries', amount: -600, count: 1 }
+				],
+				assignments: [
+					{ month: '2026-10', categoryId: 'groceries', amount: 100 },
+					{ month: '2026-11', categoryId: 'groceries', amount: 500 }
+				],
+				categories: budget().categories.map((c) =>
+					c.id === 'groceries' ? { ...c, target: setAside } : c
+				)
+			})
+		);
+		expect(nextMonthSetAsideView.upcoming[0]).toMatchObject({
+			dueDate: '2026-11-01',
+			funded: true
+		});
+		expect(
+			applyAssignedDelta(nextMonthSetAsideView, today, {
+				kind: 'setAssigned',
+				categoryId: 'groceries',
+				amount: 0
+			})
+		).toBeUndefined();
+		expect(
+			applyAssignedBatch(nextMonthSetAsideView, today, [{ categoryId: 'groceries', amount: 0 }], {
+				allowOverspent: true
+			})
+		).toBeUndefined();
 
 		const refill: Target = { kind: 'monthly', mode: 'refill', dueDay: 1, amount: 500 };
 		const refillView = computeBudget(
@@ -1349,6 +1387,68 @@ describe('assignment projections', () => {
 				amount: 2_000
 			})
 		).toBeUndefined();
+	});
+
+	test('recomputes payment category target progress and declines reductions exposing prior-month card spend', () => {
+		const cardTarget: Target = { kind: 'monthly', mode: 'setAside', amount: 200 };
+		const baseCardInput = withCard({
+			monthlyTotals: [
+				income,
+				{ month, accountId: 'discover', bucket: 'discoverPayment', amount: -100, count: 1 }
+			]
+		});
+		const targetedCardInput = {
+			...baseCardInput,
+			categories: baseCardInput.categories.map((c) =>
+				c.id === 'discoverPayment' ? { ...c, target: cardTarget } : c
+			)
+		};
+		const targetedCardView = computeBudget(targetedCardInput);
+		expect(
+			applyAssignedBatch(
+				targetedCardView,
+				today,
+				[{ categoryId: 'discoverPayment', amount: 200 }],
+				{
+					allowOverspent: true
+				}
+			)
+		).toEqual(
+			computeBudget({
+				...targetedCardInput,
+				assignments: [{ month, categoryId: 'discoverPayment', amount: 200 }]
+			})
+		);
+
+		const priorCardInput = withCard({
+			monthlyTotals: [
+				income,
+				{ month: '2026-09', accountId: 'discover', bucket: 'groceries', amount: -100, count: 1 }
+			],
+			assignments: [{ month, categoryId: 'groceries', amount: 100 }]
+		});
+		const priorCardView = computeBudget(priorCardInput);
+		expect(category(priorCardView, 'Groceries')).toMatchObject({ activity: 0, available: 0 });
+		expect(category(priorCardView, 'Discover').payment?.waitingOn).toEqual([]);
+		expect(
+			applyAssignedBatch(priorCardView, today, [{ categoryId: 'groceries', amount: 0 }], {
+				allowOverspent: true
+			})
+		).toBeUndefined();
+
+		const cashOnlyInput = budget({
+			monthlyTotals: [
+				income,
+				{ month: '2026-09', accountId: 'checking', bucket: 'groceries', amount: -100, count: 1 }
+			],
+			assignments: [{ month, categoryId: 'groceries', amount: 100 }]
+		});
+		const cashOnlyView = computeBudget(cashOnlyInput);
+		expect(
+			applyAssignedBatch(cashOnlyView, today, [{ categoryId: 'groceries', amount: 0 }], {
+				allowOverspent: true
+			})
+		).toEqual(computeBudget({ ...cashOnlyInput, assignments: [] }));
 	});
 });
 

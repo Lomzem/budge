@@ -138,8 +138,8 @@ export async function updateAssigned(
 	month: string,
 	categoryId: Id<'categories'>,
 	change: (assigned: number) => number
-) {
-	await writeAssigned(ctx, month, categoryId, (assigned) => requireCents(change(assigned)));
+): Promise<{ before: number; after: number }> {
+	return await writeAssigned(ctx, month, categoryId, (assigned) => requireCents(change(assigned)));
 }
 
 export async function addAssigned(

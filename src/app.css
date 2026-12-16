@@ -30,7 +30,7 @@
 	/* Status text: 4.5:1 or more on every surface, always beside words that say the same. */
 	--funded: #15803d;
 	--funded-tint: #edf9f1;
-	--warning: #a16207;
+	--warning: #8a5a06;
 	--warning-tint: #fef8ec;
 	--border: #e5e7eb;
 	/* Control boundaries need 3:1 contrast (WCAG 1.4.11). */
@@ -39,7 +39,7 @@
 	--chart-1: #1d4ed8;
 	--chart-2: #525a69;
 	--chart-3: #15803d;
-	--chart-4: #a16207;
+	--chart-4: #8a5a06;
 	--chart-5: #c81e1e;
 	--radius: 0.375rem;
 	--sidebar: #f7f8fa;

@@ -1,6 +1,7 @@
 import { v } from 'convex/values';
 
 import { computeBudget } from '../src/lib/domain/budget';
+import { MAX_PLAN_CHANGES } from '../src/lib/domain/budgetPlan';
 import { isIsoDate, isIsoMonth } from '../src/lib/domain/dates';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx } from './_generated/server';
@@ -18,7 +19,7 @@ import {
 	updateAssigned,
 	writeAssigned
 } from './lib/budget';
-import { requireCents, requireTodaySomewhere } from './lib/input';
+import { requireCents, requireSafeCents, requireTodaySomewhere } from './lib/input';
 import { requireIsoDate } from './lib/settings';
 import { requireOwner } from './lib/owner';
 import { publicError } from './lib/publicError';
@@ -119,16 +120,31 @@ function serverToday() {
 	return new Date().toISOString().slice(0, 10);
 }
 
+const appliedAssignment = v.object({
+	categoryId: v.id('categories'),
+	before: v.number(),
+	after: v.number()
+});
+
+const appliedResult = v.object({
+	applied: v.array(appliedAssignment)
+});
+
+const addedAppliedResult = v.object({
+	added: v.number(),
+	applied: v.array(appliedAssignment)
+});
+
 export const setAssigned = mutation({
 	args: { month: v.string(), categoryId: v.id('categories'), amount: v.number() },
-	returns: v.null(),
+	returns: appliedResult,
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
 		const amount = requireCents(args.amount);
 		await requireBudgetMonth(ctx, args.month);
 		await requireAssignable(ctx, args.categoryId);
-		await updateAssigned(ctx, args.month, args.categoryId, () => amount);
-		return null;
+		const result = await updateAssigned(ctx, args.month, args.categoryId, () => amount);
+		return { applied: [{ categoryId: args.categoryId, ...result }] };
 	}
 });
 
@@ -139,7 +155,7 @@ export const moveMoney = mutation({
 		toCategoryId: v.id('categories'),
 		amount: v.number()
 	},
-	returns: v.null(),
+	returns: appliedResult,
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
 		const amount = requireCents(args.amount);
@@ -150,15 +166,30 @@ export const moveMoney = mutation({
 		await requireBudgetMonth(ctx, args.month);
 		await requireAssignable(ctx, args.fromCategoryId);
 		await requireAssignable(ctx, args.toCategoryId);
-		await updateAssigned(ctx, args.month, args.fromCategoryId, (assigned) => assigned - amount);
-		await updateAssigned(ctx, args.month, args.toCategoryId, (assigned) => assigned + amount);
-		return null;
+		const from = await updateAssigned(
+			ctx,
+			args.month,
+			args.fromCategoryId,
+			(assigned) => assigned - amount
+		);
+		const to = await updateAssigned(
+			ctx,
+			args.month,
+			args.toCategoryId,
+			(assigned) => assigned + amount
+		);
+		return {
+			applied: [
+				{ categoryId: args.fromCategoryId, ...from },
+				{ categoryId: args.toCategoryId, ...to }
+			]
+		};
 	}
 });
 
 export const cover = mutation({
 	args: { month: v.string(), categoryId: v.id('categories') },
-	returns: v.number(),
+	returns: addedAppliedResult,
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
 		await requireBudgetMonth(ctx, args.month);
@@ -167,24 +198,36 @@ export const cover = mutation({
 			await readCategoryBudget(ctx, { ...args, today: serverToday() })
 		);
 		if (shortfall > 0) {
-			await updateAssigned(ctx, args.month, args.categoryId, (assigned) => assigned + shortfall);
+			const result = await updateAssigned(
+				ctx,
+				args.month,
+				args.categoryId,
+				(assigned) => assigned + shortfall
+			);
+			return { added: shortfall, applied: [{ categoryId: args.categoryId, ...result }] };
 		}
-		return shortfall;
+		return { added: 0, applied: [] };
 	}
 });
 
 export const assignNeeded = mutation({
 	args: { month: v.string(), categoryId: v.id('categories') },
-	returns: v.number(),
+	returns: addedAppliedResult,
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
 		await requireBudgetMonth(ctx, args.month);
 		await requireAssignable(ctx, args.categoryId);
 		const needed = shortfallOf(await readCategoryBudget(ctx, { ...args, today: serverToday() }));
 		if (needed > 0) {
-			await updateAssigned(ctx, args.month, args.categoryId, (assigned) => assigned + needed);
+			const result = await updateAssigned(
+				ctx,
+				args.month,
+				args.categoryId,
+				(assigned) => assigned + needed
+			);
+			return { added: needed, applied: [{ categoryId: args.categoryId, ...result }] };
 		}
-		return needed;
+		return { added: 0, applied: [] };
 	}
 });
 
@@ -198,7 +241,7 @@ export const fundTargets = mutation({
 			v.array(v.object({ categoryId: v.id('categories'), needed: v.number() }))
 		)
 	},
-	returns: v.number(),
+	returns: addedAppliedResult,
 	handler: async (
 		ctx,
 		{ month, groupId, today = serverToday(), expectedTotalCents, expectedTargets }
@@ -231,7 +274,7 @@ export const fundTargets = mutation({
 		) {
 			throw publicError('INVALID_INPUT', 'Targets changed. Review the group and try again.');
 		}
-		if (total === 0) return 0;
+		if (total === 0) return { added: 0, applied: [] };
 		const plan = planFunding(
 			inputs,
 			targets.map(({ categoryId, assigned, needed }) => ({
@@ -240,14 +283,14 @@ export const fundTargets = mutation({
 				amount: assigned + needed
 			}))
 		);
+		const applied: { categoryId: Id<'categories'>; before: number; after: number }[] = [];
 		for (const [categoryId, amount] of plan.changedAssigned) {
-			await updateAssigned(ctx, month, categoryId, () => amount);
+			const result = await updateAssigned(ctx, month, categoryId, () => amount);
+			applied.push({ categoryId, ...result });
 		}
-		return total;
+		return { added: total, applied };
 	}
 });
-
-const MAX_PLAN_CHANGES = 200;
 
 async function readExistingAssignments(
 	ctx: MutationCtx,
@@ -319,18 +362,28 @@ function validateExpectedAvailable(
 			throw publicError('INVALID_INPUT', 'Each expected Category may appear only once.');
 		}
 		seen.add(categoryId);
-		return { categoryId, available: requireCents(available) };
+		return { categoryId, available: requireSafeCents(available) };
 	});
 }
 
-async function requireMatchingAvailable(
+async function requireMatchingBudgetState(
 	ctx: MutationCtx,
 	month: string,
 	today: string,
-	expectedAvailable: readonly { categoryId: Id<'categories'>; available: number }[]
+	expectedAvailable: readonly { categoryId: Id<'categories'>; available: number }[] | undefined,
+	expectedReadyToAssign: number | undefined
 ) {
 	const budget = await readBudget(ctx, month, today);
-	for (const item of expectedAvailable) {
+	if (
+		expectedReadyToAssign !== undefined &&
+		budget.readyToAssign.amount !== expectedReadyToAssign
+	) {
+		throw publicError(
+			'INVALID_INPUT',
+			'Budget changed since this action was prepared. Refresh and try again.'
+		);
+	}
+	for (const item of expectedAvailable ?? []) {
 		if (categoryIn(budget, item.categoryId)?.available !== item.available) {
 			throw publicError(
 				'INVALID_INPUT',
@@ -348,17 +401,12 @@ export const applyPlan = mutation({
 		expectedAvailable: v.optional(
 			v.array(v.object({ categoryId: v.id('categories'), available: v.number() }))
 		),
+		expectedReadyToAssign: v.optional(v.number()),
 		today: v.optional(v.string())
 	},
 	returns: v.object({
 		month: v.string(),
-		applied: v.array(
-			v.object({
-				categoryId: v.id('categories'),
-				before: v.number(),
-				after: v.number()
-			})
-		)
+		applied: v.array(appliedAssignment)
 	}),
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
@@ -371,6 +419,10 @@ export const applyPlan = mutation({
 		const changes = validatePlanChanges(args.changes);
 		const expected = validateExpectedAssignments(args.expected, changes);
 		const expectedAvailable = validateExpectedAvailable(args.expectedAvailable);
+		const expectedReadyToAssign =
+			args.expectedReadyToAssign === undefined
+				? undefined
+				: requireSafeCents(args.expectedReadyToAssign);
 		const categoryIds = changes.map(({ categoryId }) => categoryId);
 		await Promise.all(categoryIds.map((categoryId) => requireAssignable(ctx, categoryId)));
 		const existing = await readExistingAssignments(ctx, args.month, categoryIds);
@@ -379,8 +431,14 @@ export const applyPlan = mutation({
 				throw publicError('INVALID_INPUT', 'Assigned amounts changed. Review and try again.');
 			}
 		}
-		if (expectedAvailable !== undefined) {
-			await requireMatchingAvailable(ctx, args.month, today, expectedAvailable);
+		if (expectedAvailable !== undefined || expectedReadyToAssign !== undefined) {
+			await requireMatchingBudgetState(
+				ctx,
+				args.month,
+				today,
+				expectedAvailable,
+				expectedReadyToAssign
+			);
 		}
 		const applied: { categoryId: Id<'categories'>; before: number; after: number }[] = [];
 		for (const { categoryId, amount } of changes) {

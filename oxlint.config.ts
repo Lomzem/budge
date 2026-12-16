@@ -1,4 +1,5 @@
 import { defineConfig } from 'oxlint';
+import { BUDGET_MUTATION_OWNER } from './scripts/lint/policy.ts';
 import typed from './scripts/lint/typed-rules.json' with { type: 'json' };
 const sharedOwners = [
 	'convex/migrations.ts',
@@ -337,13 +338,7 @@ export default defineConfig({
 			rules: {
 				'local/banned-copy': 'error',
 				'local/no-ui-prose': 'error',
-				'local/budget-mutation-owner': [
-					'error',
-					{
-						owner: 'src/lib/budget.svelte.ts',
-						allowQueries: ['month']
-					}
-				]
+				'local/budget-mutation-owner': ['error', BUDGET_MUTATION_OWNER]
 			}
 		},
 		{ files: ['src/lib/domain/**'], rules: { 'local/domain': 'error' } },

@@ -1157,9 +1157,9 @@
 		if (
 			event.repeat ||
 			event.defaultPrevented ||
+			!event.altKey ||
 			event.metaKey ||
 			event.ctrlKey ||
-			event.altKey ||
 			event.shiftKey ||
 			event.isComposing
 		)
@@ -1178,20 +1178,7 @@
 		);
 	}
 
-	function handleRegisterKeydown(event: KeyboardEvent) {
-		if (shortcutBlocked(event)) return;
-		if (event.key === 'n') {
-			event.preventDefault();
-			add();
-			return;
-		}
-		if (event.key !== 'a') return;
-		if (selecting) {
-			if (selectedUnapproved.length === 0 || approveAllBlocked) return;
-			event.preventDefault();
-			void approveEvery();
-			return;
-		}
+	function approveFocusedRow(event: KeyboardEvent) {
 		const focusedRowId = document.activeElement
 			?.closest('[data-tx-id]')
 			?.getAttribute('data-tx-id');
@@ -1203,6 +1190,25 @@
 		event.preventDefault();
 		const payee = focusedRow.payeeName ?? (focusedRow.transfer ? 'Transfer' : 'No Payee');
 		void approveRow(focusedRow, payee);
+	}
+
+	function handleRegisterKeydown(event: KeyboardEvent) {
+		if (shortcutBlocked(event)) return;
+		const key = event.key.toLowerCase();
+		if (event.code === 'KeyN' || key === 'n') {
+			if (accountFilterPending) return;
+			event.preventDefault();
+			add();
+			return;
+		}
+		if (event.code !== 'KeyA' && key !== 'a') return;
+		if (selecting) {
+			if (selectedUnapproved.length === 0 || approveAllBlocked) return;
+			event.preventDefault();
+			void approveEvery();
+			return;
+		}
+		approveFocusedRow(event);
 	}
 </script>
 
@@ -1582,7 +1588,7 @@
 		<Button
 			bind:ref={addButton}
 			disabled={accountFilterPending}
-			aria-keyshortcuts="n"
+			aria-keyshortcuts="Alt+N"
 			onclick={add}
 			size={compactActions.current ? 'icon-lg' : 'default'}
 		>
@@ -1685,6 +1691,7 @@
 						variant="outline"
 						size={compactActions.current ? 'sm' : 'default'}
 						aria-disabled={approveAllBlocked}
+						aria-keyshortcuts={selecting && selectedUnapproved.length > 0 ? 'Alt+A' : undefined}
 						{...bulkPress}
 						onclick={approveEvery}
 					>

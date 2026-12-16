@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'vitest';
 
 import { computeBudget, type BudgetInput, type Target } from './budget';
-import { planAutoAssign, planNeedsConfirmation, planRecoverReadyToAssign } from './budgetPlan';
+import {
+	MAX_PLAN_CHANGES,
+	planAutoAssign,
+	planNeedsConfirmation,
+	planRecoverReadyToAssign
+} from './budgetPlan';
 
 type CategoryId = 'groceries' | 'rent' | 'fun' | 'secret' | 'readyToAssign' | 'cardPayment';
 type GroupId = 'system' | 'cards' | 'everyday';
@@ -249,7 +254,8 @@ describe('planAutoAssign', () => {
 		const base = {
 			mode: 'underfunded' as const,
 			changes: [],
-			affectedCount: 1
+			affectedCount: 1,
+			exceedsLimit: false
 		};
 		expect(
 			planNeedsConfirmation({
@@ -410,5 +416,57 @@ describe('planRecoverReadyToAssign', () => {
 		]);
 		expect(reachesUpcoming.coveredAmount).toBe(60_000);
 		expect(reachesUpcoming.remainingDeficit).toBe(0);
+	});
+
+	test('flags whole-budget and recovery plans over MAX_PLAN_CHANGES without truncating them', () => {
+		const count = MAX_PLAN_CHANGES + 1;
+		const ids = Array.from({ length: count }, (_, i) => `cat_${String(i)}`);
+		const baseInput: BudgetInput<string, 'sys' | 'main', 'checking'> = {
+			month: '2026-10',
+			today: '2026-10-15',
+			cutoverDate: '2026-08-01',
+			groups: [
+				{ id: 'sys', name: 'Ready to Assign', position: -1, kind: 'readyToAssign' },
+				{ id: 'main', name: 'Main', position: 0, kind: 'normal' }
+			],
+			categories: [
+				{ id: 'rta', groupId: 'sys', name: 'Ready to Assign', position: 0, kind: 'readyToAssign' },
+				...ids.map((id, position) => ({
+					id,
+					groupId: 'main' as const,
+					name: `Cat ${String(position)}`,
+					position,
+					kind: 'normal' as const,
+					target: { kind: 'monthly' as const, mode: 'setAside' as const, amount: 1 }
+				}))
+			],
+			assignments: [],
+			monthlyTotals: [
+				{ month: '2026-10', accountId: 'checking', bucket: 'rta', amount: count, count: 1 }
+			],
+			transactionsAfterToday: []
+		};
+		const underfunded = planAutoAssign(computeBudget(baseInput), 'underfunded');
+		expect(underfunded.changes).toHaveLength(count);
+		expect(underfunded.exceedsLimit).toBe(true);
+
+		const scoped = planAutoAssign(
+			computeBudget(baseInput),
+			'underfunded',
+			ids.slice(0, MAX_PLAN_CHANGES)
+		);
+		expect(scoped.changes).toHaveLength(MAX_PLAN_CHANGES);
+		expect(scoped.exceedsLimit).toBe(false);
+
+		const overassignedBudget = computeBudget({
+			...baseInput,
+			assignments: ids.map((categoryId) => ({ month: '2026-10', categoryId, amount: 2 })),
+			monthlyTotals: [
+				{ month: '2026-10', accountId: 'checking', bucket: 'rta', amount: count, count: 1 }
+			]
+		});
+		const recovery = planRecoverReadyToAssign(overassignedBudget);
+		expect(recovery.autoChanges).toHaveLength(count);
+		expect(recovery.exceedsLimit).toBe(true);
 	});
 });

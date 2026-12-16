@@ -191,6 +191,12 @@ cases.push(
 	],
 	[
 		'budget-mutation-owner',
+		'src/lib/quoted-destructure-budget.ts',
+		"const { 'month': query } = api.budget; const { 'budget': b } = api; b.setAssigned; const { [dynamicKey]: fn } = api.budget;",
+		2
+	],
+	[
+		'budget-mutation-owner',
 		'src/lib/budget.svelte.ts',
 		'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);const move=useMutation(api.budget.moveMoney);const cover=useMutation(api.budget.cover);const need=useMutation(api.budget.assignNeeded);const fund=useMutation(api.budget.fundTargets);',
 		0
@@ -286,6 +292,7 @@ test('the Svelte command reports template expression offenses at their source li
 			`<script lang="ts">
 import * as E from "effect/Effect";
 import { orDie as fatal } from "effect/Effect";
+import { api as convexApi } from "$convex/_generated/api";
 const Fx = E;
 </script>
 <button onclick={() => { throw Error("failed"); }}>Save</button>
@@ -301,20 +308,29 @@ const Fx = E;
 <h2>Budget</h2><p class="text-muted-foreground">Your monthly spending at a glance</p>
 <p>Choose an account to start.</p>
 <h2>Budget</h2><p class="text-muted-foreground">Net balance {total}</p>
-<p>Choose at most {limit} accounts.</p>`
+<p>Choose at most {limit} accounts.</p>
+<Child mutation={api.budget.setAssigned} />
+<Child mutation={convexApi.budget.applyPlan} />
+<Child query={api.budget.month} />`
 		);
 		const result = spawnSync('bun', ['scripts/lint/svelte-lint.ts', file], { encoding: 'utf8' });
 		expect(result.status, result.stderr).toBe(1);
 		const lines = result.stderr.trim().split('\n');
-		expect(lines).toHaveLength(8);
-		expect(lines[0]).toMatch(/Handlers\.svelte:6:26 local\/result-errors /);
-		expect(lines[1]).toMatch(/Handlers\.svelte:7:26 local\/no-effect-defects /);
-		expect(lines[2]).toMatch(/Handlers\.svelte:8:27 typescript\/no-explicit-any /);
-		expect(lines[3]).toMatch(/Handlers\.svelte:9:\d+ local\/no-effect-defects /);
-		expect(lines[4]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
-		expect(lines[5]).toMatch(/Handlers\.svelte:14:10 no-nested-ternary /);
-		expect(lines[6]).toMatch(/Handlers\.svelte:16:16 local\/no-ui-prose /);
-		expect(lines[7]).toMatch(/Handlers\.svelte:17:1 local\/no-ui-prose /);
+		expect(lines).toHaveLength(10);
+		expect(lines[0]).toMatch(/Handlers\.svelte:7:26 local\/result-errors /);
+		expect(lines[1]).toMatch(/Handlers\.svelte:8:26 local\/no-effect-defects /);
+		expect(lines[2]).toMatch(/Handlers\.svelte:9:27 typescript\/no-explicit-any /);
+		expect(lines[3]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
+		expect(lines[4]).toMatch(/Handlers\.svelte:11:\d+ local\/no-effect-defects /);
+		expect(lines[5]).toMatch(/Handlers\.svelte:15:10 no-nested-ternary /);
+		expect(lines[6]).toMatch(
+			/Handlers\.svelte:21:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.setAssigned/
+		);
+		expect(lines[7]).toMatch(
+			/Handlers\.svelte:22:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.applyPlan/
+		);
+		expect(lines[8]).toMatch(/Handlers\.svelte:17:16 local\/no-ui-prose /);
+		expect(lines[9]).toMatch(/Handlers\.svelte:18:1 local\/no-ui-prose /);
 	} finally {
 		rmSync(folder, { recursive: true, force: true });
 	}

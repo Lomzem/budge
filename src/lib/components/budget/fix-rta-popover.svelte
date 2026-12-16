@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import {
+		MAX_PLAN_CHANGES,
 		planAutoAssign,
 		planNeedsConfirmation,
 		planRecoverReadyToAssign
@@ -31,6 +33,7 @@
 	} = $props();
 
 	const budget = getBudgetMonth();
+	let popoverContent = $state<HTMLElement | null>(null);
 	let error = $state('');
 	let confirming = $state<PlanSnapshot | null>(null);
 	const deficit = $derived(Math.max(0, -view.readyToAssign.amount));
@@ -46,8 +49,43 @@
 		confirming = null;
 	});
 
+	$effect(() => {
+		return () => {
+			if (!open) return;
+			open = false;
+			queueMicrotask(() => {
+				const active = document.activeElement;
+				if (active === null || active === document.body || !active.isConnected) {
+					(firstVisible(['[data-fix-rta-action]']) ?? mainRegion())?.focus();
+				}
+			});
+		};
+	});
+
+	async function restorePopoverFocus(removedIndex: number) {
+		await tick();
+		if (!open || popoverContent === null || !popoverContent.isConnected) return;
+		const active = document.activeElement;
+		if (active instanceof HTMLElement && popoverContent.contains(active)) return;
+		const takes = [
+			...popoverContent.querySelectorAll<HTMLButtonElement>('[data-donor-take]:not([disabled])')
+		];
+		const next = takes[Math.min(removedIndex, takes.length - 1)] ?? takes[0];
+		(
+			next ??
+			popoverContent.querySelector<HTMLElement>('button:not([disabled]), a[href]') ??
+			popoverContent
+		).focus();
+	}
+
 	async function coverFromFunded() {
-		if (disabled || recovery.autoChanges.length === 0 || budget.applyingPlan) return;
+		if (
+			disabled ||
+			recovery.autoChanges.length === 0 ||
+			recovery.exceedsLimit ||
+			budget.applyingPlan
+		)
+			return;
 		error = '';
 		const remaining = recovery.remainingDeficit;
 		const availableById = new Map(
@@ -66,7 +104,8 @@
 					categoryId,
 					assigned: before
 				})),
-				expectedAvailable
+				expectedAvailable,
+				expectedReadyToAssign: view.readyToAssign.amount
 			}
 		);
 		if (ok) {
@@ -76,7 +115,11 @@
 		}
 	}
 
-	async function takeFromDonor(categoryId: BudgetView['hidden'][number]['id'], take: number) {
+	async function takeFromDonor(
+		categoryId: BudgetView['hidden'][number]['id'],
+		take: number,
+		donorIndex: number
+	) {
 		if (
 			disabled ||
 			take <= 0 ||
@@ -86,16 +129,19 @@
 			return;
 		error = '';
 		const remaining = deficit - take;
-		const ok = await budget.moveToReadyToAssign(categoryId, take);
+		const ok = await budget.moveToReadyToAssign(categoryId, take, {
+			expectedReadyToAssign: view.readyToAssign.amount
+		});
 		if (ok) {
 			if (remaining <= 0) open = false;
+			else void restorePopoverFocus(donorIndex);
 		} else {
 			error = budget.actionError || "Couldn't move money.";
 		}
 	}
 
 	async function resetAssigned() {
-		if (disabled || !canReset || budget.applyingPlan) return;
+		if (disabled || !canReset || resetPlan.exceedsLimit || budget.applyingPlan) return;
 		error = '';
 		const snapshot = snapshotPlan(view, 'Reset assigned to $0', resetPlan, true);
 		if (planNeedsConfirmation(resetPlan)) {
@@ -133,7 +179,16 @@
 			</button>
 		{/snippet}
 	</Popover.Trigger>
-	<Popover.Content align="start">
+	<Popover.Content
+		bind:ref={popoverContent}
+		align="start"
+		onCloseAutoFocus={(event: Event) => {
+			if (firstVisible(['[data-fix-rta-action]']) === undefined) {
+				event.preventDefault();
+				mainRegion()?.focus();
+			}
+		}}
+	>
 		<div class="flex flex-col gap-3 p-3">
 			<div class="flex items-baseline justify-between gap-2">
 				<p class="font-semibold text-destructive">Overassigned {formatCents(deficit)}</p>
@@ -142,22 +197,26 @@
 				<div class="flex flex-col gap-1.5">
 					<Button
 						size="wrap"
-						disabled={disabled || budget.applyingPlan}
+						disabled={disabled || recovery.exceedsLimit || budget.applyingPlan}
 						onclick={() => void coverFromFunded()}
 					>
 						Cover from funded categories
 					</Button>
-					<ul class="flex flex-col gap-0.5 text-xs text-muted-foreground tabular-nums">
-						{#each previewChanges as change (change.categoryId)}
-							<li class="flex justify-between gap-2">
-								<span class="min-w-0 truncate">{change.name}</span>
-								<span class="shrink-0">{formatCents(change.delta)}</span>
-							</li>
-						{/each}
-						{#if extraChanges > 0}
-							<li>+{extraChanges} more</li>
-						{/if}
-					</ul>
+					{#if recovery.exceedsLimit}
+						<p class="text-xs text-muted-foreground">Over {MAX_PLAN_CHANGES} categories</p>
+					{:else}
+						<ul class="flex flex-col gap-0.5 text-xs text-muted-foreground tabular-nums">
+							{#each previewChanges as change (change.categoryId)}
+								<li class="flex justify-between gap-2">
+									<span class="min-w-0 truncate">{change.name}</span>
+									<span class="shrink-0">{formatCents(change.delta)}</span>
+								</li>
+							{/each}
+							{#if extraChanges > 0}
+								<li>+{extraChanges} more</li>
+							{/if}
+						</ul>
+					{/if}
 				</div>
 			{/if}
 			{#if recovery.donors.length > 0}
@@ -165,7 +224,7 @@
 					<div class="flex max-h-56 flex-col">
 						<ScrollArea>
 							<ul class="flex flex-col gap-2 pr-2 pb-2">
-								{#each recovery.donors as donor (donor.categoryId)}
+								{#each recovery.donors as donor, donorIndex (donor.categoryId)}
 									<li class="flex items-center justify-between gap-2 py-0.5 text-sm">
 										<div class="min-w-0 flex-1">
 											<p class="truncate font-medium">{donor.name}</p>
@@ -176,11 +235,15 @@
 										<Button
 											variant="outline"
 											size="xs"
+											data-donor-take
+											aria-label="Take {formatCents(
+												donor.take
+											)} from {donor.name} for Ready to Assign"
 											disabled={disabled ||
 												budget.applyingPlan ||
 												budget.hasPendingBudgetMutation(budget.month, donor.categoryId) ||
 												donor.take <= 0}
-											onclick={() => void takeFromDonor(donor.categoryId, donor.take)}
+											onclick={() => void takeFromDonor(donor.categoryId, donor.take, donorIndex)}
 										>
 											Take {formatCents(donor.take)}
 										</Button>
@@ -222,15 +285,18 @@
 				{/if}
 			{/if}
 			{#if canReset}
-				<div class="border-t pt-2">
+				<div class="flex flex-col gap-1 border-t pt-2">
 					<Button
 						variant="ghost"
 						size="sm"
-						disabled={disabled || budget.applyingPlan}
+						disabled={disabled || resetPlan.exceedsLimit || budget.applyingPlan}
 						onclick={() => void resetAssigned()}
 					>
 						Reset assigned to $0
 					</Button>
+					{#if resetPlan.exceedsLimit}
+						<p class="text-xs text-muted-foreground">Over {MAX_PLAN_CHANGES} categories</p>
+					{/if}
 				</div>
 			{/if}
 			{#if error}

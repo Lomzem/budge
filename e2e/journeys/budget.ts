@@ -1359,6 +1359,9 @@ export const budget = {
 						.click();
 					await plan.held;
 					await expect.poll(readyToAssign).toBe(0);
+					await expect
+						.poll(() => page.evaluate(() => document.activeElement?.id ?? ''))
+						.toBe('main');
 					plan.release();
 					await reloadOnceSaved(page);
 					await expect.poll(readyToAssign).toBe(0);

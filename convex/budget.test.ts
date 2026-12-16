@@ -181,13 +181,19 @@ describe('moving money', () => {
 		await b.spend('2026-10-03', -35_000, b.groceries);
 		const before = await b.view('2026-10');
 
-		await b.owner.mutation(api.budget.moveMoney, {
+		const moved = await b.owner.mutation(api.budget.moveMoney, {
 			month: '2026-10',
 			fromCategoryId: b.groceries,
 			toCategoryId: b.rent,
 			amount: 10_000
 		});
 
+		expect(moved).toEqual({
+			applied: [
+				{ categoryId: b.groceries, before: 40_000, after: 30_000 },
+				{ categoryId: b.rent, before: 0, after: 10_000 }
+			]
+		});
 		const after = await b.view('2026-10');
 		expect(after.readyToAssign).toEqual(before.readyToAssign);
 		expect(after.groups[0]?.categories).toMatchObject([
@@ -239,7 +245,10 @@ describe('Cover', () => {
 		});
 
 		const after = await b.view('2026-10');
-		expect(covered).toBe(17_000);
+		expect(covered).toEqual({
+			added: 17_000,
+			applied: [{ categoryId: b.groceries, before: 5_000, after: 22_000 }]
+		});
 		expect(after.groups[0]?.categories[0]).toMatchObject({
 			name: 'Groceries',
 			assigned: 22_000,
@@ -257,7 +266,7 @@ describe('Cover', () => {
 
 		expect(
 			await b.owner.mutation(api.budget.cover, { month: '2026-10', categoryId: b.groceries })
-		).toBe(0);
+		).toEqual({ added: 0, applied: [] });
 		expect(await b.view('2026-10')).toEqual(before);
 	});
 
@@ -321,8 +330,17 @@ describe('Targets', () => {
 			{ assigned: 10_000 },
 			{ assigned: 0 }
 		]);
-		expect(await fund(140_000, [rent, groceries])).toBe(140_000);
-		expect(await b.owner.mutation(api.budget.fundTargets, { month, groupId: b.everyday })).toBe(0);
+		expect(await fund(140_000, [rent, groceries])).toEqual({
+			added: 140_000,
+			applied: [
+				{ categoryId: b.groceries, before: 10_000, after: 50_000 },
+				{ categoryId: b.rent, before: 0, after: 100_000 }
+			]
+		});
+		expect(await b.owner.mutation(api.budget.fundTargets, { month, groupId: b.everyday })).toEqual({
+			added: 0,
+			applied: []
+		});
 		expect(await b.view(month)).toMatchObject({
 			readyToAssign: { amount: 150000 },
 			groups: [{ categories: [{ assigned: 50000 }, { assigned: 100000 }] }],
@@ -356,7 +374,10 @@ describe('Targets', () => {
 		expect((await b.view(month)).upcoming).toMatchObject([
 			{ id: b.rent, overdue: true, dueDate: '2026-09-03' }
 		]);
-		expect(await fund('2026-10-16')).toBe(350_000);
+		expect(await fund('2026-10-16')).toEqual({
+			added: 350_000,
+			applied: [{ categoryId: b.rent, before: 0, after: 350_000 }]
+		});
 		expect((await b.view(month, '2026-10-16')).upcoming).toEqual([]);
 	});
 
@@ -406,7 +427,10 @@ describe('Targets', () => {
 		});
 
 		const after = await b.view('2026-10');
-		expect(assigned).toBe(30_000);
+		expect(assigned).toEqual({
+			added: 30_000,
+			applied: [{ categoryId: b.groceries, before: 0, after: 30_000 }]
+		});
 		expect(after.groups[0]?.categories[0]).toMatchObject({
 			assigned: 30_000,
 			available: 40_000,
@@ -419,7 +443,7 @@ describe('Targets', () => {
 			month: '2026-10',
 			categoryId: b.groceries
 		});
-		expect(assignedOnceNothingIsLeft).toBe(0);
+		expect(assignedOnceNothingIsLeft).toEqual({ added: 0, applied: [] });
 	});
 
 	test('a repeating By date Target rolls to its next date only after its due month ends', async () => {
@@ -600,6 +624,64 @@ describe('applyPlan', () => {
 			assigned: 5_000,
 			available: 0
 		});
+	});
+
+	test('accepts multi-month carryover expectedAvailable above MAX_CENTS and validates expectedReadyToAssign atomically', async () => {
+		const b = await budgetWithCategories();
+		const sixHundredBillion = 600_000_000_000;
+		const onePointTwoTrillion = 1_200_000_000_000;
+		await b.assign('2026-08', b.groceries, sixHundredBillion);
+		await b.assign('2026-09', b.groceries, sixHundredBillion);
+		const currentRta = (await b.view('2026-10')).readyToAssign.amount;
+
+		expect(
+			await publicErrorCode(
+				b.owner.mutation(api.budget.applyPlan, {
+					month: '2026-10',
+					changes: [{ categoryId: b.groceries, amount: -100 }],
+					expected: [{ categoryId: b.groceries, assigned: 0 }],
+					expectedAvailable: [{ categoryId: b.groceries, available: 10.5 }]
+				})
+			)
+		).toBe('INVALID_INPUT');
+
+		expect(
+			await publicErrorCode(
+				b.owner.mutation(api.budget.applyPlan, {
+					month: '2026-10',
+					changes: [{ categoryId: b.groceries, amount: -100 }],
+					expected: [{ categoryId: b.groceries, assigned: 0 }],
+					expectedAvailable: [{ categoryId: b.groceries, available: onePointTwoTrillion - 1 }],
+					expectedReadyToAssign: currentRta
+				})
+			)
+		).toBe('INVALID_INPUT');
+
+		await b.owner.mutation(api.budget.applyPlan, {
+			month: '2026-10',
+			changes: [{ categoryId: b.groceries, amount: -100 }],
+			expected: [{ categoryId: b.groceries, assigned: 0 }],
+			expectedAvailable: [{ categoryId: b.groceries, available: onePointTwoTrillion }],
+			expectedReadyToAssign: currentRta
+		});
+		expect((await b.view('2026-10')).groups[0]?.categories[0]).toMatchObject({
+			assigned: -100,
+			available: onePointTwoTrillion - 100
+		});
+
+		const rtaBeforeOtherMonthEdit = (await b.view('2026-10')).readyToAssign.amount;
+		await b.assign('2026-11', b.rent, 20_000);
+		expect(
+			await publicErrorCode(
+				b.owner.mutation(api.budget.applyPlan, {
+					month: '2026-10',
+					changes: [{ categoryId: b.rent, amount: 10_000 }],
+					expected: [{ categoryId: b.rent, assigned: 0 }],
+					expectedReadyToAssign: rtaBeforeOtherMonthEdit
+				})
+			)
+		).toBe('INVALID_INPUT');
+		expect((await b.view('2026-10')).groups[0]?.categories[1]).toMatchObject({ assigned: 0 });
 	});
 });
 

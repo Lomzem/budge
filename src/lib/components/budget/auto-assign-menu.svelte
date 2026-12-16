@@ -6,6 +6,7 @@
 	import { Button, type ButtonSize } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import {
+		MAX_PLAN_CHANGES,
 		planAutoAssign,
 		planNeedsConfirmation,
 		type AutoAssignMode
@@ -91,7 +92,7 @@
 	}
 
 	function choosePlan(label: string, plan: Plan) {
-		if (disabled || plan.changes.length === 0 || budget.applyingPlan) return;
+		if (disabled || plan.changes.length === 0 || plan.exceedsLimit || budget.applyingPlan) return;
 		const snapshot = snapshotPlan(view, label, plan);
 		if (planNeedsConfirmation(plan)) {
 			confirming = snapshot;
@@ -103,7 +104,10 @@
 
 {#snippet planRow(item: { mode: AutoAssignMode; label: string; plan: Plan })}
 	<DropdownMenu.Item
-		disabled={disabled || item.plan.changes.length === 0 || budget.applyingPlan}
+		disabled={disabled ||
+			item.plan.changes.length === 0 ||
+			item.plan.exceedsLimit ||
+			budget.applyingPlan}
 		onSelect={() => {
 			choosePlan(item.label, item.plan);
 		}}
@@ -111,7 +115,11 @@
 		<span class="flex min-w-56 flex-1 items-center justify-between gap-4">
 			<span class="flex flex-col">
 				<span>{item.label}</span>
-				{#if item.plan.affectedCount > 0}
+				{#if item.plan.exceedsLimit}
+					<span class="text-xs text-muted-foreground">
+						Select up to {MAX_PLAN_CHANGES} categories
+					</span>
+				{:else if item.plan.affectedCount > 0}
 					<span class="text-xs text-muted-foreground">
 						{item.plan.affectedCount}
 						{item.plan.affectedCount === 1 ? 'category' : 'categories'}

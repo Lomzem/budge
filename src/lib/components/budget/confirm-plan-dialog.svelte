@@ -7,6 +7,7 @@
 		readonly month: string;
 		readonly label: string;
 		readonly plan: AutoAssignPlan<Id<'categories'>>;
+		readonly expectedReadyToAssign: number;
 		readonly expectedAvailable?: readonly { categoryId: Id<'categories'>; available: number }[];
 	}
 
@@ -24,10 +25,12 @@
 		requireAvailable = false
 	): PlanSnapshot {
 		let expectedAvailable: { categoryId: Id<'categories'>; available: number }[] | undefined;
+		const hasReduction = plan.changes.some((change) => change.delta < 0);
 		if (
 			requireAvailable ||
 			AVAILABILITY_MODES.has(plan.mode) ||
-			plan.createsOverspendingCount > 0
+			plan.createsOverspendingCount > 0 ||
+			hasReduction
 		) {
 			const availableById = new Map(
 				view.groups.flatMap((group) => group.categories.map((row) => [row.id, row.available]))
@@ -41,6 +44,7 @@
 			month: view.month,
 			label,
 			plan,
+			expectedReadyToAssign: view.readyToAssign.amount,
 			...(expectedAvailable === undefined ? {} : { expectedAvailable })
 		};
 	}
@@ -53,6 +57,7 @@
 		if (
 			view.month !== snapshot.month ||
 			snapshot.plan.changes.length === 0 ||
+			snapshot.plan.exceedsLimit ||
 			budget.applyingPlan
 		) {
 			return false;
@@ -66,6 +71,7 @@
 					categoryId,
 					assigned: before
 				})),
+				expectedReadyToAssign: snapshot.expectedReadyToAssign,
 				...(snapshot.expectedAvailable === undefined
 					? {}
 					: { expectedAvailable: snapshot.expectedAvailable })
@@ -135,7 +141,7 @@
 				</div>
 				{#if pending.plan.createsOverspendingCount > 0}
 					<div class="flex justify-between gap-4">
-						<dt class="text-muted-foreground">Newly overspent</dt>
+						<dt class="text-muted-foreground">New or increased overspending</dt>
 						<dd class="font-semibold text-destructive">
 							{pending.plan.createsOverspendingCount}
 						</dd>

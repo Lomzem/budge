@@ -933,6 +933,11 @@ function projectedCategory<C extends string, A extends string>(
 	const delta = assigned - row.assigned;
 	const available = row.available + delta;
 	if (!Number.isSafeInteger(assigned) || !Number.isSafeInteger(available)) return undefined;
+	const definition = row.target?.definition;
+	const target =
+		definition === undefined
+			? null
+			: progressOf(definition, month, { priorAvailable: row.priorAvailable, assigned });
 	if (row.payment !== null) {
 		if (!allowOverspent || (row.payment.uncovered === 0 && delta < 0)) return undefined;
 		const uncovered = Math.max(0, row.payment.uncovered - delta);
@@ -940,16 +945,12 @@ function projectedCategory<C extends string, A extends string>(
 			...row,
 			assigned,
 			available,
-			status: statusOf(available, null),
+			target,
+			status: statusOf(available, target),
 			payment: { ...row.payment, uncovered }
 		};
 	}
 	if (!allowOverspent && available < 0) return undefined;
-	const definition = row.target?.definition;
-	const target =
-		definition === undefined
-			? null
-			: progressOf(definition, month, { priorAvailable: row.priorAvailable, assigned });
 	return {
 		...row,
 		assigned,
@@ -992,14 +993,8 @@ function hasUnprojectableUpcoming<C extends string, G extends string, A extends 
 	updatedById: ReadonlyMap<C, CategoryBudget<C, A>>
 ): boolean {
 	for (const item of view.upcoming) {
-		const next = updatedById.get(item.id);
-		if (next === undefined || item.overdue === true) continue;
-		const dueMonth = monthOf(item.dueDate);
-		const definition = next.target?.definition;
-		if (dueMonth > view.month && definition?.kind === 'byDate') return true;
-		if (dueMonth !== view.month && definition?.kind === 'monthly' && definition.mode === 'refill') {
-			return true;
-		}
+		if (!updatedById.has(item.id) || item.overdue === true) continue;
+		if (monthOf(item.dueDate) !== view.month) return true;
 	}
 	return false;
 }
@@ -1052,13 +1047,23 @@ function projectGroupsForBatch<C extends string, G extends string, A extends str
 	return { groups: nextGroups, totalDelta };
 }
 
+function hasCardPayments<C extends string, G extends string, A extends string>(
+	view: Budget<C, G, A>
+): boolean {
+	return (
+		view.groups.some((group) => group.kind === 'creditCardPayments') ||
+		view.hidden.some((category) => category.payment !== null)
+	);
+}
+
 function createsUnprojectableObligation<C extends string, A extends string>(
 	row: CategoryBudget<C, A>,
 	next: CategoryBudget<C, A>,
-	today: string
+	today: string,
+	hasCards: boolean
 ): boolean {
 	if (next.assigned >= row.assigned) return false;
-	if (row.activity < 0 && row.available >= 0 && next.available < 0) return true;
+	if (hasCards && row.available >= 0 && next.available < 0) return true;
 	const target = row.target;
 	return (
 		target?.needed === 0 &&
@@ -1076,13 +1081,16 @@ function collectUpdatedRows<C extends string, G extends string, A extends string
 ): Map<C, CategoryBudget<C, A>> | undefined {
 	const rows = rowsById(budget, allowOverspent);
 	const waiting = waitingOnCategoryIds(budget);
+	const hasCards = hasCardPayments(budget);
 	const updatedById = new Map<C, CategoryBudget<C, A>>();
 	for (const { categoryId, amount } of changes) {
 		if (updatedById.has(categoryId) || waiting.has(categoryId)) return undefined;
 		const row = rows.get(categoryId);
 		if (row === undefined) return undefined;
 		const next = projectedCategory(row, budget.month, amount, allowOverspent);
-		if (next === undefined || createsUnprojectableObligation(row, next, today)) return undefined;
+		if (next === undefined || createsUnprojectableObligation(row, next, today, hasCards)) {
+			return undefined;
+		}
 		updatedById.set(categoryId, next);
 	}
 	return hasUnprojectableUpcoming(budget, updatedById) ? undefined : updatedById;
