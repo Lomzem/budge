@@ -11,6 +11,15 @@ import { redact } from '../scripts/local/redaction';
 import { withTestBackend } from '../scripts/local/test-backend';
 import { partition, readPassed, workerGroups } from './shards';
 
+function grepArg(cliArgs: readonly string[]) {
+	for (let i = 0; i < cliArgs.length; i++) {
+		const arg = cliArgs[i];
+		if (arg === '-g' || arg === '--grep') return cliArgs[i + 1];
+		if (arg?.startsWith('--grep=')) return arg.slice('--grep='.length);
+	}
+	return undefined;
+}
+
 async function finish<T extends unknown[]>(
 	tasks: [...T]
 ): Promise<{ [K in keyof T]: Awaited<T[K]> }> {
@@ -131,15 +140,20 @@ async function main() {
 						`Preview port ${testEnv.E2E_PREVIEW_PORT} is in use before Playwright launch.`
 					);
 				if (!journeys) {
-					await run('tests', [...playwright, ...args], testEnv);
+					const grep = grepArg(args);
+					await run('tests', [...playwright, ...args], {
+						...testEnv,
+						...(grep ? { E2E_GREP: grep } : {})
+					});
 					return [];
 				}
 				const assigned = journeys.groups[index];
 				if (!assigned) throw new Error('Missing worker assignment.');
+				const grep = ' (?:' + assigned.join('|') + ') ';
 				await run(
 					name + '-tests',
-					[...playwright, reporter, '--grep', ' (?:' + assigned.join('|') + ') '],
-					testEnv,
+					[...playwright, reporter, '--grep', grep],
+					{ ...testEnv, E2E_GREP: grep },
 					worker
 				);
 				return readPassed(assigned, readFileSync(join(worker.dir, 'passed.json'), 'utf8'));

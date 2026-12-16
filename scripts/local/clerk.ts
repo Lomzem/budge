@@ -7,6 +7,6 @@ export async function setUpClerkTesting(publishableKey: string | undefined) {
 }
 
 export async function signInAsTestUser(page: Page, emailAddress: string) {
-	await page.goto('/sign-in');
+	await page.goto('/sign-in', { waitUntil: 'domcontentloaded' });
 	await clerk.signIn({ page, emailAddress });
 }
