@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+
 	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
@@ -7,10 +9,12 @@
 
 	let {
 		view,
-		onfix
+		onfix,
+		disabled = false
 	}: {
 		view: BudgetView;
 		onfix: () => void;
+		disabled?: boolean;
 	} = $props();
 
 	const budget = getBudgetMonth();
@@ -19,8 +23,12 @@
 	const breakdown = $derived(ready.breakdown);
 	const underfunded = $derived(planAutoAssign(view, 'underfunded'));
 
+	$effect(() => {
+		if (disabled && open) open = false;
+	});
+
 	async function assignUnderfunded() {
-		if (underfunded.changes.length === 0 || budget.applyingPlan) return;
+		if (disabled || underfunded.changes.length === 0 || budget.applyingPlan) return;
 		const availableById = new Map(
 			view.groups.flatMap((group) => group.categories.map((row) => [row.id, row.available]))
 		);
@@ -50,14 +58,16 @@
 			<button
 				{...props}
 				type="button"
+				{disabled}
 				data-testid="ready-to-assign"
 				aria-label="Ready to Assign: {formatCents(ready.amount)}"
 				class={[
-					'rounded-sm text-xl leading-tight font-bold whitespace-nowrap tabular-nums underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:text-2xl',
+					'inline-flex items-center gap-1 rounded-sm text-xl leading-tight font-bold whitespace-nowrap tabular-nums underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 sm:text-2xl',
 					ready.amount < 0 ? 'text-destructive' : 'text-funded'
 				]}
 			>
 				{formatCents(ready.amount)}
+				<ChevronDownIcon class="size-4 text-muted-foreground" aria-hidden="true" />
 			</button>
 		{/snippet}
 	</Popover.Trigger>
@@ -102,6 +112,7 @@
 				<Button
 					variant="destructive"
 					size="sm"
+					{disabled}
 					onclick={() => {
 						open = false;
 						onfix();
@@ -110,7 +121,11 @@
 					Fix {formatCents(ready.amount)}
 				</Button>
 			{:else if ready.amount > 0 && underfunded.totalDelta > 0}
-				<Button size="wrap" disabled={budget.applyingPlan} onclick={() => void assignUnderfunded()}>
+				<Button
+					size="wrap"
+					disabled={disabled || budget.applyingPlan}
+					onclick={() => void assignUnderfunded()}
+				>
 					Auto-Assign underfunded ({formatCents(underfunded.totalDelta)})
 				</Button>
 			{/if}

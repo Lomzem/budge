@@ -437,12 +437,17 @@
 					Ready to Assign after cover <span>{formatCents(readyAfterCover)}</span>
 				</p>
 			{/if}
-			<Button size="wrap" disabled={covering || moving} onclick={cover}>
+			<Button
+				size="wrap"
+				variant={readyAfterCover < 0 ? 'outline' : 'default'}
+				disabled={covering || moving}
+				onclick={cover}
+			>
 				Cover {formatCents(-category.available)} from Ready to Assign
 			</Button>
 			<Button
 				size="wrap"
-				variant="outline"
+				variant={readyAfterCover < 0 ? 'default' : 'outline'}
 				disabled={covering || moving}
 				onclick={() => void coverFromCategory()}
 			>

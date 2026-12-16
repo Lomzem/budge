@@ -22,11 +22,15 @@
 	let {
 		category,
 		view,
-		onselect
+		onselect,
+		disabled = false,
+		compact = false
 	}: {
 		category: CategoryBudget;
 		view: BudgetView;
 		onselect: (id: Id<'categories'>) => void;
+		disabled?: boolean;
+		compact?: boolean;
 	} = $props();
 
 	const budget = getBudgetMonth();
@@ -35,6 +39,7 @@
 	const deficit = $derived(Math.max(0, -rta));
 	const neededForRta = $derived(Math.min(category.available, deficit));
 	const shortfall = $derived(Math.max(0, -category.available));
+	const readyAfterCover = $derived(rta + category.available);
 	const needed = $derived(neededOf(category));
 	const donors = $derived(
 		shortfall > 0
@@ -43,12 +48,21 @@
 				)
 			: []
 	);
+	const promoteDonor = $derived(readyAfterCover < 0 && donors.length > 0);
 
 	let open = $state(false);
 	let destination = $state(READY_TO_ASSIGN);
 	let amount = $state('');
 	let busy = $state(false);
 	let error = $state('');
+
+	const actionDisabled = $derived.by(() => busy || disabled || budget.applyingPlan);
+	const typedCents = $derived(parseCents(amount));
+	const exceedsAvailable = $derived(typedCents !== undefined && typedCents > category.available);
+
+	$effect(() => {
+		if (disabled && open) open = false;
+	});
 
 	const uid = $props.id();
 	const amountId = `${uid}-amount`;
@@ -86,7 +100,7 @@
 	}
 
 	async function moveToRta(cents: number) {
-		if (busy || cents <= 0) return;
+		if (actionDisabled || cents <= 0) return;
 		busy = true;
 		error = '';
 		const ok = await budget.moveToReadyToAssign(category.id, cents);
@@ -97,7 +111,7 @@
 
 	async function submitMove(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy) return;
+		if (actionDisabled) return;
 		error = '';
 		const cents = parseCents(amount);
 		if (cents === undefined || cents <= 0) {
@@ -118,7 +132,7 @@
 	}
 
 	async function coverFromRta() {
-		if (busy) return;
+		if (actionDisabled) return;
 		busy = true;
 		error = '';
 		const covered = await attempt(() => budget.cover(category.id));
@@ -128,7 +142,7 @@
 	}
 
 	async function coverFromDonor(donorId: Id<'categories'>, cents: number) {
-		if (busy || cents <= 0) return;
+		if (actionDisabled || cents <= 0) return;
 		busy = true;
 		error = '';
 		const moved = await attempt(() => budget.moveMoney(donorId, category.id, cents));
@@ -138,7 +152,7 @@
 	}
 
 	async function assignTarget() {
-		if (busy) return;
+		if (actionDisabled) return;
 		busy = true;
 		error = '';
 		const added = await budget.assignNeeded(category.id, 'table');
@@ -159,14 +173,18 @@
 			<button
 				{...props}
 				type="button"
-				data-available-action={category.id}
+				{disabled}
+				data-available-action={compact ? undefined : category.id}
+				data-available-action-compact={compact ? category.id : undefined}
 				aria-label="Available for {category.name}: {formatCents(category.available)}"
 				class={[
-					'inline-flex items-center rounded-sm px-1 font-medium tabular-nums underline-offset-4 hover:bg-muted hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+					compact
+						? 'inline-flex items-center rounded-sm text-xs font-medium tabular-nums underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-sm:leading-4'
+						: 'inline-flex items-center rounded-sm border border-border/70 px-1.5 font-medium tabular-nums underline-offset-4 transition-colors hover:border-input hover:bg-muted hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
 					status?.class
 				]}
 			>
-				{formatCents(category.available)}
+				{#if compact}<span class="sr-only">Available </span>{/if}{formatCents(category.available)}
 			</button>
 		{/snippet}
 	</Popover.Trigger>
@@ -182,7 +200,11 @@
 			{#if category.available > 0}
 				<div class="flex flex-col gap-1.5">
 					{#if deficit > 0}
-						<Button size="wrap" disabled={busy} onclick={() => void moveToRta(neededForRta)}>
+						<Button
+							size="wrap"
+							disabled={actionDisabled}
+							onclick={() => void moveToRta(neededForRta)}
+						>
 							Move {formatCents(neededForRta)} to Ready to Assign
 						</Button>
 					{/if}
@@ -190,7 +212,7 @@
 						<Button
 							variant={deficit > 0 ? 'outline' : 'secondary'}
 							size="wrap"
-							disabled={busy}
+							disabled={actionDisabled}
 							onclick={() => void moveToRta(category.available)}
 						>
 							Move all to Ready to Assign
@@ -209,6 +231,11 @@
 								autocomplete="off"
 							/>
 						</div>
+						{#if exceedsAvailable && typedCents !== undefined}
+							<p class="text-xs text-destructive tabular-nums">
+								Exceeds available by {formatCents(typedCents - category.available)}
+							</p>
+						{/if}
 					</div>
 					<div class="flex flex-col gap-1">
 						<Label for={destinationId}>To</Label>
@@ -220,27 +247,42 @@
 							wrap
 						/>
 					</div>
-					<Button type="submit" size="sm" variant="outline" disabled={busy}>Move</Button>
+					<Button type="submit" size="sm" variant="outline" disabled={actionDisabled}>Move</Button>
 				</form>
 			{:else if category.available < 0}
-				<Button size="wrap" disabled={busy} onclick={() => void coverFromRta()}>
+				{#if readyAfterCover < 0}
+					<p class="flex flex-wrap justify-between gap-x-2 text-xs text-destructive tabular-nums">
+						Ready to Assign after cover <span>{formatCents(readyAfterCover)}</span>
+					</p>
+				{/if}
+				<Button
+					variant={readyAfterCover < 0 ? 'outline' : 'default'}
+					size="wrap"
+					disabled={actionDisabled}
+					onclick={() => void coverFromRta()}
+				>
 					Cover {formatCents(shortfall)} from Ready to Assign
 				</Button>
 				{#if donors.length > 0}
-					<div class="flex max-h-40 flex-col border-t pt-2">
+					<div class="flex max-h-48 flex-col border-t pt-2">
 						<ScrollArea>
-							<div class="flex flex-col gap-1 pr-2">
-								{#each donors as donor (donor.categoryId)}
+							<div class="flex flex-col gap-1 pr-2 pb-1">
+								{#each donors as donor, index (donor.categoryId)}
 									{@const coverAmount = Math.min(donor.available, shortfall)}
 									<Button
-										variant="ghost"
+										variant={promoteDonor && index === 0 ? 'default' : 'ghost'}
 										size="sm"
-										disabled={busy}
+										disabled={actionDisabled}
 										onclick={() => void coverFromDonor(donor.categoryId, coverAmount)}
 									>
 										<span class="flex w-full items-center justify-between gap-2">
 											<span class="min-w-0 truncate">Cover from {donor.name}</span>
-											<span class="text-xs text-muted-foreground tabular-nums">
+											<span
+												class={[
+													'text-xs tabular-nums',
+													!(promoteDonor && index === 0) && 'text-muted-foreground'
+												]}
+											>
 												{formatCents(coverAmount)}
 											</span>
 										</span>
@@ -253,13 +295,14 @@
 			{:else}
 				<div class="flex flex-col gap-1.5">
 					{#if needed > 0}
-						<Button size="wrap" disabled={busy} onclick={() => void assignTarget()}>
+						<Button size="wrap" disabled={actionDisabled} onclick={() => void assignTarget()}>
 							Assign {formatCents(needed)}
 						</Button>
 					{/if}
 					<Button
 						variant="outline"
 						size="sm"
+						{disabled}
 						onclick={() => {
 							open = false;
 							onselect(category.id);

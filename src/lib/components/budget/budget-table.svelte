@@ -41,6 +41,8 @@
 		month,
 		selectedId,
 		checkedIds,
+		selecting = false,
+		disabled = false,
 		collapsed,
 		onselect,
 		onwaiting,
@@ -55,6 +57,8 @@
 
 		selectedId: Id<'categories'> | null;
 		checkedIds: ReadonlySet<Id<'categories'>>;
+		selecting?: boolean;
+		disabled?: boolean;
 
 		collapsed: ReadonlySet<Id<'categoryGroups'>>;
 
@@ -67,8 +71,6 @@
 
 		onadd: (group: { id: Id<'categoryGroups'>; name: string }) => void;
 	} = $props();
-
-	const hasChecked = $derived(checkedIds.size > 0);
 
 	const actions = new CategoryActions();
 
@@ -331,15 +333,8 @@
 				{/snippet}
 			</InlineName>
 		</div>
-		{#if !nameEditing.current}
-			<span
-				class={[
-					'hidden shrink-0 transition-opacity sm:inline-flex',
-					hasChecked || checked
-						? 'opacity-100'
-						: 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100'
-				]}
-			>
+		{#if selecting && !nameEditing.current}
+			<span class="inline-flex shrink-0">
 				<Checkbox
 					{checked}
 					aria-label="Select {category.name}"
@@ -350,9 +345,7 @@
 			</span>
 		{/if}
 		{#if group.kind === 'normal' && !nameEditing.current}
-			<span
-				class="shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 hover:opacity-100"
-			>
+			<span class="shrink-0 text-muted-foreground hover:text-foreground">
 				<DropdownMenu.Root onOpenChange={tracksMenu(category.id)}>
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
@@ -399,7 +392,7 @@
 		{#each category.payment.waitingOn as item (item.id)}
 			<button
 				type="button"
-				class="hidden w-full items-center justify-between gap-x-1 rounded-sm pl-3 text-left text-xs whitespace-normal text-warning underline-offset-4 hover:underline sm:flex pointer-coarse:min-h-11"
+				class="hidden w-full max-w-sm items-center justify-between gap-x-1 rounded-sm pl-3 text-left text-xs whitespace-normal text-warning underline-offset-4 hover:underline sm:flex pointer-coarse:min-h-11"
 				onclick={() => {
 					onwaiting(item.id);
 				}}
@@ -468,15 +461,8 @@
 				</button>
 			{/snippet}
 		</InlineName>
-		{#if group.categories.length > 0 && !nameEditing.current}
-			<span
-				class={[
-					'hidden shrink-0 transition-opacity sm:inline-flex',
-					hasChecked || allChecked || someChecked
-						? 'opacity-100'
-						: 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100'
-				]}
-			>
+		{#if selecting && group.categories.length > 0 && !nameEditing.current}
+			<span class="inline-flex shrink-0">
 				<Checkbox
 					checked={allChecked}
 					indeterminate={someChecked}
@@ -488,9 +474,7 @@
 			</span>
 		{/if}
 		{#if group.kind === 'normal'}
-			<span
-				class="shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 hover:opacity-100"
-			>
+			<span class="shrink-0 text-muted-foreground hover:text-foreground">
 				<DropdownMenu.Root onOpenChange={tracksMenu(group.id)}>
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
@@ -529,7 +513,7 @@
 {/snippet}
 
 <div
-	class="@container max-sm:-mx-2 max-sm:[&_tbody_td]:py-0 max-sm:[&_tbody_th]:py-0 max-sm:[&_thead_th]:h-9 max-sm:[&_thead_th]:pb-1 max-sm:[&_thead_th]:leading-4"
+	class="@container max-sm:-mx-2 max-sm:[&_tbody_td]:py-0 max-sm:[&_tbody_th]:py-0 max-sm:[&_thead_th]:h-7 max-sm:[&_thead_th]:pb-0 max-sm:[&_thead_th]:leading-4"
 >
 	<Table.Root layout="fixed">
 		<Table.Header>
@@ -607,13 +591,15 @@
 													/>
 												{/key}
 											</div>
-											{@render stackedAvailable(category.available, status?.class ?? '')}
+											<div class="-mt-1 flex justify-end @md:hidden">
+												<AvailablePopover {category} {view} {onselect} compact {disabled} />
+											</div>
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="xl">
 											<ActivityLink {category} {month} />
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="md">
-											<AvailablePopover {category} {view} {onselect} />
+											<AvailablePopover {category} {view} {onselect} {disabled} />
 										</Table.Cell>
 									</Table.Row>
 								{/snippet}

@@ -1398,7 +1398,7 @@ export const budget = {
 	},
 	'auto-assign-undo': {
 		title:
-			'Auto-Assign resets assigned amounts to zero in one optimistic plan and Ctrl+Z restores every Category across reload',
+			'progressive selection scopes Auto-Assign, confirms overspending reset in one optimistic plan, Ctrl+Z restores every Category and exposes Redo, and Auto-Assign stays reachable on mobile',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			const plan = await holdResponseTo(page, 'budget:applyPlan');
@@ -1412,46 +1412,73 @@ export const budget = {
 
 			const before = await step('open the Budget and record initial assignments', async () => {
 				await openBudget(page);
+				const rentVal = await rent.inputValue();
+				const groceriesVal = await groceries.inputValue();
+				const efVal = await emergencyFund.inputValue();
+				const selectedAssignedTotal = cents(rentVal) + cents(groceriesVal) + cents(efVal);
+				expect(selectedAssignedTotal).toBeGreaterThan(0);
 				return {
 					ready: await readyToAssign(),
-					rent: await rent.inputValue(),
-					groceries: await groceries.inputValue(),
-					emergencyFund: await emergencyFund.inputValue()
+					selectedAssignedTotal,
+					rent: rentVal,
+					groceries: groceriesVal,
+					emergencyFund: efVal
 				};
 			});
 
 			await step(
-				'Auto-Assign resets every Category to $0 optimistically before server confirmation',
+				'Select reveals row checkboxes, Auto-Assign confirms overspending reset, and zeroes the 3 Categories optimistically',
 				async () => {
-					await page.locator('[data-auto-assign-trigger]').click();
+					const expectedReadyAfter = before.ready + before.selectedAssignedTotal;
+					await expect(
+						page.getByRole('checkbox', { name: 'Select Rent', exact: true })
+					).toHaveCount(0);
+					await page.getByRole('button', { name: 'Select', exact: true }).click();
+					await page.getByRole('checkbox', { name: 'Select Rent', exact: true }).click();
+					await page.getByRole('checkbox', { name: 'Select Groceries', exact: true }).click();
+					await page.getByRole('checkbox', { name: 'Select Emergency Fund', exact: true }).click();
+
+					const trigger = page.locator('[data-auto-assign-trigger]');
+					await expect(trigger).toContainText('Auto-Assign (3 selected)');
+					await trigger.click();
 					const resetItem = page.getByRole('menuitem', { name: /^Reset assigned to \$0\b/ });
 					await expect(resetItem).toBeVisible();
-					const delta = cents((await resetItem.locator('span').last().textContent()) ?? '');
-					expect(delta).toBeLessThan(0);
+					await expect(resetItem).toContainText(`+${formatCents(before.selectedAssignedTotal)}`);
 					await resetItem.click();
+					const confirmDialog = page.getByRole('dialog', { name: 'Reset assigned to $0?' });
+					await expect(confirmDialog).toBeVisible();
+					await expect(confirmDialog).toContainText(formatCents(expectedReadyAfter));
+					await confirmDialog.getByRole('button', { name: 'Apply', exact: true }).click();
 					await plan.held;
 					await expect(rent).toHaveValue('0.00');
 					await expect(groceries).toHaveValue('0.00');
 					await expect(emergencyFund).toHaveValue('0.00');
-					await expect.poll(readyToAssign).toBe(before.ready - delta);
+					await expect.poll(readyToAssign).toBe(expectedReadyAfter);
 					plan.release();
 					await expect(page.getByRole('status')).toContainText('Reset assigned to $0');
 				}
 			);
 
-			await step('Ctrl+Z restores every Category and persists across reload', async () => {
-				await page.keyboard.press('Control+z');
-				await expect(rent).toHaveValue(before.rent);
-				await expect(groceries).toHaveValue(before.groceries);
-				await expect(emergencyFund).toHaveValue(before.emergencyFund);
-				await expect.poll(readyToAssign).toBe(before.ready);
+			await step(
+				'Ctrl+Z restores all 3 Categories, exposes Redo, persists across reload, and Auto-Assign stays visible on mobile',
+				async () => {
+					await page.keyboard.press('Control+z');
+					await expect(rent).toHaveValue(before.rent);
+					await expect(groceries).toHaveValue(before.groceries);
+					await expect(emergencyFund).toHaveValue(before.emergencyFund);
+					await expect.poll(readyToAssign).toBe(before.ready);
+					await expect(page.getByRole('button', { name: /^Redo / })).toBeVisible();
 
-				await reloadOnceSaved(page);
-				await expect(rent).toHaveValue(before.rent);
-				await expect(groceries).toHaveValue(before.groceries);
-				await expect(emergencyFund).toHaveValue(before.emergencyFund);
-				await expect.poll(readyToAssign).toBe(before.ready);
-			});
+					await reloadOnceSaved(page);
+					await expect(rent).toHaveValue(before.rent);
+					await expect(groceries).toHaveValue(before.groceries);
+					await expect(emergencyFund).toHaveValue(before.emergencyFund);
+					await expect.poll(readyToAssign).toBe(before.ready);
+
+					await page.setViewportSize({ width: 390, height: 640 });
+					await expect(page.locator('[data-auto-assign-trigger]')).toBeVisible();
+				}
+			);
 		}
 	}
 } satisfies Record<string, Journey>;

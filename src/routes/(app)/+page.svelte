@@ -3,6 +3,7 @@
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import Redo2Icon from '@lucide/svelte/icons/redo-2';
 	import Undo2Icon from '@lucide/svelte/icons/undo-2';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Result } from 'effect';
@@ -125,6 +126,10 @@
 	);
 
 	const wide = new MediaQuery('(min-width: 1280px)');
+	const compactToolbar = new MediaQuery('(max-width: 639px)', false);
+	const navigatingMonth = $derived(
+		budget.stale || view === undefined || view.month !== budget.month
+	);
 	type SelectionSource = 'category' | 'overspent' | 'upcoming' | 'hidden' | 'waiting';
 	let selection = $state<{
 		id: Id<'categories'>;
@@ -134,9 +139,19 @@
 	const selectedId = $derived(selection?.id ?? null);
 
 	const checkedIds = new SvelteSet<Id<'categories'>>();
+	let selectionMode = $state(false);
 	let fixRtaOpen = $state(false);
 
 	const checkedList = $derived([...checkedIds]);
+
+	function toggleSelectionMode() {
+		if (selectionMode) {
+			checkedIds.clear();
+			selectionMode = false;
+		} else {
+			selectionMode = true;
+		}
+	}
 
 	function toggleCategoryCheck(id: Id<'categories'>) {
 		if (checkedIds.has(id)) checkedIds.delete(id);
@@ -428,7 +443,12 @@
 	function handleBudgetKeydown(event: KeyboardEvent) {
 		const action = budgetShortcut(event);
 		if (action === null || isEditableTarget(event.target)) return;
-		if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+		if (
+			document.querySelector(
+				'[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])'
+			)
+		)
+			return;
 		if (action === 'undo' && budget.canUndo) {
 			event.preventDefault();
 			void budget.undo();
@@ -452,8 +472,13 @@
 {:else if !ready || view === undefined}
 	<p role="status" class="text-muted-foreground">Loading…</p>
 {:else}
-	<div class="flex flex-col gap-0.5 max-sm:-mt-3 sm:gap-7">
-		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-1 sm:gap-y-4">
+	<div class="flex flex-col gap-0 max-sm:-mt-5 sm:gap-7">
+		<header
+			class={[
+				'flex flex-wrap items-end justify-between gap-x-8 gap-y-1 sm:gap-y-4',
+				!selected && 'max-w-5xl'
+			]}
+		>
 			<div class="flex w-full flex-col gap-1 sm:w-auto sm:gap-1.5">
 				<h1 class="text-2xl font-bold tracking-tight max-sm:sr-only">Budget</h1>
 				<div class="-mx-2 flex items-center justify-between sm:mr-0 sm:gap-1">
@@ -501,18 +526,61 @@
 			</div>
 			{#if readyToAssign}
 				<div
-					class="flex w-full items-baseline justify-between gap-4 sm:w-auto sm:flex-col sm:items-end sm:gap-0"
+					class="flex w-full items-center justify-between gap-2 sm:w-auto sm:flex-col sm:items-end sm:gap-0"
 				>
-					<div class="text-sm font-medium text-muted-foreground">
-						<p>Ready to Assign</p>
-						{#if budget.hasRefusedAssignmentEdits}<p class="text-xs">Last saved totals</p>{/if}
+					<div class="flex flex-col sm:items-end">
+						<div class="text-xs font-medium text-muted-foreground sm:text-sm">
+							<p>Ready to Assign</p>
+							{#if budget.hasRefusedAssignmentEdits}<p class="text-xs">Last saved totals</p>{/if}
+						</div>
+						<RtaPopover
+							{view}
+							disabled={navigatingMonth}
+							onfix={() => {
+								fixRtaOpen = true;
+							}}
+						/>
 					</div>
-					<RtaPopover
-						{view}
-						onfix={() => {
-							fixRtaOpen = true;
-						}}
-					/>
+					{#if compactToolbar.current && view.groups.length > 0}
+						<div class="flex flex-wrap items-center justify-end gap-1">
+							<AutoAssignMenu
+								{view}
+								selectedIds={checkedList}
+								disabled={navigatingMonth}
+								size="xs"
+							/>
+							{#if budget.canUndo}
+								<Button
+									variant="ghost"
+									size="xs"
+									disabled={navigatingMonth}
+									aria-label={budget.undoLabel ? `Undo ${budget.undoLabel}` : 'Undo'}
+									aria-keyshortcuts="Control+Z Meta+Z"
+									onclick={() => {
+										void budget.undo();
+									}}
+								>
+									<Undo2Icon aria-hidden="true" />
+									Undo
+								</Button>
+							{/if}
+							{#if budget.canRedo}
+								<Button
+									variant="ghost"
+									size="xs"
+									disabled={navigatingMonth}
+									aria-label={budget.redoLabel ? `Redo ${budget.redoLabel}` : 'Redo'}
+									aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
+									onclick={() => {
+										void budget.redo();
+									}}
+								>
+									<Redo2Icon aria-hidden="true" />
+									Redo
+								</Button>
+							{/if}
+						</div>
+					{/if}
 				</div>
 			{/if}
 		</header>
@@ -531,7 +599,11 @@
 			{/if}
 		{/snippet}
 		{#if needs.length > 0}
-			<section aria-label="Needs you" inert={budget.stale}>
+			<section
+				aria-label="Needs you"
+				class={!selected ? 'max-w-5xl' : undefined}
+				inert={budget.stale}
+			>
 				<ul
 					class="flex flex-wrap items-baseline gap-x-2 text-xs font-medium sm:gap-x-4 sm:gap-y-1 sm:text-sm"
 				>
@@ -539,7 +611,7 @@
 						{@const tone = need.tone === 'bad' ? 'text-destructive' : 'text-warning'}
 						<li class={tone}>
 							{#if need.fixRta}
-								<FixRtaPopover {view} bind:open={fixRtaOpen} />
+								<FixRtaPopover {view} bind:open={fixRtaOpen} disabled={navigatingMonth} />
 							{:else if need.link}
 								<a
 									href="{resolve(need.link.path)}{need.link.query}"
@@ -591,52 +663,95 @@
 			</div>
 		{/if}
 
-		<section aria-label="Categories" class="flex flex-col gap-4">
-			<div class="hidden flex-wrap items-center gap-2 sm:flex">
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={addDialog?.saving() === true && adding !== 'group'}
-					onclick={() => {
-						add('group');
-					}}
-				>
-					<PlusIcon aria-hidden="true" />
-					Add Category Group
-				</Button>
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={addDialog?.saving() === true && adding !== 'category'}
-					onclick={() => {
-						add('category');
-					}}
-				>
-					<PlusIcon aria-hidden="true" />
-					Add Category
-				</Button>
-				{#if view.groups.length > 0}
-					<AutoAssignMenu {view} selectedIds={checkedList} />
-				{/if}
-				{#if checkedList.length > 0}
-					<Button variant="ghost" size="sm" onclick={clearChecked}>
-						<XIcon aria-hidden="true" />
-						Clear selection
-					</Button>
-				{/if}
-				{#if budget.canUndo}
+		<section aria-label="Categories" class="flex flex-col gap-0 sm:gap-4">
+			{#if !compactToolbar.current}
+				<div class={['flex flex-wrap items-center gap-2', !selected && 'max-w-5xl']}>
 					<Button
-						variant="ghost"
+						variant="outline"
 						size="sm"
+						disabled={addDialog?.saving() === true && adding !== 'group'}
 						onclick={() => {
-							void budget.undo();
+							add('group');
 						}}
 					>
-						<Undo2Icon aria-hidden="true" />
-						Undo
+						<PlusIcon aria-hidden="true" />
+						Add Category Group
 					</Button>
-				{/if}
-			</div>
+					<Button
+						variant="outline"
+						size="sm"
+						disabled={addDialog?.saving() === true && adding !== 'category'}
+						onclick={() => {
+							add('category');
+						}}
+					>
+						<PlusIcon aria-hidden="true" />
+						Add Category
+					</Button>
+					{#if view.groups.length > 0}
+						<AutoAssignMenu {view} selectedIds={checkedList} disabled={navigatingMonth} size="sm" />
+						<Button
+							variant={selectionMode ? 'secondary' : 'ghost'}
+							size="sm"
+							aria-pressed={selectionMode}
+							disabled={navigatingMonth}
+							onclick={toggleSelectionMode}
+						>
+							{selectionMode ? 'Done' : 'Select'}
+						</Button>
+					{/if}
+					{#if checkedList.length > 0}
+						<Button variant="ghost" size="sm" onclick={clearChecked}>
+							<XIcon aria-hidden="true" />
+							Clear selection
+						</Button>
+					{/if}
+					{#if budget.canUndo}
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={navigatingMonth}
+							aria-label={budget.undoLabel ? `Undo ${budget.undoLabel}` : 'Undo'}
+							aria-keyshortcuts="Control+Z Meta+Z"
+							onclick={() => {
+								void budget.undo();
+							}}
+						>
+							<Undo2Icon aria-hidden="true" />
+							Undo
+						</Button>
+					{/if}
+					{#if budget.canRedo}
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={navigatingMonth}
+							aria-label={budget.redoLabel ? `Redo ${budget.redoLabel}` : 'Redo'}
+							aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
+							onclick={() => {
+								void budget.redo();
+							}}
+						>
+							<Redo2Icon aria-hidden="true" />
+							Redo
+						</Button>
+					{/if}
+					{#if wide.current && !selected && view.upcoming.length > 0}
+						<Button
+							variant="ghost"
+							size="sm"
+							disabled={navigatingMonth}
+							onclick={() => {
+								document
+									.getElementById('upcoming-targets')
+									?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+							}}
+						>
+							Upcoming ({view.upcoming.length})
+						</Button>
+					{/if}
+				</div>
+			{/if}
 			{#if budget.undoNotice}
 				<div
 					role="status"
@@ -696,6 +811,8 @@
 								month={view.month}
 								selectedId={selected?.id ?? null}
 								{checkedIds}
+								selecting={selectionMode}
+								disabled={navigatingMonth}
 								{collapsed}
 								onselect={(id) => void select(id)}
 								onwaiting={(id) => void select(id, 'waiting')}
@@ -726,7 +843,7 @@
 				</div>
 			{/if}
 			{#if wide.current && !selected && view.upcoming.length > 0}
-				<div class="max-w-5xl border-t pt-6" inert={budget.stale}>
+				<div id="upcoming-targets" class="max-w-5xl border-t pt-6" inert={budget.stale}>
 					<UpcomingList
 						upcoming={view.upcoming}
 						today={budget.today}
