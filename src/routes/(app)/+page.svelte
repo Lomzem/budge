@@ -3,6 +3,8 @@
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import Undo2Icon from '@lucide/svelte/icons/undo-2';
+	import XIcon from '@lucide/svelte/icons/x';
 	import { Result } from 'effect';
 	import { tick, untrack } from 'svelte';
 	import { on } from 'svelte/events';
@@ -17,17 +19,19 @@
 	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
 	import AccountDialog from '$lib/components/accounts/account-dialog.svelte';
 	import AddCategoryDialog from '$lib/components/budget/add-category-dialog.svelte';
+	import AutoAssignMenu from '$lib/components/budget/auto-assign-menu.svelte';
 	import BudgetTable from '$lib/components/budget/budget-table.svelte';
 	import CategoryInspector from '$lib/components/budget/category-inspector.svelte';
+	import FixRtaPopover from '$lib/components/budget/fix-rta-popover.svelte';
 	import HiddenCategories from '$lib/components/budget/hidden-categories.svelte';
 	import MonthPicker from '$lib/components/budget/month-picker.svelte';
+	import RtaPopover from '$lib/components/budget/rta-popover.svelte';
 	import UpcomingList from '$lib/components/budget/upcoming-list.svelte';
 	import CutoverDate from '$lib/components/settings/cutover-date.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import { isIsoMonth, monthOf } from '$lib/domain/dates';
-	import { formatCents } from '$lib/domain/money';
 	import { formatUnapprovedCount } from '$lib/domain/unapproved';
 	import { formatBankChangeCount } from '$lib/domain/bankChanges';
 	import { firstVisible, mainRegion, type FocusDestination } from '$lib/focusReturn';
@@ -129,7 +133,39 @@
 	} | null>(null);
 	const selectedId = $derived(selection?.id ?? null);
 
+	const checkedIds = new SvelteSet<Id<'categories'>>();
+	let fixRtaOpen = $state(false);
+
+	const checkedList = $derived([...checkedIds]);
+
+	function toggleCategoryCheck(id: Id<'categories'>) {
+		if (checkedIds.has(id)) checkedIds.delete(id);
+		else checkedIds.add(id);
+	}
+
+	function toggleGroupCheck(group: BudgetView['groups'][number]) {
+		const ids = group.categories.map((category) => category.id);
+		const allSelected = ids.length > 0 && ids.every((id) => checkedIds.has(id));
+		for (const id of ids) {
+			if (allSelected) checkedIds.delete(id);
+			else checkedIds.add(id);
+		}
+	}
+
+	function clearChecked() {
+		checkedIds.clear();
+	}
+
 	const shownCategories = $derived(view?.groups.flatMap((group) => group.categories) ?? []);
+	$effect(() => {
+		if (budget.stale || view === undefined || checkedIds.size === 0) return;
+		const shown = new Set(shownCategories.map((category) => category.id));
+		untrack(() => {
+			for (const id of [...checkedIds]) {
+				if (!shown.has(id)) checkedIds.delete(id);
+			}
+		});
+	});
 	$effect.pre(() => {
 		if (selection?.hidden && !budget.stale && shownCategories.some((c) => c.id === selection?.id)) {
 			selection.hidden = false;
@@ -186,6 +222,7 @@
 		short?: string;
 		link?: { path: '/transactions' | '/bank'; query: string };
 		action?: () => void;
+		fixRta?: true;
 		tone: 'bad' | 'warn';
 	}
 
@@ -194,7 +231,8 @@
 		const list: Need[] = [];
 		if (readyToAssign && readyToAssign.amount < 0) {
 			list.push({
-				text: `Assigned ${formatCents(-readyToAssign.amount)} more than you have`,
+				text: 'fix-rta',
+				fixRta: true,
 				tone: 'bad'
 			});
 		}
@@ -370,7 +408,38 @@
 		addDialog?.reset(inGroup);
 		addingOpen = true;
 	}
+
+	function isEditableTarget(target: EventTarget | null) {
+		return (
+			target instanceof Element &&
+			target.closest('input, textarea, select, [contenteditable], [role="textbox"]') !== null
+		);
+	}
+
+	function budgetShortcut(event: KeyboardEvent): 'undo' | 'redo' | null {
+		if (event.defaultPrevented || event.altKey || event.isComposing) return null;
+		if (!event.metaKey && !event.ctrlKey) return null;
+		const key = event.key.toLowerCase();
+		if (key === 'z' && !event.shiftKey) return 'undo';
+		if ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) return 'redo';
+		return null;
+	}
+
+	function handleBudgetKeydown(event: KeyboardEvent) {
+		const action = budgetShortcut(event);
+		if (action === null || isEditableTarget(event.target)) return;
+		if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+		if (action === 'undo' && budget.canUndo) {
+			event.preventDefault();
+			void budget.undo();
+		} else if (action === 'redo' && budget.canRedo) {
+			event.preventDefault();
+			void budget.redo();
+		}
+	}
 </script>
+
+<svelte:window onkeydown={handleBudgetKeydown} />
 
 <svelte:head>
 	<title>Budget · Budge</title>
@@ -438,15 +507,12 @@
 						<p>Ready to Assign</p>
 						{#if budget.hasRefusedAssignmentEdits}<p class="text-xs">Last saved totals</p>{/if}
 					</div>
-					<p
-						data-testid="ready-to-assign"
-						class={[
-							'text-xl leading-tight font-bold whitespace-nowrap tabular-nums sm:text-2xl',
-							readyToAssign.amount < 0 ? 'text-destructive' : 'text-funded'
-						]}
-					>
-						{formatCents(readyToAssign.amount)}
-					</p>
+					<RtaPopover
+						{view}
+						onfix={() => {
+							fixRtaOpen = true;
+						}}
+					/>
 				</div>
 			{/if}
 		</header>
@@ -472,7 +538,9 @@
 					{#each needs as need (need.text)}
 						{@const tone = need.tone === 'bad' ? 'text-destructive' : 'text-warning'}
 						<li class={tone}>
-							{#if need.link}
+							{#if need.fixRta}
+								<FixRtaPopover {view} bind:open={fixRtaOpen} />
+							{:else if need.link}
 								<a
 									href="{resolve(need.link.path)}{need.link.query}"
 									class="flex min-h-8 items-center rounded-sm underline underline-offset-4 pointer-coarse:min-h-11"
@@ -524,7 +592,7 @@
 		{/if}
 
 		<section aria-label="Categories" class="flex flex-col gap-3">
-			<div class="hidden flex-wrap gap-2 sm:flex">
+			<div class="hidden flex-wrap items-center gap-2 sm:flex">
 				<Button
 					variant="outline"
 					size="sm"
@@ -547,7 +615,74 @@
 					<PlusIcon aria-hidden="true" />
 					Add Category
 				</Button>
+				{#if view.groups.length > 0}
+					<AutoAssignMenu {view} selectedIds={checkedList} />
+				{/if}
+				{#if checkedList.length > 0}
+					<Button variant="ghost" size="sm" onclick={clearChecked}>
+						<XIcon aria-hidden="true" />
+						Clear selection
+					</Button>
+				{/if}
+				{#if budget.canUndo}
+					<Button
+						variant="ghost"
+						size="sm"
+						onclick={() => {
+							void budget.undo();
+						}}
+					>
+						<Undo2Icon aria-hidden="true" />
+						Undo
+					</Button>
+				{/if}
 			</div>
+			{#if budget.undoNotice}
+				<div
+					role="status"
+					class="flex max-w-5xl flex-wrap items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-sm"
+				>
+					<span>{budget.undoNotice.label} ({budget.undoNotice.count})</span>
+					<div class="flex items-center gap-1.5">
+						<Button
+							variant="outline"
+							size="xs"
+							disabled={!budget.canUndo}
+							onclick={() => {
+								void budget.undo();
+							}}
+						>
+							Undo
+						</Button>
+						<Button
+							variant="ghost"
+							size="xs"
+							onclick={() => {
+								budget.dismissUndoNotice();
+							}}
+						>
+							Dismiss
+						</Button>
+					</div>
+				</div>
+			{/if}
+			{#if budget.actionError}
+				<div
+					role="alert"
+					class="flex max-w-5xl flex-wrap items-center justify-between gap-2 rounded-md border border-destructive bg-destructive-tint px-3 py-2 text-sm text-destructive"
+				>
+					<span>{budget.actionError}</span>
+					<Button
+						variant="ghost"
+						size="xs"
+						onclick={() => {
+							budget.dismissActionError();
+						}}
+					>
+						Dismiss
+					</Button>
+				</div>
+			{/if}
 			{#if view.groups.length > 0 || (wide.current && selected)}
 				<div
 					class={[
@@ -559,13 +694,17 @@
 					<div class={['min-w-0 flex-1', budget.stale && 'opacity-60']} inert={budget.stale}>
 						{#if view.groups.length > 0}
 							<BudgetTable
+								{view}
 								groups={view.groups}
 								month={view.month}
 								selectedId={selected?.id ?? null}
+								{checkedIds}
 								{collapsed}
 								onselect={(id) => void select(id)}
 								onwaiting={(id) => void select(id, 'waiting')}
 								ontoggle={toggleGroup}
+								ontoggleCheck={toggleCategoryCheck}
+								ontoggleGroupCheck={toggleGroupCheck}
 								onadd={(group: { id: Id<'categoryGroups'>; name: string }) => {
 									add('category', group.id);
 								}}

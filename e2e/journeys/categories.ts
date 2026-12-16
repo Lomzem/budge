@@ -247,8 +247,9 @@ export const categories = {
 					await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeHidden();
 					await expect(other).not.toHaveAttribute('data-state', 'selected');
 					await expect(groceries).not.toHaveAttribute('data-state', 'selected');
-					const { x, y } = await centerOf(groceries.getByRole('cell').last());
-					await page.mouse.click(x, y);
+					const box = await groceries.getByRole('cell').last().boundingBox();
+					if (box === null) throw new Error('The Groceries Available cell has no box.');
+					await page.mouse.click(box.x + 4, box.y + box.height / 2);
 					await expect(groceries).toHaveAttribute('data-state', 'selected');
 				}
 			);

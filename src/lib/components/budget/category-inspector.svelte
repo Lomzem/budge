@@ -117,14 +117,27 @@
 			}
 		})
 	);
+	const READY_TO_ASSIGN_TARGET = '__ready_to_assign__';
+
 	const outgoing = $derived(mode === 'outOfThis');
 	const otherLabel = $derived(outgoing ? 'To' : 'From');
+	const toReadyToAssign = $derived(outgoing && otherId === READY_TO_ASSIGN_TARGET);
 	const other = $derived(others.flatMap((group) => group.categories).find((c) => c.id === otherId));
 	const source = $derived(outgoing ? category : other);
 	const destination = $derived(outgoing ? other : category);
 	const cents = $derived(parseCents(amount));
 	const projected = $derived(cents !== undefined && cents > 0 ? cents : 0);
 	const readyAfterCover = $derived(view.readyToAssign.amount + category.available);
+	const moveChoices = $derived([
+		...(outgoing ? [{ value: READY_TO_ASSIGN_TARGET, label: 'Ready to Assign' }] : []),
+		...others.map((group) => ({
+			group: group.label,
+			choices: group.categories.map((choice) => ({
+				value: choice.id,
+				label: `${choice.name}${choice.payment ? ' payment reserve' : ''} (${formatCents(choice.available)})`
+			}))
+		}))
+	]);
 
 	const breakdown = $derived([
 		{ label: 'Carried forward', cents: category.priorAvailable, assigned: false },
@@ -149,13 +162,51 @@
 		section?.querySelector<HTMLElement>(`#${control}`)?.focus();
 	}
 
+	async function moveBackToReadyToAssign(sentCents: number, sentAmount: string) {
+		moving = true;
+		const ok = await budget.moveToReadyToAssign(category.id, sentCents);
+		moving = false;
+		if (ok) {
+			if (amount === sentAmount) amount = '';
+			done = `Moved ${formatCents(sentCents)} from ${category.name} to Ready to Assign.`;
+		} else {
+			moveError = budget.actionError || "Budge couldn't move the money. Try again.";
+		}
+	}
+
+	async function moveBetweenCategories(
+		target: CategoryBudget,
+		sentCents: number,
+		sentAmount: string
+	) {
+		const from = outgoing ? category : target;
+		const to = outgoing ? target : category;
+		moving = true;
+		const moved = await attempt(() => budget.moveMoney(from.id, to.id, sentCents));
+		moving = false;
+		if (!moved.ok) {
+			moveError = moved.error?.message ?? "Budge couldn't move the money. Try again.";
+			return;
+		}
+		if (amount === sentAmount) {
+			amount = '';
+			if (mode === 'cover') {
+				moveOpen = false;
+				mode = 'intoThis';
+				otherId = '';
+				focusAfterSave();
+			}
+		}
+		done = `Moved ${formatCents(sentCents)} from ${from.name} to ${to.name}.`;
+	}
+
 	async function move(event: SubmitEvent) {
 		event.preventDefault();
 		moveError = '';
 		moveInvalid = null;
 		done = '';
 		if (moving || covering) return;
-		if (other === undefined) {
+		if (!toReadyToAssign && other === undefined) {
 			refuseMove('move-category', 'Pick a Category.');
 			return;
 		}
@@ -163,27 +214,8 @@
 			refuseMove('move-amount', 'Enter an amount above zero, such as 25.00.');
 			return;
 		}
-		const sent = {
-			from: outgoing ? category : other,
-			to: outgoing ? other : category,
-			cents,
-			amount
-		};
-		moving = true;
-		const moved = await attempt(() => budget.moveMoney(sent.from.id, sent.to.id, sent.cents));
-		moving = false;
-		if (moved.ok) {
-			if (amount === sent.amount) {
-				amount = '';
-				if (mode === 'cover') {
-					moveOpen = false;
-					mode = 'intoThis';
-					otherId = '';
-					focusAfterSave();
-				}
-			}
-			done = `Moved ${formatCents(sent.cents)} from ${sent.from.name} to ${sent.to.name}.`;
-		} else moveError = moved.error?.message ?? "Budge couldn't move the money. Try again.";
+		if (toReadyToAssign) await moveBackToReadyToAssign(cents, amount);
+		else if (other !== undefined) await moveBetweenCategories(other, cents, amount);
 	}
 
 	function focusAfterSave() {
@@ -227,6 +259,7 @@
 	}
 
 	function swap() {
+		if (outgoing && otherId === READY_TO_ASSIGN_TARGET) otherId = '';
 		mode = outgoing ? 'intoThis' : 'outOfThis';
 	}
 
@@ -515,7 +548,7 @@
 					aria-describedby={moveInvalid === 'move-category' ? 'move-error' : undefined}
 					bind:value={otherId}
 					wrap
-					shown={other?.name}
+					shown={toReadyToAssign ? 'Ready to Assign' : other?.name}
 					placeholder="Pick a Category"
 					onValueChange={() => {
 						if (moveInvalid === 'move-category') {
@@ -527,22 +560,37 @@
 							else section?.querySelector<HTMLInputElement>('#move-amount')?.focus();
 						});
 					}}
-					choices={others.map((group) => ({
-						group: group.label,
-						choices: group.categories.map((other) => ({
-							value: other.id,
-							label: `${other.name}${other.payment ? ' payment reserve' : ''} (${formatCents(other.available)})`
-						}))
-					}))}
+					choices={moveChoices}
 				/>
 			</div>
-			{#if source && destination}
+			{#if source && (destination || toReadyToAssign)}
+				{@const previewBalances = [
+					{
+						id: source.id,
+						name: `${source.name}${source.payment ? ' payment reserve' : ''}`,
+						available: source.available,
+						delta: -projected
+					},
+					toReadyToAssign
+						? {
+								id: READY_TO_ASSIGN_TARGET,
+								name: 'Ready to Assign',
+								available: view.readyToAssign.amount,
+								delta: projected
+							}
+						: {
+								id: destination!.id,
+								name: `${destination!.name}${destination!.payment ? ' payment reserve' : ''}`,
+								available: destination!.available,
+								delta: projected
+							}
+				]}
 				<dl class="flex flex-col gap-1 text-sm tabular-nums">
-					{#each [source, destination] as balance (balance.id)}
-						{@const after = balance.available + (balance.id === source.id ? -projected : projected)}
+					{#each previewBalances as balance (balance.id)}
+						{@const after = balance.available + balance.delta}
 						<div class="flex flex-wrap justify-between gap-x-2">
 							<dt class="min-w-0 break-words">
-								{balance.name}{balance.payment ? ' payment reserve' : ''}
+								{balance.name}
 							</dt>
 							<dd class="ml-auto flex flex-wrap justify-end gap-x-1">
 								<span class="sr-only">Available </span>{formatCents(balance.available)}
