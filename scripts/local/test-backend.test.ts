@@ -17,13 +17,13 @@ import { processGroupAlive } from './processes';
 afterEach(removeFakeCheckouts);
 
 const setupSteps = ['build', 'install'] as const;
-const cases = Array.from({ length: 30 }, (_, i) => 'feature/case-' + String(i));
+const cases = Array.from({ length: 40 }, (_, i) => 'feature/case-' + String(i));
 
-test('three isolated workers pass and publish shard 10 exactly once', () => {
-	checkRun('success', '', 3);
+test('four isolated workers pass and publish shard 10 exactly once', () => {
+	checkRun('success', '', 4);
 });
 
-test('a two-journey shard stops after the primary without testing or publishing', () => {
+test('a three-journey shard stops after the primary without testing or publishing', () => {
 	checkRun('undersized', '', 1);
 });
 
@@ -35,20 +35,20 @@ test.each(setupSteps)(
 );
 
 test.each(setupSteps)(
-	'if %s fails during worker startup, all three backends stop without testing or publishing',
+	'if %s fails during worker startup, all four backends stop without testing or publishing',
 	(step) => {
-		checkRun(step, 'bun fail.js', 3);
+		checkRun(step, 'bun fail.js', 4);
 	}
 );
 
 test('a late build failure and a wrong identity on the second backend to start prevent writes to that backend', () => {
-	checkRun('build', 'bun fail.js', 3, 2);
+	checkRun('build', 'bun fail.js', 4, 2);
 });
 
-test.each([2, 3])(
+test.each([2, 3, 4])(
 	'a wrong identity on backend %i fails the shard even when the others pass',
 	(worker) => {
-		checkRun('identity', '', 3, worker);
+		checkRun('identity', '', 4, worker);
 	}
 );
 
@@ -78,7 +78,7 @@ const errors = {
 };
 type Scenario = keyof typeof errors | 'success';
 function fixture(step: Scenario, failure: string, wrongWorker: number) {
-	const discovered = step === 'undersized' ? cases.slice(0, 20) : cases;
+	const discovered = step === 'undersized' ? cases.slice(0, 30) : cases;
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
 	const runTests = step === 'identity' || step === 'success';
@@ -88,7 +88,7 @@ function fixture(step: Scenario, failure: string, wrongWorker: number) {
 		'fail.js': `
 			import { readFileSync } from 'node:fs';
 			const deadline = Date.now() + 5000;
-			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 3 && Date.now() < deadline)
+			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 4 && Date.now() < deadline)
 				await Bun.sleep(20);
 			process.exit(7);
 		`,
@@ -244,6 +244,7 @@ function checkReport(output: string) {
 	expect(report.passed.map(([name]) => name).sort()).toEqual([
 		'feature/case-19',
 		'feature/case-29',
+		'feature/case-39',
 		'feature/case-9'
 	]);
 	for (const row of report.passed) {
