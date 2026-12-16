@@ -281,7 +281,7 @@
 	id="category-inspector"
 	aria-label={category.name}
 	tabindex="-1"
-	class="flex min-w-0 flex-col gap-3 outline-none sm:gap-4"
+	class="flex min-w-0 flex-col gap-4 outline-none sm:gap-5"
 	onkeydown={keydown}
 >
 	<div
@@ -301,7 +301,7 @@
 			}}
 		>
 			{#snippet children(name: string)}
-				<h2 class="min-w-0 flex-1 text-lg font-bold break-words">
+				<h2 class="min-w-0 flex-1 text-lg font-semibold break-words">
 					{name}
 					{#if hidden}<span class="block text-xs font-normal text-muted-foreground">
 							Hidden
@@ -359,7 +359,7 @@
 			</span>
 			<span
 				class={[
-					'font-bold whitespace-nowrap tabular-nums',
+					'font-semibold whitespace-nowrap tabular-nums',
 					readyToAssign < 0 ? 'text-destructive' : 'text-funded'
 				]}
 			>
@@ -368,7 +368,7 @@
 		</p>
 	{/if}
 
-	<dl class="flex flex-col gap-1 text-sm">
+	<dl class="flex flex-col gap-2 text-sm">
 		{#each breakdown as row (row.label)}
 			{#if editAssigned && row.assigned}
 				<div class="flex items-center justify-between gap-4">
@@ -397,7 +397,7 @@
 				</div>
 			{/if}
 		{/each}
-		<div class="flex justify-between gap-4 border-t pt-1 font-medium">
+		<div class="flex justify-between gap-4 border-t pt-2 font-medium">
 			<dt>Available</dt>
 			<dd class={['text-right tabular-nums', status?.class]}>
 				<span class="whitespace-nowrap">{formatCents(category.available)}</span>
@@ -431,7 +431,7 @@
 	{/if}
 
 	{#if category.available < 0}
-		<div class="flex flex-col gap-1">
+		<div class="flex flex-col gap-2">
 			{#if readyAfterCover < 0}
 				<p class="flex flex-wrap justify-between gap-x-2 text-sm text-destructive tabular-nums">
 					Ready to Assign after cover <span>{formatCents(readyAfterCover)}</span>
@@ -475,6 +475,7 @@
 					<AssignNeededButton
 						categoryId={openedForId}
 						needed={category.payment.uncovered}
+						variant={category.available < 0 ? 'outline' : 'default'}
 						onassigned={announceAssigned}
 					/>
 				{/if}
@@ -493,6 +494,7 @@
 					<AssignNeededButton
 						categoryId={openedForId}
 						needed={category.target.needed}
+						variant={category.available < 0 ? 'outline' : 'default'}
 						onassigned={announceAssigned}
 					/>
 				{/if}

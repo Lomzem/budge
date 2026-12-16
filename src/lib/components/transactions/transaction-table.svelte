@@ -1563,7 +1563,7 @@
 	</DropdownMenu.CheckboxItem>
 {/snippet}
 
-<div class="flex flex-col gap-1.5 sm:gap-3">
+<div class="flex flex-col gap-3 sm:gap-5">
 	{@render header(compactActions.current ? mobileActions : undefined)}
 	<TransactionFilters
 		bind:values={filterValues}

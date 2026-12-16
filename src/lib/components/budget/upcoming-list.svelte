@@ -22,8 +22,8 @@
 </script>
 
 {#if upcoming.length > 0}
-	<section aria-label="Upcoming" class="flex flex-col gap-2">
-		<h2 class="font-semibold">
+	<section aria-label="Upcoming" class="flex flex-col gap-3">
+		<h2 class="font-medium">
 			{#if compact}
 				<button
 					type="button"
@@ -43,7 +43,7 @@
 		</h2>
 		{#if !compact || expanded}
 			<div id={listId}>
-				<div class="flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+				<div class="flex items-baseline justify-between gap-3 pb-1 text-xs text-muted-foreground">
 					<span>Due</span>
 					<span>Target</span>
 				</div>
@@ -54,7 +54,7 @@
 							<button
 								type="button"
 								data-upcoming-category-id={row.id}
-								class="flex min-h-11 w-full flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm py-2 text-left"
+								class="flex min-h-11 w-full flex-wrap items-baseline gap-x-3 gap-y-1 rounded-md px-1 py-2 text-left transition-colors hover:bg-muted/60"
 								onclick={() => {
 									onselect(row);
 								}}

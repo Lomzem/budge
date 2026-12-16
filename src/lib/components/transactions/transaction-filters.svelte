@@ -175,7 +175,7 @@
 <form
 	role="search"
 	aria-label="Search and filter Transactions"
-	class="@container flex flex-col gap-3"
+	class="@container flex flex-col gap-4"
 	onsubmit={(event) => {
 		event.preventDefault();
 		submitSearch();

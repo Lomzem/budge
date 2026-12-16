@@ -350,27 +350,31 @@
 			</span>
 		{/if}
 		{#if group.kind === 'normal' && !nameEditing.current}
-			<DropdownMenu.Root onOpenChange={tracksMenu(category.id)}>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button
-							variant="ghost"
-							size="icon-xs"
-							aria-label="Row actions for {category.name}"
-							{...props}
-						>
-							<EllipsisIcon aria-hidden="true" />
-						</Button>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(category.id)}>
-					<MenuEntries menu="dropdown" entries={categoryEntries(category, group)} />
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
+			<span
+				class="shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 hover:opacity-100"
+			>
+				<DropdownMenu.Root onOpenChange={tracksMenu(category.id)}>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								aria-label="Row actions for {category.name}"
+								{...props}
+							>
+								<EllipsisIcon aria-hidden="true" />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(category.id)}>
+						<MenuEntries menu="dropdown" entries={categoryEntries(category, group)} />
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</span>
 		{/if}
 	</div>
 	{#if category.target}
-		<div class="mt-1 xs:pl-3">
+		<div class="mt-1.5 xs:pl-3">
 			<TargetBar target={category.target} name={category.name} />
 		</div>
 	{/if}
@@ -378,13 +382,13 @@
 		<span class="block text-xs whitespace-normal xs:pl-3 {status.class}">{status.text}</span>
 	{/if}
 	{#if needed > 0}
-		<div class="mt-1 max-sm:mt-0 xs:pl-3 pointer-coarse:*:min-h-11">
+		<div class="mt-1.5 xs:pl-3 pointer-coarse:*:min-h-11">
 			<AssignNeededButton
 				categoryId={category.id}
 				{needed}
 				label="Assign {formatCents(needed)} to {category.name}"
 				size="xs"
-				variant="outline"
+				variant="subtle"
 				onassigned={() => {
 					focusName(category.id);
 				}}
@@ -452,9 +456,7 @@
 						]}
 					/>
 					<span class="min-w-0">
-						<span
-							class="block text-sm font-semibold break-words whitespace-normal max-sm:leading-5"
-						>
+						<span class="block text-sm font-medium break-words whitespace-normal max-sm:leading-5">
 							{shown}
 						</span>
 						{#if shut && overspent > 0}
@@ -486,18 +488,22 @@
 			</span>
 		{/if}
 		{#if group.kind === 'normal'}
-			<DropdownMenu.Root onOpenChange={tracksMenu(group.id)}>
-				<DropdownMenu.Trigger>
-					{#snippet child({ props })}
-						<Button variant="ghost" size="icon-xs" aria-label="{group.name} actions" {...props}>
-							<EllipsisIcon aria-hidden="true" />
-						</Button>
-					{/snippet}
-				</DropdownMenu.Trigger>
-				<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(group.id)}>
-					<MenuEntries menu="dropdown" entries={groupEntries(group)} />
-				</DropdownMenu.Content>
-			</DropdownMenu.Root>
+			<span
+				class="shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 hover:opacity-100"
+			>
+				<DropdownMenu.Root onOpenChange={tracksMenu(group.id)}>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button variant="ghost" size="icon-xs" aria-label="{group.name} actions" {...props}>
+								<EllipsisIcon aria-hidden="true" />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" onCloseAutoFocus={keepFocusForRename(group.id)}>
+						<MenuEntries menu="dropdown" entries={groupEntries(group)} />
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			</span>
 		{/if}
 	</div>
 	{#if actions.failure?.id === group.id}
@@ -523,7 +529,7 @@
 {/snippet}
 
 <div
-	class="@container max-sm:-mx-2 max-sm:[&_tbody_td]:py-0 max-sm:[&_tbody_th]:py-0 max-sm:[&_thead_th]:h-9 max-sm:[&_thead_th]:pb-1 max-sm:[&_thead_th]:leading-4"
+	class="@container max-sm:[&_tbody_td]:py-1.5 max-sm:[&_tbody_th]:py-1.5 max-sm:[&_thead_th]:h-9 max-sm:[&_thead_th]:pb-1.5 max-sm:[&_thead_th]:leading-4"
 >
 	<Table.Root layout="fixed">
 		<Table.Header>

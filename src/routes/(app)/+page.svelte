@@ -124,7 +124,7 @@
 			.map((group) => ({ id: group.id, name: group.name })) ?? []
 	);
 
-	const wide = new MediaQuery('(min-width: 1024px)');
+	const wide = new MediaQuery('(min-width: 1280px)');
 	type SelectionSource = 'category' | 'overspent' | 'upcoming' | 'hidden' | 'waiting';
 	let selection = $state<{
 		id: Id<'categories'>;
@@ -452,11 +452,11 @@
 {:else if !ready || view === undefined}
 	<p role="status" class="text-muted-foreground">Loading…</p>
 {:else}
-	<div class="flex flex-col gap-0.5 max-sm:-mt-3 sm:gap-6">
-		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-1 sm:gap-y-4">
-			<div class="flex w-full flex-col gap-1 sm:w-auto">
+	<div class="flex flex-col gap-3 sm:gap-7">
+		<header class="flex flex-wrap items-end justify-between gap-x-8 gap-y-2 sm:gap-y-4">
+			<div class="flex w-full flex-col gap-1.5 sm:w-auto">
 				<h1 class="text-2xl font-bold tracking-tight max-sm:sr-only">Budget</h1>
-				<div class="-mx-2 flex items-center justify-between sm:mr-0 sm:gap-1">
+				<div class="flex items-center justify-between sm:gap-1">
 					<Button
 						variant="ghost"
 						size="icon"
@@ -470,7 +470,7 @@
 					</Button>
 					<h2
 						aria-live="polite"
-						class="min-w-0 text-center text-base font-bold whitespace-nowrap sm:min-w-40 sm:text-lg"
+						class="min-w-0 text-center text-base font-semibold whitespace-nowrap sm:min-w-40 sm:text-lg"
 					>
 						<MonthPicker />
 					</h2>
@@ -591,7 +591,7 @@
 			</div>
 		{/if}
 
-		<section aria-label="Categories" class="flex flex-col gap-3">
+		<section aria-label="Categories" class="flex flex-col gap-4">
 			<div class="hidden flex-wrap items-center gap-2 sm:flex">
 				<Button
 					variant="outline"
@@ -685,10 +685,7 @@
 			{/if}
 			{#if view.groups.length > 0 || (wide.current && selected)}
 				<div
-					class={[
-						'lg:flex lg:items-start lg:gap-8',
-						!selected && view.upcoming.length === 0 && 'max-w-5xl'
-					]}
+					class={['xl:flex xl:items-start xl:gap-8', !selected && 'max-w-5xl']}
 					aria-busy={budget.stale}
 				>
 					<div class={['min-w-0 flex-1', budget.stale && 'opacity-60']} inert={budget.stale}>
@@ -711,7 +708,7 @@
 							/>
 						{/if}
 					</div>
-					{#if wide.current && (selected || view.upcoming.length > 0)}
+					{#if wide.current && selected}
 						<div
 							class={[
 								'sticky top-8 -m-1 flex max-h-side-panel-height w-82 shrink-0 flex-col',
@@ -721,23 +718,15 @@
 						>
 							<ScrollArea>
 								<div class="flex flex-col gap-6 p-1">
-									{#if selected}
-										<div class="rounded-lg border bg-card p-5">{@render inspector()}</div>
-									{:else}
-										<UpcomingList
-											upcoming={view.upcoming}
-											today={budget.today}
-											hidden={view.hidden}
-											onselect={openUpcoming}
-										/>
-									{/if}
+									<div class="rounded-lg border bg-card p-5">{@render inspector()}</div>
 								</div>
 							</ScrollArea>
 						</div>
 					{/if}
 				</div>
-			{:else if wide.current}
-				<div inert={budget.stale}>
+			{/if}
+			{#if wide.current && !selected && view.upcoming.length > 0}
+				<div class="max-w-5xl border-t pt-6" inert={budget.stale}>
 					<UpcomingList
 						upcoming={view.upcoming}
 						today={budget.today}

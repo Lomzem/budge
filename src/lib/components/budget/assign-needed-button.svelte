@@ -16,7 +16,7 @@
 		needed: number;
 		label?: string | undefined;
 		size?: 'wrap' | 'xs';
-		variant?: 'default' | 'outline';
+		variant?: 'default' | 'outline' | 'subtle';
 		onassigned: (cents: number) => void;
 	} = $props();
 

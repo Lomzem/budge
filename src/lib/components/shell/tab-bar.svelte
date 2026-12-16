@@ -37,14 +37,14 @@
 				<a
 					href={resolve(section.href)}
 					aria-current={sectionCurrent(section, page.url.pathname)}
-					class="group flex h-16 flex-col items-center justify-center gap-1 text-xs text-muted-foreground aria-[current]:text-sidebar-accent-foreground"
+					class="group flex h-16 flex-col items-center justify-center gap-1 text-xs text-muted-foreground aria-[current]:text-primary"
 				>
 					<span class="grid text-center">
-						<span aria-hidden="true" class="invisible col-start-1 row-start-1 font-bold">
+						<span aria-hidden="true" class="invisible col-start-1 row-start-1 font-semibold">
 							{section.label}
 						</span>
 						<span
-							class="col-start-1 row-start-1 group-aria-[current]:font-bold group-aria-[current]:underline group-aria-[current]:underline-offset-4"
+							class="col-start-1 row-start-1 group-aria-[current]:font-semibold group-aria-[current]:underline group-aria-[current]:underline-offset-4"
 						>
 							{section.label}
 						</span>
