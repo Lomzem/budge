@@ -2,8 +2,13 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitest/config';
 
+const previewOnly = process.env.BUDGE_PREVIEW_ONLY === '1' && !process.env.VERCEL;
+
 export default defineConfig({
 	plugins: [tailwindcss(), sveltekit()],
+	...(previewOnly
+		? { build: { minify: false, reportCompressedSize: false, sourcemap: false } }
+		: {}),
 	test: {
 		projects: [
 			{
