@@ -15,7 +15,7 @@ import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/s
 import { requireOwner } from './lib/owner';
 import { publicError } from './lib/publicError';
 import { requireIsoDate } from './lib/settings';
-import { toRow } from './lib/transactionRows';
+import { RowReader, toRow } from './lib/transactionRows';
 import {
 	canUnapprove,
 	categorizeTransaction,
@@ -128,7 +128,8 @@ export async function readTransactions(
 	ctx: QueryCtx,
 	{ approval, bankChanges, paginationOpts, ...args }: TransactionsQuery
 ): Promise<Infer<typeof transactionPage>> {
-	if (args.accountId !== undefined && (await ctx.db.get('accounts', args.accountId)) === null) {
+	const reader = new RowReader(ctx);
+	if (args.accountId !== undefined && (await reader.account(args.accountId)) === null) {
 		throw publicError('NOT_FOUND');
 	}
 	const searching = (args.search ?? '').trim() !== '';
@@ -144,9 +145,10 @@ export async function readTransactions(
 		bankChanges === true
 			? await withBankChanges(ctx, filters, approval, paginationOpts)
 			: await pageOf(ctx, filters, searching, approval, paginationOpts);
+	reader.seedTransactions(result.page);
 	return {
 		...result,
-		page: await Promise.all(result.page.map((transaction) => toRow(ctx, transaction)))
+		page: await Promise.all(result.page.map((transaction) => toRow(ctx, transaction, reader)))
 	};
 }
 
