@@ -14,22 +14,26 @@ import {
 import { isAbsolute, join } from 'node:path';
 import type { TestRuntime } from './backend';
 import release from './convex-release.json';
-import { exitCode } from './processes';
+import { exitCode, sleep } from './processes';
 
 const assets: Readonly<Record<string, { name: string; size: number; sha256: string }>> =
 	release.assets;
+
+class TransientDownloadError extends Error {}
 
 function downloadFailed(): never {
 	throw new Error('Backend download failed.');
 }
 
-async function download(name: string, size: number) {
-	const url =
-		'https://github.com/convex/convex-backend/releases/download/' + release.version + '/' + name;
-	const signal = AbortSignal.timeout(45000);
-	const redirect = await fetch(url, { signal, credentials: 'omit', redirect: 'manual' }).catch(
-		downloadFailed
-	);
+function transientDownloadFailed(cause?: unknown): never {
+	throw new TransientDownloadError('Backend download failed.', { cause });
+}
+
+function isServerError(status: number) {
+	return status >= 500 && status < 600;
+}
+
+function releaseAssetUrl(redirect: Response) {
 	const location = URL.parse(redirect.headers.get('location') ?? '');
 	if (
 		redirect.status !== 302 ||
@@ -39,16 +43,39 @@ async function download(name: string, size: number) {
 		location.password
 	)
 		throw new Error('Unexpected backend download redirect.');
-	const response = await fetch(location, { signal, credentials: 'omit', redirect: 'error' }).catch(
-		downloadFailed
+	return location;
+}
+
+async function downloadOnce(url: string, size: number) {
+	const signal = AbortSignal.timeout(45000);
+	const redirect = await fetch(url, { signal, credentials: 'omit', redirect: 'manual' }).catch(
+		transientDownloadFailed
 	);
+	if (isServerError(redirect.status)) transientDownloadFailed();
+	const location = releaseAssetUrl(redirect);
+	const response = await fetch(location, { signal, credentials: 'omit', redirect: 'error' }).catch(
+		transientDownloadFailed
+	);
+	if (isServerError(response.status)) transientDownloadFailed();
 	if (
 		response.status !== 200 ||
 		response.headers.get('content-length') !== String(size) ||
 		response.headers.has('content-encoding')
 	)
 		downloadFailed();
-	return new Uint8Array(await response.arrayBuffer().catch(downloadFailed));
+	return new Uint8Array(await response.arrayBuffer().catch(transientDownloadFailed));
+}
+
+async function download(name: string, size: number) {
+	const url =
+		'https://github.com/convex/convex-backend/releases/download/' + release.version + '/' + name;
+	try {
+		return await downloadOnce(url, size);
+	} catch (error) {
+		if (!(error instanceof TransientDownloadError)) throw error;
+		await sleep(500);
+		return await downloadOnce(url, size);
+	}
 }
 
 function readArchive(path: string, size: number) {
