@@ -79,19 +79,35 @@ function alikeKey(amount: number, date: string): string {
 
 function parseIsoTime(date: string, cache: Map<string, number>): number {
 	let time = cache.get(date);
-	if (time === undefined) {
+	if (time !== undefined) return time;
+	if (date.length === 10 && date.charCodeAt(4) === 45 && date.charCodeAt(7) === 45) {
+		const year =
+			(date.charCodeAt(0) - 48) * 1000 +
+			(date.charCodeAt(1) - 48) * 100 +
+			(date.charCodeAt(2) - 48) * 10 +
+			(date.charCodeAt(3) - 48);
+		const month = (date.charCodeAt(5) - 48) * 10 + (date.charCodeAt(6) - 48);
+		const day = (date.charCodeAt(8) - 48) * 10 + (date.charCodeAt(9) - 48);
+		time = Date.UTC(year, month - 1, day);
+	} else {
 		time = Date.parse(date);
-		cache.set(date, time);
 	}
+	cache.set(date, time);
 	return time;
 }
 
-function buildRepeatIndex<T>(rows: readonly KnownRow<T>[]): RepeatIndex<T> {
+function buildRepeatIndex<T>(
+	rows: readonly KnownRow<T>[],
+	noIdAmounts: ReadonlySet<number>
+): RepeatIndex<T> {
 	const byKey = new Map<string, Bucket<number>>();
 	const byTx = new Map<T, Bucket<number>>();
+	if (noIdAmounts.size === 0) {
+		return { rows, used: new Uint8Array(0), byKey, byTx };
+	}
 	for (let i = 0; i < rows.length; i++) {
 		const row = rows[i];
-		if (row === undefined) continue;
+		if (row === undefined || !noIdAmounts.has(row.amount)) continue;
 		pushBucket(byKey, repeatKey(row), i);
 		if (row.transactionId !== undefined) pushBucket(byTx, row.transactionId, i);
 	}
@@ -151,16 +167,27 @@ function matchPoolCandidates<T>(
 	dateCache: Map<string, number>
 ): T[] {
 	if (entries === undefined) return [];
-	const matched: { id: T; distance: number }[] = [];
+	let firstId: T | undefined;
+	let firstDistance = 0;
+	let hasFirst = false;
+	let matched: { id: T; distance: number }[] | undefined;
 	for (const entry of entries) {
 		if (taken.has(entry.id)) continue;
 		const time = entry.time ?? (entry.time = parseIsoTime(entry.date, dateCache));
 		const distance = Math.abs(time - at);
-		if (distance <= MATCH_WINDOW_MS) matched.push({ id: entry.id, distance });
+		if (distance > MATCH_WINDOW_MS) continue;
+		if (!hasFirst) {
+			firstId = entry.id;
+			firstDistance = distance;
+			hasFirst = true;
+		} else {
+			matched ??= [{ id: firstId as T, distance: firstDistance }];
+			matched.push({ id: entry.id, distance });
+		}
 	}
-	if (matched.length > 1) {
-		matched.sort((a, b) => a.distance - b.distance);
-	}
+	if (!hasFirst) return [];
+	if (matched === undefined) return [firstId as T];
+	matched.sort((a, b) => a.distance - b.distance);
 	return matched.map((entry) => entry.id);
 }
 
@@ -198,11 +225,15 @@ export function matchBankRows<T>(
 	context: MatchContext<T>
 ): MatchDecision<T>[] {
 	const seenIds = new Set(context.knownImportIds);
-	const repeats = buildRepeatIndex(context.knownRowsWithoutId ?? []);
 	const taken = new Set<T>();
 	const fromFile = source !== 'plaid';
 	const rowAmounts = new Set<number>();
-	for (const row of rows) rowAmounts.add(row.amount);
+	const noIdAmounts = new Set<number>();
+	for (const row of rows) {
+		rowAmounts.add(row.amount);
+		if (row.sourceId === undefined) noIdAmounts.add(row.amount);
+	}
+	const repeats = buildRepeatIndex(context.knownRowsWithoutId ?? [], noIdAmounts);
 	const poolByAmount = new Map<number, PoolEntry<T>[]>();
 	const alikesByKey = new Map<string, Bucket<T>>();
 	const alikeTaken = new Set<T>();
@@ -212,7 +243,7 @@ export function matchBankRows<T>(
 		if (!rowAmounts.has(candidate.amount)) continue;
 		const linkedHere = candidate.linkedFromFeed ?? candidate.linkedSources.includes(source);
 		if (linkedHere) {
-			if (fromFile)
+			if (fromFile && noIdAmounts.has(candidate.amount))
 				pushBucket(alikesByKey, alikeKey(candidate.amount, candidate.date), candidate.id);
 			continue;
 		}
