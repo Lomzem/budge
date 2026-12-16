@@ -65,7 +65,7 @@ export async function withTestBackend(
 				throw new Error('Expected a clean test checkout.');
 			writeFileSync(
 				join(dir, 'convex/testReset.ts'),
-				"export { clear } from '../scripts/local/test-reset';\n",
+				"export { clear, reset } from '../scripts/local/test-reset';\n",
 				{ flag: 'wx' }
 			);
 			if (purpose === 'capacity')

@@ -248,40 +248,58 @@ export const settle = internalMutation({
 	}
 });
 
+export async function recordBankAccounts(
+	ctx: MutationCtx,
+	{
+		connectionId,
+		answersRequestAt,
+		accounts
+	}: {
+		connectionId: Id<'bankConnections'>;
+		answersRequestAt?: number | null | undefined;
+		accounts: {
+			externalId: string;
+			name: string;
+			mask?: string | undefined;
+			kind?: 'cash' | 'creditCard' | undefined;
+		}[];
+	}
+) {
+	if (accounts.length > MAX_CONNECTION_ACCOUNTS) {
+		throw publicError(
+			'INVALID_INPUT',
+			`A Bank Connection has at most ${String(MAX_CONNECTION_ACCOUNTS)} Accounts.`
+		);
+	}
+	const connection = await ctx.db.get('bankConnections', connectionId);
+	if (connection === null) return null;
+	for (const { externalId, name, mask, kind } of accounts) {
+		const known = await findConnectionAccount(ctx, connectionId, externalId);
+		if (known === null) {
+			await ctx.db.insert('connectionAccounts', {
+				connectionId,
+				externalId,
+				name,
+				...(mask === undefined ? {} : { mask }),
+				...(kind === undefined ? {} : { kind }),
+				state: 'held'
+			});
+		} else if (known.state === 'mapped') {
+			await ctx.db.patch('connectionAccounts', known._id, { name, mask });
+		} else {
+			await ctx.db.patch('connectionAccounts', known._id, { name, mask, kind });
+		}
+	}
+	if (answersRequestAt != null && connection.accountsCheckRequestedAt === answersRequestAt) {
+		await ctx.db.patch('bankConnections', connectionId, { accountsCheckRequestedAt: undefined });
+	}
+	return null;
+}
+
 export const recordAccounts = internalMutation({
 	args: recordAccountsArgs,
 	returns: v.null(),
-	handler: async (ctx, { connectionId, answersRequestAt, accounts }) => {
-		if (accounts.length > MAX_CONNECTION_ACCOUNTS) {
-			throw publicError(
-				'INVALID_INPUT',
-				`A Bank Connection has at most ${String(MAX_CONNECTION_ACCOUNTS)} Accounts.`
-			);
-		}
-		const connection = await ctx.db.get('bankConnections', connectionId);
-		if (connection === null) return null;
-		for (const { externalId, name, mask, kind } of accounts) {
-			const known = await findConnectionAccount(ctx, connectionId, externalId);
-			if (known === null) {
-				await ctx.db.insert('connectionAccounts', {
-					connectionId,
-					externalId,
-					name,
-					...(mask === undefined ? {} : { mask }),
-					...(kind === undefined ? {} : { kind }),
-					state: 'held'
-				});
-			} else if (known.state === 'mapped') {
-				await ctx.db.patch('connectionAccounts', known._id, { name, mask });
-			} else {
-				await ctx.db.patch('connectionAccounts', known._id, { name, mask, kind });
-			}
-		}
-		if (answersRequestAt != null && connection.accountsCheckRequestedAt === answersRequestAt) {
-			await ctx.db.patch('bankConnections', connectionId, { accountsCheckRequestedAt: undefined });
-		}
-		return null;
-	}
+	handler: recordBankAccounts
 });
 
 export const startingBalanceBasis = internalQuery({
