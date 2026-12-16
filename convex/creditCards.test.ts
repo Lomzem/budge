@@ -51,7 +51,7 @@ describe('creating a Credit Card Account', () => {
 		const b = await budgetWithCard();
 
 		const view = await b.view();
-		expect(view.readyToAssign).toEqual({ amount: 300_000, uncategorized: 0 });
+		expect(view.readyToAssign).toMatchObject({ amount: 300_000, uncategorized: 0 });
 		expect(view.uncategorizedCount).toBe(0);
 		expect(await b.row('Discover')).toMatchObject({
 			activity: 0,
@@ -121,7 +121,7 @@ test('an Uncategorized card purchase moves its amount out of Ready to Assign', a
 
 	await b.buy('2026-08-03', -4_000);
 
-	expect((await b.view()).readyToAssign).toEqual({ amount: 296_000, uncategorized: -4_000 });
+	expect((await b.view()).readyToAssign).toMatchObject({ amount: 296_000, uncategorized: -4_000 });
 	expect(await b.row('Discover')).toMatchObject({ available: 4_000 });
 });
 

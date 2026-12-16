@@ -61,6 +61,14 @@ export interface BudgetInput<C extends string, G extends string, A extends strin
 
 export type AvailableStatus = 'funded' | 'underfunded' | 'overspent' | 'empty';
 
+export interface CategoryHistory {
+	lastMonthAssigned: number;
+	lastMonthSpent: number;
+	avgAssigned: number;
+	avgSpent: number;
+	overfunded: number;
+}
+
 export interface CategoryBudget<C extends string, A extends string = string> {
 	id: C;
 	name: string;
@@ -73,6 +81,15 @@ export interface CategoryBudget<C extends string, A extends string = string> {
 	target: TargetProgress | null;
 
 	payment: PaymentBudget<C, A> | null;
+	history: CategoryHistory;
+}
+
+export interface ReadyToAssignBreakdown {
+	income: number;
+	uncategorized: number;
+	assignedThisMonth: number;
+	assignedOtherMonths: number;
+	futureIncomeExcluded: number;
 }
 
 export interface PaymentBudget<C extends string, A extends string> {
@@ -101,6 +118,7 @@ export interface Budget<C extends string, G extends string, A extends string = s
 		amount: number;
 
 		uncategorized: number;
+		breakdown: ReadyToAssignBreakdown;
 	};
 
 	uncategorizedCount: number;
@@ -122,9 +140,28 @@ export interface Budget<C extends string, G extends string, A extends string = s
 }
 
 const UPCOMING_DAYS = 30;
+const HISTORY_WINDOW_MONTHS = 12;
+
+const EMPTY_HISTORY: CategoryHistory = {
+	lastMonthAssigned: 0,
+	lastMonthSpent: 0,
+	avgAssigned: 0,
+	avgSpent: 0,
+	overfunded: 0
+};
 
 export function neededOf(category: Pick<CategoryBudget<string>, 'target' | 'payment'>): number {
 	return category.payment?.uncovered ?? category.target?.needed ?? 0;
+}
+
+export function overfundedOf(
+	available: number,
+	target: TargetProgress | null,
+	isCardPayment: boolean
+): number {
+	if (isCardPayment || target === null || target.needed > 0) return 0;
+	if (available <= 0 || available <= target.definition.amount) return 0;
+	return available - target.definition.amount;
 }
 
 const sum = (
@@ -281,14 +318,143 @@ function accumulateAssignment<C extends string>(
 	}
 }
 
+interface HistoryAccumulator<C extends string> {
+	windowMonthIndex: Map<string, number>;
+	assignedSlots: Map<C, number[]>;
+	activitySlots: Map<C, number[]>;
+	earliestPriorMonth: string | null;
+}
+
+function createHistoryAccumulator<C extends string>(month: string): HistoryAccumulator<C> {
+	const windowMonthIndex = new Map<string, number>();
+	for (let i = 0; i < HISTORY_WINDOW_MONTHS; i++) {
+		windowMonthIndex.set(addMonths(month, i - HISTORY_WINDOW_MONTHS), i);
+	}
+	return {
+		windowMonthIndex,
+		assignedSlots: new Map<C, number[]>(),
+		activitySlots: new Map<C, number[]>(),
+		earliestPriorMonth: null
+	};
+}
+
+function addWindowSlot<C extends string>(
+	map: Map<C, number[]>,
+	key: C,
+	slot: number,
+	amount: number
+) {
+	let slots = map.get(key);
+	if (slots === undefined) {
+		slots = new Array<number>(HISTORY_WINDOW_MONTHS).fill(0);
+		map.set(key, slots);
+	}
+	slots[slot] = (slots[slot] ?? 0) + amount;
+}
+
+function recordPriorMonth<C extends string>(history: HistoryAccumulator<C>, rowMonth: string) {
+	if (history.earliestPriorMonth === null || rowMonth < history.earliestPriorMonth) {
+		history.earliestPriorMonth = rowMonth;
+	}
+}
+
 interface IndexedBudget<C extends string, A extends string> {
 	sumsByMonth: Map<string, MonthSums<C>>;
 	baseAssigned: Map<C, number>;
 	baseActivity: Map<C, number>;
 	cardBalance: Map<A, number>;
 	cardSpent: Map<A, Map<string, number>>;
-	readyToAssign: { amount: number; uncategorized: number };
+	history: HistoryAccumulator<C>;
+	windowMonths: number;
+	firstWindowSlot: number;
+	readyToAssign: {
+		amount: number;
+		uncategorized: number;
+		breakdown: ReadyToAssignBreakdown;
+	};
 	uncategorizedCount: number;
+}
+
+function resolveHistoryWindow(
+	month: string,
+	cutoverDate: string | null,
+	earliestPriorMonth: string | null
+) {
+	const firstMonth = cutoverDate === null ? null : monthOf(cutoverDate);
+	const effectiveFirst = firstMonth ?? earliestPriorMonth;
+	if (effectiveFirst === null || effectiveFirst >= month) {
+		return { windowMonths: 0, firstWindowSlot: HISTORY_WINDOW_MONTHS };
+	}
+	const twelveMonthsAgo = addMonths(month, -HISTORY_WINDOW_MONTHS);
+	const windowStart = effectiveFirst > twelveMonthsAgo ? effectiveFirst : twelveMonthsAgo;
+	const windowMonths = monthsBetween(windowStart, month);
+	return { windowMonths, firstWindowSlot: HISTORY_WINDOW_MONTHS - windowMonths };
+}
+
+function indexAssignments<C extends string, G extends string, A extends string>(
+	input: BudgetInput<C, G, A>,
+	buckets: readonly MonthSums<C>[],
+	baseAssigned: Map<C, number>,
+	firstViewed: string,
+	lastViewed: string,
+	history: HistoryAccumulator<C>
+) {
+	let assignedThisMonth = 0;
+	let assignedOtherMonths = 0;
+	for (const row of input.assignments) {
+		if (row.month === input.month) assignedThisMonth += row.amount;
+		else assignedOtherMonths += row.amount;
+		if (row.month < input.month) {
+			recordPriorMonth(history, row.month);
+			const slot = history.windowMonthIndex.get(row.month);
+			if (slot !== undefined)
+				addWindowSlot(history.assignedSlots, row.categoryId, slot, row.amount);
+		}
+		accumulateAssignment(buckets, baseAssigned, firstViewed, lastViewed, row);
+	}
+	return { assignedThisMonth, assignedOtherMonths };
+}
+
+function indexMonthlyTotals<C extends string, G extends string, A extends string>(
+	input: BudgetInput<C, G, A>,
+	buckets: readonly MonthSums<C>[],
+	baseActivity: Map<C, number>,
+	firstViewed: string,
+	lastViewed: string,
+	paymentCategoryOf: ReadonlyMap<A, C>,
+	readyToAssignIds: ReadonlySet<string>,
+	history: HistoryAccumulator<C>
+) {
+	let rawIncome = 0;
+	let rawUncategorized = 0;
+	let uncategorizedCount = 0;
+	const cardBalance = new Map<A, number>();
+	const cardSpent = new Map<A, Map<string, number>>();
+	for (const row of input.monthlyTotals) {
+		if (row.bucket === 'uncategorized') {
+			rawUncategorized += row.amount;
+			uncategorizedCount += row.count;
+		} else if (readyToAssignIds.has(row.bucket)) {
+			rawIncome += row.amount;
+		}
+		if (row.month < input.month) {
+			recordPriorMonth(history, row.month);
+			const isNormalBucket =
+				row.bucket !== 'uncategorized' &&
+				row.bucket !== 'transfer' &&
+				!readyToAssignIds.has(row.bucket);
+			const slot = isNormalBucket ? history.windowMonthIndex.get(row.month) : undefined;
+			if (slot !== undefined) {
+				addWindowSlot(history.activitySlots, row.bucket as C, slot, row.amount);
+			}
+		}
+		const payment = paymentCategoryOf.get(row.accountId);
+		accumulateActivity(buckets, baseActivity, firstViewed, lastViewed, row, payment);
+		if (payment !== undefined && row.month <= input.month) {
+			accumulateCardTotal(cardBalance, cardSpent, row.accountId, row.bucket, row.amount);
+		}
+	}
+	return { rawIncome, rawUncategorized, uncategorizedCount, cardBalance, cardSpent };
 }
 
 function indexBudgetInputs<C extends string, G extends string, A extends string>(
@@ -310,37 +476,45 @@ function indexBudgetInputs<C extends string, G extends string, A extends string>
 	);
 	const baseAssigned = new Map<C, number>();
 	const baseActivity = new Map<C, number>();
+	const history = createHistoryAccumulator<C>(input.month);
 
-	let totalAssigned = 0;
-	for (const row of input.assignments) {
-		totalAssigned += row.amount;
-		accumulateAssignment(buckets, baseAssigned, firstViewed, lastViewed, row);
-	}
+	const { assignedThisMonth, assignedOtherMonths } = indexAssignments(
+		input,
+		buckets,
+		baseAssigned,
+		firstViewed,
+		lastViewed,
+		history
+	);
+	const { rawIncome, rawUncategorized, uncategorizedCount, cardBalance, cardSpent } =
+		indexMonthlyTotals(
+			input,
+			buckets,
+			baseActivity,
+			firstViewed,
+			lastViewed,
+			paymentCategoryOf,
+			readyToAssignIds,
+			history
+		);
 
-	let rtaIncome = 0;
-	let uncategorized = 0;
-	let uncategorizedCount = 0;
-	const cardBalance = new Map<A, number>();
-	const cardSpent = new Map<A, Map<string, number>>();
-	for (const row of input.monthlyTotals) {
-		if (row.bucket === 'uncategorized') {
-			uncategorized += row.amount;
-			uncategorizedCount += row.count;
-		} else if (readyToAssignIds.has(row.bucket)) {
-			rtaIncome += row.amount;
-		}
-		const payment = paymentCategoryOf.get(row.accountId);
-		accumulateActivity(buckets, baseActivity, firstViewed, lastViewed, row, payment);
-		if (payment !== undefined && row.month <= input.month) {
-			accumulateCardTotal(cardBalance, cardSpent, row.accountId, row.bucket, row.amount);
-		}
-	}
-
+	let futureRtaIncome = 0;
+	let futureUncategorizedIncome = 0;
 	for (const transaction of input.transactionsAfterToday) {
 		if (transaction.amount <= 0 || transaction.date <= input.today) continue;
-		if (transaction.categoryId === null) uncategorized -= transaction.amount;
-		else if (readyToAssignIds.has(transaction.categoryId)) rtaIncome -= transaction.amount;
+		if (transaction.categoryId === null) futureUncategorizedIncome += transaction.amount;
+		else if (readyToAssignIds.has(transaction.categoryId)) futureRtaIncome += transaction.amount;
 	}
+
+	const futureIncomeExcluded = futureRtaIncome + futureUncategorizedIncome;
+	const uncategorized = rawUncategorized - futureUncategorizedIncome;
+	const amount =
+		rawIncome + rawUncategorized - futureIncomeExcluded - assignedThisMonth - assignedOtherMonths;
+	const { windowMonths, firstWindowSlot } = resolveHistoryWindow(
+		input.month,
+		input.cutoverDate,
+		history.earliestPriorMonth
+	);
 
 	return {
 		sumsByMonth,
@@ -348,32 +522,91 @@ function indexBudgetInputs<C extends string, G extends string, A extends string>
 		baseActivity,
 		cardBalance,
 		cardSpent,
-		readyToAssign: { amount: rtaIncome + uncategorized - totalAssigned, uncategorized },
+		history,
+		windowMonths,
+		firstWindowSlot,
+		readyToAssign: {
+			amount,
+			uncategorized,
+			breakdown: {
+				income: rawIncome,
+				uncategorized: rawUncategorized,
+				assignedThisMonth,
+				assignedOtherMonths,
+				futureIncomeExcluded
+			}
+		},
 		uncategorizedCount
 	};
 }
 
 const byPosition = (a: { position: number }, b: { position: number }) => a.position - b.position;
 
+function averageSlotSum(
+	slots: readonly number[] | undefined,
+	firstSlot: number,
+	windowMonths: number,
+	spendingOnly: boolean
+): number {
+	if (windowMonths <= 0 || slots === undefined) return 0;
+	let total = 0;
+	for (let i = firstSlot; i < HISTORY_WINDOW_MONTHS; i++) {
+		const value = slots[i] ?? 0;
+		total += spendingOnly ? Math.max(0, -value) : value;
+	}
+	return Math.round(total / windowMonths) || 0;
+}
+
+function buildCategoryHistory<C extends string, A extends string>(
+	categoryId: C,
+	isCardPayment: boolean,
+	available: number,
+	target: TargetProgress | null,
+	indexed: IndexedBudget<C, A>
+): CategoryHistory {
+	const assignedSlots = indexed.history.assignedSlots.get(categoryId);
+	const activitySlots = indexed.history.activitySlots.get(categoryId);
+	const lastSlot = HISTORY_WINDOW_MONTHS - 1;
+	const lastMonthAssigned = assignedSlots?.[lastSlot] ?? 0;
+	const lastMonthSpent = isCardPayment ? 0 : Math.max(0, -(activitySlots?.[lastSlot] ?? 0));
+	return {
+		lastMonthAssigned,
+		lastMonthSpent,
+		avgAssigned: averageSlotSum(
+			assignedSlots,
+			indexed.firstWindowSlot,
+			indexed.windowMonths,
+			false
+		),
+		avgSpent: isCardPayment
+			? 0
+			: averageSlotSum(activitySlots, indexed.firstWindowSlot, indexed.windowMonths, true),
+		overfunded: overfundedOf(available, target, isCardPayment)
+	};
+}
+
 function buildCategoryRow<C extends string, G extends string, A extends string>(
 	c: BudgetInput<C, G, A>['categories'][number],
 	sums: MonthSums<C>,
-	baseAssigned: ReadonlyMap<C, number>,
-	baseActivity: ReadonlyMap<C, number>,
-	viewed: string
+	indexed: IndexedBudget<C, A>,
+	viewed: string,
+	includeHistory: boolean
 ): CategoryBudget<C, A> {
 	const a = sums.assigned.get(c.id);
 	const t = sums.activity.get(c.id);
 	const assigned = a?.now ?? 0;
 	const activity = t?.now ?? 0;
 	const available =
-		(baseAssigned.get(c.id) ?? 0) +
+		(indexed.baseAssigned.get(c.id) ?? 0) +
 		(a?.through ?? 0) +
-		(baseActivity.get(c.id) ?? 0) +
+		(indexed.baseActivity.get(c.id) ?? 0) +
 		(t?.through ?? 0);
 	const priorAvailable = available - assigned - activity;
 	const target =
 		c.target === undefined ? null : progressOf(c.target, viewed, { priorAvailable, assigned });
+	const history = includeHistory
+		? buildCategoryHistory(c.id, c.kind === 'creditCardPayment', available, target, indexed)
+		: EMPTY_HISTORY;
 	return {
 		id: c.id,
 		name: c.name,
@@ -383,7 +616,8 @@ function buildCategoryRow<C extends string, G extends string, A extends string>(
 		available,
 		status: statusOf(available, target),
 		target,
-		payment: null
+		payment: null,
+		history
 	};
 }
 
@@ -473,9 +707,9 @@ function buildUpcomingEntry<C extends string, G extends string, A extends string
 			: buildCategoryRow(
 					c,
 					indexed.sumsByMonth.get(meta.dueMonth) as MonthSums<C>,
-					indexed.baseAssigned,
-					indexed.baseActivity,
-					meta.dueMonth
+					indexed,
+					meta.dueMonth,
+					false
 				);
 	if (meta.overdue && due.target?.needed === 0) return undefined;
 	return {
@@ -523,13 +757,7 @@ function populateGroup<C extends string, G extends string, A extends string>(
 	const shownAndHidden: CategoryBudget<C, A>[] = [];
 	const shown: CategoryBudget<C, A>[] = [];
 	for (const c of members) {
-		const row = buildCategoryRow(
-			c,
-			context.monthSums,
-			context.indexed.baseAssigned,
-			context.indexed.baseActivity,
-			context.month
-		);
+		const row = buildCategoryRow(c, context.monthSums, context.indexed, context.month, true);
 		if (c.kind === 'creditCardPayment' && c.accountId !== undefined) {
 			row.payment = buildPaymentBudget(
 				c.accountId,
@@ -635,46 +863,180 @@ function projectedCategory<C extends string, A extends string>(
 	assigned: number
 ): CategoryBudget<C, A> | undefined {
 	const available = row.available + (assigned - row.assigned);
-	if (row.payment || row.assigned < 0 || assigned < 0 || available < 0) return;
-	if (![assigned, available].every(Number.isSafeInteger)) return;
+	if (row.payment !== null || available < 0) return undefined;
+	if (!Number.isSafeInteger(assigned) || !Number.isSafeInteger(available)) return undefined;
 	const definition = row.target?.definition;
-	if (definition?.kind === 'byDate') return;
-	const target = definition
-		? progressOf(definition, month, { priorAvailable: row.priorAvailable, assigned })
-		: null;
-	return { ...row, assigned, available, target, status: statusOf(available, target) };
+	const target =
+		definition === undefined
+			? null
+			: progressOf(definition, month, { priorAvailable: row.priorAvailable, assigned });
+	return {
+		...row,
+		assigned,
+		available,
+		target,
+		status: statusOf(available, target),
+		history: { ...row.history, overfunded: overfundedOf(available, target, false) }
+	};
 }
 
-function projectAssignment<C extends string, G extends string, A extends string>(
+function waitingOnCategoryIds<C extends string, G extends string, A extends string>(
+	view: Budget<C, G, A>
+): Set<C> {
+	const waiting = new Set<C>();
+	for (const group of view.groups) {
+		for (const c of group.categories) {
+			for (const item of c.payment?.waitingOn ?? []) waiting.add(item.id);
+		}
+	}
+	for (const c of view.hidden) {
+		for (const item of c.payment?.waitingOn ?? []) waiting.add(item.id);
+	}
+	return waiting;
+}
+
+function normalRowsById<C extends string, G extends string, A extends string>(
+	view: Budget<C, G, A>
+): Map<C, CategoryBudget<C, A>> {
+	const byId = new Map<C, CategoryBudget<C, A>>();
+	for (const group of view.groups) {
+		if (group.kind !== 'normal') continue;
+		for (const c of group.categories) byId.set(c.id, c);
+	}
+	return byId;
+}
+
+function hasFutureByDateUpcoming<C extends string, G extends string, A extends string>(
 	view: Budget<C, G, A>,
-	id: C,
-	amount: (row: CategoryBudget<C, A>) => number
+	updatedById: ReadonlyMap<C, CategoryBudget<C, A>>
+): boolean {
+	for (const item of view.upcoming) {
+		const next = updatedById.get(item.id);
+		if (next === undefined || item.overdue === true) continue;
+		if (monthOf(item.dueDate) > view.month && next.target?.definition.kind === 'byDate') {
+			return true;
+		}
+	}
+	return false;
+}
+
+function projectUpcomingItem<C extends string, G extends string, A extends string>(
+	item: Budget<C, G, A>['upcoming'][number],
+	next: CategoryBudget<C, A> | undefined,
+	month: string
+): Budget<C, G, A>['upcoming'][number] | null {
+	if (next === undefined) return item;
+	if (item.overdue === true) {
+		return next.target?.needed === 0 ? null : { ...item, funded: false };
+	}
+	if (monthOf(item.dueDate) === month) {
+		return { ...item, funded: next.available >= 0 && next.target?.needed === 0 };
+	}
+	if (next.target?.definition.kind === 'monthly' && next.target.definition.mode === 'refill') {
+		return { ...item, funded: next.available >= next.target.definition.amount };
+	}
+	return item;
+}
+
+function projectGroupsForBatch<C extends string, G extends string, A extends string>(
+	groups: readonly GroupBudget<C, G, A>[],
+	updatedById: ReadonlyMap<C, CategoryBudget<C, A>>
+): { groups: GroupBudget<C, G, A>[]; totalDelta: number } | undefined {
+	let totalDelta = 0;
+	const nextGroups: GroupBudget<C, G, A>[] = [];
+	for (const group of groups) {
+		let groupDelta = 0;
+		let changed = false;
+		const categories = group.categories.map((row) => {
+			const next = updatedById.get(row.id);
+			if (next === undefined) return row;
+			changed = true;
+			groupDelta += next.assigned - row.assigned;
+			return next;
+		});
+		if (!changed) {
+			nextGroups.push(group);
+			continue;
+		}
+		const assigned = group.assigned + groupDelta;
+		const available = group.available + groupDelta;
+		if (!Number.isSafeInteger(assigned) || !Number.isSafeInteger(available)) return undefined;
+		totalDelta += groupDelta;
+		nextGroups.push({ ...group, assigned, available, categories });
+	}
+	return { groups: nextGroups, totalDelta };
+}
+
+function collectUpdatedRows<C extends string, G extends string, A extends string>(
+	budget: Budget<C, G, A>,
+	changes: readonly { categoryId: C; amount: number }[]
+): Map<C, CategoryBudget<C, A>> | undefined {
+	const rows = normalRowsById(budget);
+	const waiting = waitingOnCategoryIds(budget);
+	const updatedById = new Map<C, CategoryBudget<C, A>>();
+	for (const { categoryId, amount } of changes) {
+		if (updatedById.has(categoryId) || waiting.has(categoryId)) return undefined;
+		const row = rows.get(categoryId);
+		if (row === undefined) return undefined;
+		const next = projectedCategory(row, budget.month, amount);
+		if (next === undefined) return undefined;
+		updatedById.set(categoryId, next);
+	}
+	return hasFutureByDateUpcoming(budget, updatedById) ? undefined : updatedById;
+}
+
+function projectUpcomingForBatch<C extends string, G extends string, A extends string>(
+	items: Budget<C, G, A>['upcoming'],
+	updatedById: ReadonlyMap<C, CategoryBudget<C, A>>,
+	month: string
+): Budget<C, G, A>['upcoming'] {
+	const upcoming: Budget<C, G, A>['upcoming'] = [];
+	for (const item of items) {
+		const nextItem = projectUpcomingItem(item, updatedById.get(item.id), month);
+		if (nextItem !== null) upcoming.push(nextItem);
+	}
+	return upcoming;
+}
+
+export function applyAssignedBatch<C extends string, G extends string, A extends string>(
+	budget: Budget<C, G, A>,
+	month: string,
+	changes: readonly { categoryId: C; amount: number }[]
 ): Budget<C, G, A> | undefined {
-	const group = view.groups.find(
-		(g) => g.kind === 'normal' && g.categories.some((c) => c.id === id)
-	);
-	const row = group?.categories.find((c) => c.id === id);
-	if (!group || !row) return;
-	const all = [...view.groups.flatMap((g) => g.categories), ...view.hidden];
-	if (all.some((c) => c.payment?.waitingOn.some((item) => item.id === id))) return;
-	if (view.upcoming.some((item) => item.id === id && monthOf(item.dueDate) !== view.month)) return;
-	const next = projectedCategory(row, view.month, amount(row));
-	if (!next) return;
-	const delta = next.assigned - row.assigned;
-	const assigned = group.assigned + delta;
-	const available = group.available + delta;
-	const ready = view.readyToAssign.amount - delta;
-	if (![assigned, available, ready].every(Number.isSafeInteger)) return;
-	const categories = group.categories.map((c) => (c === row ? next : c));
+	if (budget.month !== month || !budget.firstMonth || budget.month < budget.firstMonth) return;
+	if (changes.length === 0) return budget;
+	const updatedById = collectUpdatedRows(budget, changes);
+	if (updatedById === undefined) return undefined;
+	const projected = projectGroupsForBatch(budget.groups, updatedById);
+	if (projected === undefined) return undefined;
+	const ready = budget.readyToAssign.amount - projected.totalDelta;
+	const assignedThisMonth = budget.readyToAssign.breakdown.assignedThisMonth + projected.totalDelta;
+	if (!Number.isSafeInteger(ready) || !Number.isSafeInteger(assignedThisMonth)) return undefined;
 	return {
-		...view,
-		groups: view.groups.map((g) => (g === group ? { ...g, assigned, available, categories } : g)),
-		readyToAssign: { ...view.readyToAssign, amount: ready },
-		overspent: view.overspent.filter((item) => item.id !== id),
-		upcoming: view.upcoming.map((item) =>
-			item.id === id ? { ...item, funded: next.target?.needed === 0 } : item
-		)
+		...budget,
+		groups: projected.groups,
+		readyToAssign: {
+			...budget.readyToAssign,
+			amount: ready,
+			breakdown: { ...budget.readyToAssign.breakdown, assignedThisMonth }
+		},
+		overspent: budget.overspent.filter((item) => !updatedById.has(item.id)),
+		upcoming: projectUpcomingForBatch(budget.upcoming, updatedById, budget.month)
 	};
+}
+
+function targetAmountForChange<C extends string, A extends string>(
+	row: CategoryBudget<C, A>,
+	change: Exclude<BudgetChange<C>, { kind: 'moveMoney' }>
+): number {
+	switch (change.kind) {
+		case 'setAssigned':
+			return change.amount;
+		case 'cover':
+			return row.assigned + Math.max(0, -row.available);
+		case 'assignNeeded':
+			return row.assigned + neededOf(row);
+	}
 }
 
 export function applyAssignedDelta<C extends string, G extends string, A extends string>(
@@ -683,21 +1045,21 @@ export function applyAssignedDelta<C extends string, G extends string, A extends
 	change: BudgetChange<C>
 ): Budget<C, G, A> | undefined {
 	if (view.month !== monthOf(today) || !view.firstMonth || view.month < view.firstMonth) return;
+	const rows = normalRowsById(view);
 	if (change.kind === 'moveMoney') {
 		const { fromCategoryId, toCategoryId, amount } = change;
-		if (fromCategoryId === toCategoryId || amount <= 0) return;
-		const debit = projectAssignment(view, fromCategoryId, (row) => row.assigned - amount);
-		return debit && projectAssignment(debit, toCategoryId, (row) => row.assigned + amount);
+		if (fromCategoryId === toCategoryId || amount <= 0) return undefined;
+		const fromRow = rows.get(fromCategoryId);
+		const toRow = rows.get(toCategoryId);
+		if (fromRow === undefined || toRow === undefined) return undefined;
+		return applyAssignedBatch(view, view.month, [
+			{ categoryId: fromCategoryId, amount: fromRow.assigned - amount },
+			{ categoryId: toCategoryId, amount: toRow.assigned + amount }
+		]);
 	}
-	const next = projectAssignment(view, change.categoryId, (row) => {
-		switch (change.kind) {
-			case 'setAssigned':
-				return change.amount;
-			case 'cover':
-				return row.assigned + Math.max(0, -row.available);
-			case 'assignNeeded':
-				return row.assigned + neededOf(row);
-		}
-	});
-	if (next && next.readyToAssign.amount >= 0) return next;
+	const row = rows.get(change.categoryId);
+	if (row === undefined) return undefined;
+	return applyAssignedBatch(view, view.month, [
+		{ categoryId: change.categoryId, amount: targetAmountForChange(row, change) }
+	]);
 }

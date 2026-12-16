@@ -277,9 +277,24 @@ test('a split inflow waits for its date before its Ready to Assign line counts',
 		]
 	});
 
-	expect((await b.view()).readyToAssign).toEqual(before);
+	expect((await b.view()).readyToAssign).toEqual({
+		amount: before.amount,
+		uncategorized: before.uncategorized,
+		breakdown: {
+			...before.breakdown,
+			income: before.breakdown.income + 80_000,
+			futureIncomeExcluded: 80_000
+		}
+	});
 	const later = await b.owner.query(api.budget.month, { month: '2026-09', today: '2026-09-04' });
-	expect(later.readyToAssign).toEqual({ ...before, amount: before.amount + 80_000 });
+	expect(later.readyToAssign).toMatchObject({
+		amount: before.amount + 80_000,
+		uncategorized: before.uncategorized,
+		breakdown: {
+			income: before.breakdown.income + 80_000,
+			futureIncomeExcluded: 0
+		}
+	});
 });
 
 test('the Transaction list shows a split with its lines in place of a Category', async () => {

@@ -1,6 +1,7 @@
 import { assert, describe, expect, test } from 'vitest';
 
 import {
+	applyAssignedBatch,
 	applyAssignedDelta,
 	computeBudget,
 	type BudgetChange,
@@ -272,7 +273,7 @@ test('a Transfer between Cash Accounts touches no Category and not Ready to Assi
 
 	const result = computeBudget(withTransfer);
 	expect(result).toEqual(computeBudget(without));
-	expect(result.readyToAssign).toEqual({ amount: 220_000, uncategorized: 0 });
+	expect(result.readyToAssign).toMatchObject({ amount: 220_000, uncategorized: 0 });
 	expect(result.uncategorizedCount).toBe(0);
 });
 
@@ -290,6 +291,13 @@ test('groups show their totals, and overspent Categories are listed in table ord
 		})
 	);
 
+	const zeroHistory = {
+		lastMonthAssigned: 0,
+		lastMonthSpent: 0,
+		avgAssigned: 0,
+		avgSpent: 0,
+		overfunded: 0
+	};
 	expect(result.groups).toEqual([
 		{
 			id: 'everyday',
@@ -308,7 +316,8 @@ test('groups show their totals, and overspent Categories are listed in table ord
 					available: 14_000,
 					status: 'funded',
 					target: null,
-					payment: null
+					payment: null,
+					history: zeroHistory
 				},
 				{
 					id: 'rent',
@@ -319,7 +328,8 @@ test('groups show their totals, and overspent Categories are listed in table ord
 					available: -5_000,
 					status: 'overspent',
 					target: null,
-					payment: null
+					payment: null,
+					history: zeroHistory
 				}
 			]
 		}
@@ -347,6 +357,13 @@ describe('a hidden Category', () => {
 	test('leaves the budget table but still counts in its group totals, listed with the hidden ones', () => {
 		const result = computeBudget(rentHidden);
 
+		const zeroHistory = {
+			lastMonthAssigned: 0,
+			lastMonthSpent: 0,
+			avgAssigned: 0,
+			avgSpent: 0,
+			overfunded: 0
+		};
 		expect(result.groups).toEqual([
 			{
 				id: 'everyday',
@@ -365,7 +382,8 @@ describe('a hidden Category', () => {
 						available: 14_000,
 						status: 'funded',
 						target: null,
-						payment: null
+						payment: null,
+						history: zeroHistory
 					}
 				]
 			}
@@ -380,7 +398,8 @@ describe('a hidden Category', () => {
 				available: -5_000,
 				status: 'overspent',
 				target: null,
-				payment: null
+				payment: null,
+				history: zeroHistory
 			}
 		]);
 	});
@@ -475,7 +494,7 @@ describe('a Credit Card Account', () => {
 		});
 
 		const result = computeBudget(uncategorized);
-		expect(result.readyToAssign).toEqual({ amount: 95_000, uncategorized: -5_000 });
+		expect(result.readyToAssign).toMatchObject({ amount: 95_000, uncategorized: -5_000 });
 		expect(result.uncategorizedCount).toBe(1);
 		expect(category(result, 'Discover').available).toBe(5_000);
 		expect(computeBudget(categorized).readyToAssign.amount).toBe(95_000);
@@ -509,7 +528,7 @@ describe('a Credit Card Account', () => {
 		const result = computeBudget(withCard({ monthlyTotals: [income, startingDebt] }));
 
 		expect(category(result, 'Discover')).toMatchObject({ activity: 0, available: 0 });
-		expect(result.readyToAssign).toEqual({ amount: 100_000, uncategorized: 0 });
+		expect(result.readyToAssign).toMatchObject({ amount: 100_000, uncategorized: 0 });
 		expect(result.uncategorizedCount).toBe(0);
 	});
 
@@ -729,9 +748,17 @@ describe('the cash invariant', () => {
 					...result.hidden
 				].reduce((total, c) => total + c.available, 0);
 				expect(result.readyToAssign.amount + available).toBe(cash);
-				expect(computeBudget({ ...input, month: '2026-09' }).readyToAssign).toEqual(
-					result.readyToAssign
-				);
+				const earlier = computeBudget({ ...input, month: '2026-09' }).readyToAssign;
+				expect(earlier.amount).toBe(result.readyToAssign.amount);
+				expect(earlier.uncategorized).toBe(result.readyToAssign.uncategorized);
+				const { breakdown } = result.readyToAssign;
+				expect(
+					breakdown.income +
+						breakdown.uncategorized -
+						breakdown.futureIncomeExcluded -
+						breakdown.assignedThisMonth -
+						breakdown.assignedOtherMonths
+				).toBe(result.readyToAssign.amount);
 			};
 
 			for (let step = 0; step < 60; step++) {
@@ -1101,17 +1128,136 @@ describe('assignment projections', () => {
 		expect(applyAssignedDelta(cash, '2026-11-01', move)).toBeUndefined();
 	});
 
-	test('waits for the server when the upcoming entry depends on another month', () => {
-		const target: Target = { kind: 'monthly', mode: 'refill', dueDay: 1, amount: 500 };
-		const view = computeBudget(
-			budget({
+	test('projects monthly targets whose due day already passed this month', () => {
+		for (const mode of ['refill', 'setAside'] as const) {
+			const target: Target = { kind: 'monthly', mode, dueDay: 1, amount: 500 };
+			const input = budget({
 				monthlyTotals: [income],
 				categories: budget().categories.map((c) => (c.id === 'groceries' ? { ...c, target } : c))
+			});
+			const view = computeBudget(input);
+			expect(view.upcoming[0]?.dueDate).toBe('2026-11-01');
+			const expected = computeBudget({
+				...input,
+				assignments: [{ month, categoryId: 'groceries', amount: 500 }]
+			});
+			expect(
+				applyAssignedDelta(view, today, { kind: 'assignNeeded', categoryId: 'groceries' })
+			).toEqual(expected);
+		}
+	});
+
+	test('projects partial negative-RTA recovery, negative carryover assignments, and atomic batches', () => {
+		const target: Target = { kind: 'monthly', mode: 'refill', amount: 5_000, dueDay: 20 };
+		const input = budget({
+			monthlyTotals: [income],
+			categories: budget().categories.map((c) => (c.id === 'groceries' ? { ...c, target } : c)),
+			assignments: [
+				{ month: '2026-09', categoryId: 'groceries', amount: 8_000 },
+				{ month, categoryId: 'rent', amount: 15_000 }
+			]
+		});
+		const view = computeBudget(input);
+		expect(view.readyToAssign.amount).toBe(-13_000);
+		expect(category(view, 'Groceries').history.overfunded).toBe(3_000);
+
+		const partialRecovery = applyAssignedDelta(view, today, {
+			kind: 'setAssigned',
+			categoryId: 'rent',
+			amount: 10_000
+		});
+		expect(partialRecovery).toEqual(
+			computeBudget({
+				...input,
+				assignments: [
+					{ month: '2026-09', categoryId: 'groceries', amount: 8_000 },
+					{ month, categoryId: 'rent', amount: 10_000 }
+				]
 			})
 		);
-		expect(view.upcoming[0]?.dueDate).toBe('2026-11-01');
-		expect(
-			applyAssignedDelta(view, today, { kind: 'assignNeeded', categoryId: 'groceries' })
-		).toBeUndefined();
+		expect(partialRecovery?.readyToAssign.amount).toBe(-8_000);
+
+		const batch = applyAssignedBatch(view, month, [
+			{ categoryId: 'groceries', amount: -8_000 },
+			{ categoryId: 'rent', amount: 10_000 }
+		]);
+		expect(batch).toEqual(
+			computeBudget({
+				...input,
+				assignments: [
+					{ month: '2026-09', categoryId: 'groceries', amount: 8_000 },
+					{ month, categoryId: 'groceries', amount: -8_000 },
+					{ month, categoryId: 'rent', amount: 10_000 }
+				]
+			})
+		);
+		expect(batch?.readyToAssign.amount).toBe(0);
+		expect(batch && category(batch, 'Groceries').history.overfunded).toBe(0);
+	});
+});
+
+describe('history summaries and Ready to Assign breakdown', () => {
+	test('computes rolling averages bounded by cutover, nets refunds across accounts before spending, and excludes card spending', () => {
+		const target: Target = { kind: 'monthly', mode: 'refill', amount: 10_000 };
+		const input = withCard({
+			month: '2026-10',
+			today: '2026-10-15',
+			cutoverDate: '2026-08-01',
+			categories: withCard().categories.map((c) => (c.id === 'groceries' ? { ...c, target } : c)),
+			assignments: [
+				{ month: '2026-08', categoryId: 'groceries', amount: 12_000 },
+				{ month: '2026-09', categoryId: 'groceries', amount: 18_000 },
+				{ month: '2026-10', categoryId: 'groceries', amount: 15_000 },
+				{ month: '2026-11', categoryId: 'rent', amount: 5_000 }
+			],
+			monthlyTotals: [
+				{
+					month: '2026-08',
+					accountId: 'checking',
+					bucket: 'readyToAssign',
+					amount: 100_000,
+					count: 1
+				},
+				{
+					month: '2026-10',
+					accountId: 'checking',
+					bucket: 'readyToAssign',
+					amount: 25_000,
+					count: 1
+				},
+				{ month: '2026-08', accountId: 'checking', bucket: 'groceries', amount: -10_000, count: 2 },
+				{ month: '2026-09', accountId: 'checking', bucket: 'groceries', amount: -9_000, count: 2 },
+				{ month: '2026-09', accountId: 'discover', bucket: 'groceries', amount: 2_000, count: 1 },
+				{ month: '2026-09', accountId: 'discover', bucket: 'rent', amount: -4_000, count: 1 }
+			],
+			transactionsAfterToday: [{ date: '2026-10-25', amount: 25_000, categoryId: 'readyToAssign' }]
+		});
+
+		const result = computeBudget(input);
+		expect(result.readyToAssign).toEqual({
+			amount: 50_000,
+			uncategorized: 0,
+			breakdown: {
+				income: 125_000,
+				uncategorized: 0,
+				assignedThisMonth: 15_000,
+				assignedOtherMonths: 35_000,
+				futureIncomeExcluded: 25_000
+			}
+		});
+		expect(category(result, 'Groceries').history).toEqual({
+			lastMonthAssigned: 18_000,
+			lastMonthSpent: 7_000,
+			avgAssigned: 15_000,
+			avgSpent: 8_500,
+			overfunded: 18_000
+		});
+		expect(category(result, 'Discover').history).toEqual({
+			lastMonthAssigned: 0,
+			lastMonthSpent: 0,
+			avgAssigned: 0,
+			avgSpent: 0,
+			overfunded: 0
+		});
 	});
 });
