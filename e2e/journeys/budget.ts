@@ -1398,7 +1398,7 @@ export const budget = {
 	},
 	'auto-assign-undo': {
 		title:
-			'progressive selection scopes Auto-Assign, confirms overspending reset in one optimistic plan, Ctrl+Z restores every Category and exposes Redo, and Auto-Assign stays reachable on mobile',
+			'progressive selection scopes Auto-Assign, confirms overspending reset in one atomic plan, Ctrl+Z restores every Category and exposes Redo, and Auto-Assign and Select stay reachable on mobile',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			const plan = await holdResponseTo(page, 'budget:applyPlan');
@@ -1427,7 +1427,7 @@ export const budget = {
 			});
 
 			await step(
-				'Select reveals row checkboxes, Auto-Assign confirms overspending reset, and zeroes the 3 Categories optimistically',
+				'Select reveals row checkboxes, Auto-Assign confirms overspending reset, and zeroes the 3 Categories in one atomic plan',
 				async () => {
 					const expectedReadyAfter = before.ready + before.selectedAssignedTotal;
 					await expect(
@@ -1450,17 +1450,18 @@ export const budget = {
 					await expect(confirmDialog).toContainText(formatCents(expectedReadyAfter));
 					await confirmDialog.getByRole('button', { name: 'Apply', exact: true }).click();
 					await plan.held;
+					await expect(rent).toHaveAttribute('aria-busy', 'true');
+					plan.release();
 					await expect(rent).toHaveValue('0.00');
 					await expect(groceries).toHaveValue('0.00');
 					await expect(emergencyFund).toHaveValue('0.00');
 					await expect.poll(readyToAssign).toBe(expectedReadyAfter);
-					plan.release();
 					await expect(page.getByRole('status')).toContainText('Reset assigned to $0');
 				}
 			);
 
 			await step(
-				'Ctrl+Z restores all 3 Categories, exposes Redo, persists across reload, and Auto-Assign stays visible on mobile',
+				'Ctrl+Z restores all 3 Categories, exposes Redo, persists across reload, and Auto-Assign and Select stay usable on mobile',
 				async () => {
 					await page.keyboard.press('Control+z');
 					await expect(rent).toHaveValue(before.rent);
@@ -1477,6 +1478,13 @@ export const budget = {
 
 					await page.setViewportSize({ width: 390, height: 640 });
 					await expect(page.locator('[data-auto-assign-trigger]')).toBeVisible();
+					await page.getByRole('button', { name: 'Select', exact: true }).click();
+					await page.getByRole('checkbox', { name: 'Select Rent', exact: true }).click();
+					await expect(page.locator('[data-auto-assign-trigger]')).toContainText(
+						'Auto-Assign (1 selected)'
+					);
+					await page.getByRole('button', { name: 'Clear selection', exact: true }).click();
+					await expect(page.locator('[data-auto-assign-trigger]')).toHaveText('Auto-Assign');
 				}
 			);
 		}

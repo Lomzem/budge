@@ -1052,8 +1052,25 @@ function projectGroupsForBatch<C extends string, G extends string, A extends str
 	return { groups: nextGroups, totalDelta };
 }
 
+function createsUnprojectableObligation<C extends string, A extends string>(
+	row: CategoryBudget<C, A>,
+	next: CategoryBudget<C, A>,
+	today: string
+): boolean {
+	if (next.assigned >= row.assigned) return false;
+	if (row.activity < 0 && row.available >= 0 && next.available < 0) return true;
+	const target = row.target;
+	return (
+		target?.needed === 0 &&
+		target.dueDate !== null &&
+		target.dueDate < today &&
+		(next.target?.needed ?? 0) > 0
+	);
+}
+
 function collectUpdatedRows<C extends string, G extends string, A extends string>(
 	budget: Budget<C, G, A>,
+	today: string,
 	changes: readonly { categoryId: C; amount: number }[],
 	allowOverspent: boolean
 ): Map<C, CategoryBudget<C, A>> | undefined {
@@ -1065,7 +1082,7 @@ function collectUpdatedRows<C extends string, G extends string, A extends string
 		const row = rows.get(categoryId);
 		if (row === undefined) return undefined;
 		const next = projectedCategory(row, budget.month, amount, allowOverspent);
-		if (next === undefined) return undefined;
+		if (next === undefined || createsUnprojectableObligation(row, next, today)) return undefined;
 		updatedById.set(categoryId, next);
 	}
 	return hasUnprojectableUpcoming(budget, updatedById) ? undefined : updatedById;
@@ -1114,7 +1131,7 @@ export function applyAssignedBatch<C extends string, G extends string, A extends
 		return;
 	if (changes.length === 0) return budget;
 	const allowOverspent = options?.allowOverspent === true;
-	const updatedById = collectUpdatedRows(budget, changes, allowOverspent);
+	const updatedById = collectUpdatedRows(budget, today, changes, allowOverspent);
 	if (updatedById === undefined) return undefined;
 	const projected = projectGroupsForBatch(budget.groups, updatedById);
 	if (projected === undefined) return undefined;

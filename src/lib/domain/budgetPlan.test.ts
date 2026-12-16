@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { computeBudget, type BudgetInput, type Target } from './budget';
-import { planAutoAssign, planRecoverReadyToAssign } from './budgetPlan';
+import { planAutoAssign, planNeedsConfirmation, planRecoverReadyToAssign } from './budgetPlan';
 
 type CategoryId = 'groceries' | 'rent' | 'fun' | 'secret' | 'readyToAssign' | 'cardPayment';
 type GroupId = 'system' | 'cards' | 'everyday';
@@ -243,6 +243,47 @@ describe('planAutoAssign', () => {
 			{ categoryId: 'refillCat', name: 'Refill', before: 6_000, after: 2_000, delta: -4_000 },
 			{ categoryId: 'byDateCat', name: 'Annual', before: 12_000, after: 0, delta: -12_000 }
 		]);
+	});
+
+	test('planNeedsConfirmation flags negative-RTA increases and newly-created overspending only', () => {
+		const base = {
+			mode: 'underfunded' as const,
+			changes: [],
+			affectedCount: 1
+		};
+		expect(
+			planNeedsConfirmation({
+				...base,
+				totalDelta: 5_000,
+				nextReadyToAssign: -1_000,
+				createsOverspendingCount: 0
+			})
+		).toBe(true);
+		expect(
+			planNeedsConfirmation({
+				...base,
+				totalDelta: -5_000,
+				nextReadyToAssign: -1_000,
+				createsOverspendingCount: 0
+			})
+		).toBe(false);
+		expect(
+			planNeedsConfirmation({
+				...base,
+				mode: 'resetAssigned',
+				totalDelta: -5_000,
+				nextReadyToAssign: 10_000,
+				createsOverspendingCount: 1
+			})
+		).toBe(true);
+		expect(
+			planNeedsConfirmation({
+				...base,
+				totalDelta: 5_000,
+				nextReadyToAssign: 0,
+				createsOverspendingCount: 0
+			})
+		).toBe(false);
 	});
 });
 

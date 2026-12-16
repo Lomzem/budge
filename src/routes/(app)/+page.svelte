@@ -441,6 +441,7 @@
 	}
 
 	function handleBudgetKeydown(event: KeyboardEvent) {
+		if (event.repeat || navigatingMonth) return;
 		const action = budgetShortcut(event);
 		if (action === null || isEditableTarget(event.target)) return;
 		if (
@@ -525,10 +526,10 @@
 				</div>
 			</div>
 			{#if readyToAssign}
-				<div
-					class="flex w-full items-center justify-between gap-2 sm:w-auto sm:flex-col sm:items-end sm:gap-0"
-				>
-					<div class="flex flex-col sm:items-end">
+				<div class="flex w-full flex-col sm:w-auto sm:items-end">
+					<div
+						class="flex w-full items-baseline justify-between gap-2 sm:w-auto sm:flex-col sm:items-end sm:gap-0"
+					>
 						<div class="text-xs font-medium text-muted-foreground sm:text-sm">
 							<p>Ready to Assign</p>
 							{#if budget.hasRefusedAssignmentEdits}<p class="text-xs">Last saved totals</p>{/if}
@@ -542,13 +543,28 @@
 						/>
 					</div>
 					{#if compactToolbar.current && view.groups.length > 0}
-						<div class="flex flex-wrap items-center justify-end gap-1">
+						<div class="flex flex-wrap items-center gap-1 pointer-coarse:pb-2.5">
 							<AutoAssignMenu
 								{view}
 								selectedIds={checkedList}
 								disabled={navigatingMonth}
 								size="xs"
 							/>
+							<Button
+								variant={selectionMode ? 'secondary' : 'ghost'}
+								size="xs"
+								aria-pressed={selectionMode}
+								disabled={navigatingMonth}
+								onclick={toggleSelectionMode}
+							>
+								{selectionMode ? 'Done' : 'Select'}
+							</Button>
+							{#if checkedList.length > 0}
+								<Button variant="ghost" size="xs" onclick={clearChecked}>
+									<XIcon aria-hidden="true" />
+									Clear selection
+								</Button>
+							{/if}
 							{#if budget.canUndo}
 								<Button
 									variant="ghost"
@@ -611,7 +627,15 @@
 						{@const tone = need.tone === 'bad' ? 'text-destructive' : 'text-warning'}
 						<li class={tone}>
 							{#if need.fixRta}
-								<FixRtaPopover {view} bind:open={fixRtaOpen} disabled={navigatingMonth} />
+								<FixRtaPopover
+									{view}
+									bind:open={fixRtaOpen}
+									disabled={navigatingMonth}
+									onCheckOtherMonth={() => {
+										if (budget.canGoBack) budget.previous();
+										else budget.next();
+									}}
+								/>
 							{:else if need.link}
 								<a
 									href="{resolve(need.link.path)}{need.link.query}"

@@ -1287,6 +1287,69 @@ describe('assignment projections', () => {
 			})
 		).toBeUndefined();
 	});
+
+	test('falls back conservatively when a reduction creates new card-waiting overspending or re-exposes a funded overdue target', () => {
+		const fundedCardInput = withCard({
+			monthlyTotals: [
+				income,
+				{ month, accountId: 'discover', bucket: 'groceries', amount: -5_000, count: 1 }
+			],
+			assignments: [{ month, categoryId: 'groceries', amount: 5_000 }]
+		});
+		const fundedCardView = computeBudget(fundedCardInput);
+		expect(category(fundedCardView, 'Groceries').available).toBe(0);
+		expect(category(fundedCardView, 'Discover').payment?.waitingOn).toEqual([]);
+		const authoritativeAfterReset = computeBudget({
+			...fundedCardInput,
+			assignments: [{ month, categoryId: 'groceries', amount: 0 }]
+		});
+		expect(category(authoritativeAfterReset, 'Discover').payment?.waitingOn).toEqual([
+			{ id: 'groceries', name: 'Groceries', amount: 5_000 }
+		]);
+		expect(
+			applyAssignedBatch(fundedCardView, today, [{ categoryId: 'groceries', amount: 0 }], {
+				allowOverspent: true
+			})
+		).toBeUndefined();
+
+		const overdueTarget: Target = { kind: 'byDate', amount: 5_000, firstDate: '2026-10-05' };
+		const overdueInput = budget({
+			monthlyTotals: [income],
+			categories: budget().categories.map((c) =>
+				c.id === 'groceries' ? { ...c, target: overdueTarget } : c
+			),
+			assignments: [{ month, categoryId: 'groceries', amount: 5_000 }]
+		});
+		const fundedOverdueView = computeBudget(overdueInput);
+		expect(category(fundedOverdueView, 'Groceries').target?.needed).toBe(0);
+		expect(fundedOverdueView.upcoming).toEqual([]);
+		const authoritativeAfterOverdueReset = computeBudget({
+			...overdueInput,
+			assignments: [{ month, categoryId: 'groceries', amount: 2_000 }]
+		});
+		expect(authoritativeAfterOverdueReset.upcoming).toEqual([
+			{
+				id: 'groceries',
+				name: 'Groceries',
+				dueDate: '2026-10-05',
+				amount: 5_000,
+				overdue: true,
+				funded: false
+			}
+		]);
+		expect(
+			applyAssignedBatch(fundedOverdueView, today, [{ categoryId: 'groceries', amount: 2_000 }], {
+				allowOverspent: true
+			})
+		).toBeUndefined();
+		expect(
+			applyAssignedDelta(fundedOverdueView, today, {
+				kind: 'setAssigned',
+				categoryId: 'groceries',
+				amount: 2_000
+			})
+		).toBeUndefined();
+	});
 });
 
 describe('overfundedOf', () => {

@@ -868,11 +868,22 @@ export class BudgetMonth {
 		return true;
 	}
 
+	#isCurrentQueryReady(): boolean {
+		return (
+			!this.stale &&
+			!this.#query.isStale &&
+			this.#query.data !== undefined &&
+			this.#query.data.month === this.month
+		);
+	}
+
 	async undo(): Promise<boolean> {
+		if (!this.#isCurrentQueryReady()) return false;
 		return await this.#stepHistory('undo');
 	}
 
 	async redo(): Promise<boolean> {
+		if (!this.#isCurrentQueryReady()) return false;
 		return await this.#stepHistory('redo');
 	}
 

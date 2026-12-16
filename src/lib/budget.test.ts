@@ -66,24 +66,17 @@ vi.mock('convex-svelte', () => ({
 		(ref: FunctionReference<'mutation'>) =>
 		(args: unknown, options?: { optimisticUpdate?: (store: OptimisticLocalStore) => void }) => {
 			harness.calls.push({ ref, args, options });
-			const beforeOptimistic = harness.data;
-			let appliedOptimistic = false;
 			if (options?.optimisticUpdate) {
 				const store = {
 					getQuery: () => harness.data,
 					setQuery: (_query: unknown, _args: unknown, next: ReturnType<typeof makeView>) => {
 						harness.data = next;
-						appliedOptimistic = true;
 					}
 				} as unknown as OptimisticLocalStore;
 				options.optimisticUpdate(store);
 			}
 			const handler = harness.handlers.get(getFunctionName(ref));
-			const pending = handler ? handler(args) : Promise.resolve(null);
-			return pending.catch((error: unknown) => {
-				if (appliedOptimistic) harness.data = beforeOptimistic;
-				return Promise.reject(error instanceof Error ? error : new Error(String(error)));
-			});
+			return handler ? handler(args) : Promise.resolve(null);
 		}
 }));
 
@@ -207,21 +200,23 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		expect(budget.undoNotice).toEqual({ label: 'Auto-Assign underfunded', count: 2 });
 	});
 
-	test('rolls back optimistic query state when applyPlan rejects', async () => {
+	test('resets applyingPlan, surfaces actionError, and skips undo stack when applyPlan rejects', async () => {
 		const pending = deferred<never>();
 		handle(api.budget.applyPlan, () => pending.promise);
 
 		const budget = createBudget(makeView(20_000, 10_000));
 		const run = budget.applyPlan([{ categoryId: catA, amount: 35_000 }], { label: 'Assign' });
 		await Promise.resolve();
+		expect(budget.applyingPlan).toBe(true);
+		expect(harness.calls[0]?.options?.optimisticUpdate).toBeTypeOf('function');
 		expect(harness.data?.readyToAssign.amount).toBe(55_000);
 
 		pending.reject(publicError('INVALID_INPUT', 'Budget changed since this action was prepared.'));
 		expect(await run).toBe(false);
-		expect(harness.data?.readyToAssign.amount).toBe(70_000);
-		expect(harness.data?.groups[0]?.categories[0]?.assigned).toBe(20_000);
+		expect(budget.applyingPlan).toBe(false);
 		expect(budget.actionError).toBe('Budget changed since this action was prepared.');
 		expect(budget.canUndo).toBe(false);
+		expect(budget.undoNotice).toBeNull();
 	});
 
 	test('guards concurrent applyPlan re-entry and stale-month plans', async () => {
@@ -325,11 +320,12 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		);
 
 		expect(await budget.undo()).toBe(false);
+		expect(budget.applyingPlan).toBe(false);
 		expect(budget.actionError).toBe('Budget changed elsewhere. Undo cleared.');
 		expect(budget.canUndo).toBe(false);
 		expect(budget.canRedo).toBe(false);
-		expect(harness.data?.groups[0]?.categories[0]?.assigned).toBe(35_000);
 
+		harness.data = makeView(35_000, 10_000);
 		handle(api.budget.setAssigned, () => Promise.resolve(null));
 		await budget.setAssigned('2026-04', catA, 40_000);
 		expect(budget.actionError).toBe('');
@@ -443,5 +439,54 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		expect(budget.canUndo).toBe(true);
 		expect(budget.undoLabel).toBe('Assign Groceries');
 		expect(budget.undoNotice).toBeNull();
+	});
+
+	test('undo and redo return false without mutating while the query is stale or mismatched', async () => {
+		handle(api.budget.applyPlan, (raw) => {
+			const args = raw as {
+				month: string;
+				changes: { categoryId: Id<'categories'>; amount: number }[];
+				expected: { categoryId: Id<'categories'>; assigned: number }[];
+			};
+			const nextAssigned = args.changes[0]?.amount ?? 20_000;
+			harness.data = makeView(nextAssigned, 10_000, { month: args.month });
+			return Promise.resolve({
+				month: args.month,
+				applied: args.changes.map((c, idx) => ({
+					categoryId: c.categoryId,
+					before: args.expected[idx]?.assigned ?? 0,
+					after: c.amount
+				}))
+			});
+		});
+
+		const budget = createBudget(makeView(20_000, 10_000, { month: '2026-04' }));
+		await budget.applyPlan([{ categoryId: catA, amount: 30_000 }], { label: 'First' });
+		await budget.applyPlan([{ categoryId: catA, amount: 35_000 }], { label: 'Second' });
+		expect(await budget.undo()).toBe(true);
+		expect(budget.canUndo).toBe(true);
+		expect(budget.canRedo).toBe(true);
+
+		const callsBeforeStale = harness.calls.length;
+
+		harness.isStale = true;
+		expect(await budget.undo()).toBe(false);
+		expect(await budget.redo()).toBe(false);
+		expect(harness.calls).toHaveLength(callsBeforeStale);
+		harness.isStale = false;
+
+		budget.next();
+		expect(budget.stale).toBe(true);
+		expect(await budget.undo()).toBe(false);
+		expect(await budget.redo()).toBe(false);
+		expect(harness.calls).toHaveLength(callsBeforeStale);
+
+		budget.previous();
+		harness.data = undefined;
+		expect(await budget.undo()).toBe(false);
+		expect(await budget.redo()).toBe(false);
+		expect(harness.calls).toHaveLength(callsBeforeStale);
+		expect(budget.canUndo).toBe(true);
+		expect(budget.canRedo).toBe(true);
 	});
 });

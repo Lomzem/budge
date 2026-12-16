@@ -4,11 +4,20 @@
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
 	import { Button, type ButtonSize } from '$lib/components/ui/button';
-	import * as Dialog from '$lib/components/ui/dialog';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import { planAutoAssign, type AutoAssignMode } from '$lib/domain/budgetPlan';
+	import {
+		planAutoAssign,
+		planNeedsConfirmation,
+		type AutoAssignMode
+	} from '$lib/domain/budgetPlan';
 	import { formatCents } from '$lib/domain/money';
 	import { firstVisible, mainRegion } from '$lib/focusReturn';
+
+	import ConfirmPlanDialog, {
+		commitPlanSnapshot,
+		snapshotPlan,
+		type PlanSnapshot
+	} from './confirm-plan-dialog.svelte';
 
 	type Plan = ReturnType<
 		typeof planAutoAssign<Id<'categories'>, Id<'categoryGroups'>, Id<'accounts'>>
@@ -28,7 +37,7 @@
 
 	const budget = getBudgetMonth();
 	let menuOpen = $state(false);
-	let confirming = $state<{ label: string; plan: Plan } | null>(null);
+	let confirming = $state<PlanSnapshot | null>(null);
 
 	$effect(() => {
 		if (!disabled) return;
@@ -75,62 +84,20 @@
 		resetModes.map((entry) => ({ ...entry, plan: planAutoAssign(view, entry.mode, scope) }))
 	);
 
-	const AVAILABILITY_MODES = new Set<AutoAssignMode>([
-		'underfunded',
-		'coverOverspent',
-		'reduceOverfunding',
-		'resetAvailable'
-	]);
-
 	function formatRtaDelta(totalDelta: number) {
 		if (totalDelta === 0) return formatCents(0);
 		if (totalDelta < 0) return `+${formatCents(-totalDelta)}`;
 		return formatCents(-totalDelta);
 	}
 
-	function needsConfirmation(plan: Plan) {
-		return (plan.nextReadyToAssign < 0 && plan.totalDelta > 0) || plan.createsOverspendingCount > 0;
-	}
-
-	function commitPlan(label: string, plan: Plan) {
-		if (disabled || plan.changes.length === 0 || budget.applyingPlan) return;
-		const changes = plan.changes.map(({ categoryId, after }) => ({ categoryId, amount: after }));
-		const expected = plan.changes.map(({ categoryId, before }) => ({
-			categoryId,
-			assigned: before
-		}));
-		let expectedAvailable: { categoryId: Id<'categories'>; available: number }[] | undefined;
-		if (AVAILABILITY_MODES.has(plan.mode)) {
-			const availableById = new Map(
-				view.groups.flatMap((group) => group.categories.map((row) => [row.id, row.available]))
-			);
-			expectedAvailable = plan.changes.flatMap(({ categoryId }) => {
-				const available = availableById.get(categoryId);
-				return available === undefined ? [] : [{ categoryId, available }];
-			});
-		}
-		void budget.applyPlan(changes, {
-			label,
-			month: view.month,
-			expected,
-			...(expectedAvailable === undefined ? {} : { expectedAvailable })
-		});
-	}
-
 	function choosePlan(label: string, plan: Plan) {
 		if (disabled || plan.changes.length === 0 || budget.applyingPlan) return;
-		if (needsConfirmation(plan)) {
-			confirming = { label, plan };
+		const snapshot = snapshotPlan(view, label, plan);
+		if (planNeedsConfirmation(plan)) {
+			confirming = snapshot;
 			return;
 		}
-		commitPlan(label, plan);
-	}
-
-	function confirmApply() {
-		if (!confirming || disabled || budget.applyingPlan) return;
-		const pending = confirming;
-		confirming = null;
-		commitPlan(pending.label, pending.plan);
+		void commitPlanSnapshot(budget, view, snapshot);
 	}
 </script>
 
@@ -180,53 +147,13 @@
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
 
-<Dialog.Root
-	bind:open={
-		() => confirming !== null,
-		(open) => {
-			if (!open) confirming = null;
-		}
-	}
->
-	<Dialog.Content
-		returnFocus={{ fallback: () => firstVisible(['[data-auto-assign-trigger]']) ?? mainRegion() }}
-	>
-		{#if confirming}
-			<Dialog.Header>
-				<Dialog.Title>{confirming.label}?</Dialog.Title>
-			</Dialog.Header>
-			<dl class="flex flex-col gap-2 text-sm tabular-nums">
-				<div class="flex justify-between gap-4">
-					<dt class="text-muted-foreground">Categories</dt>
-					<dd>{confirming.plan.affectedCount}</dd>
-				</div>
-				<div class="flex justify-between gap-4">
-					<dt class="text-muted-foreground">Ready to Assign after</dt>
-					<dd class={confirming.plan.nextReadyToAssign < 0 ? 'font-semibold text-destructive' : ''}>
-						{formatCents(confirming.plan.nextReadyToAssign)}
-					</dd>
-				</div>
-				{#if confirming.plan.createsOverspendingCount > 0}
-					<div class="flex justify-between gap-4">
-						<dt class="text-muted-foreground">Newly overspent</dt>
-						<dd class="font-semibold text-destructive">
-							{confirming.plan.createsOverspendingCount}
-						</dd>
-					</div>
-				{/if}
-			</dl>
-			<Dialog.Footer>
-				<Button
-					variant="outline"
-					disabled={budget.applyingPlan}
-					onclick={() => {
-						confirming = null;
-					}}
-				>
-					Cancel
-				</Button>
-				<Button disabled={disabled || budget.applyingPlan} onclick={confirmApply}>Apply</Button>
-			</Dialog.Footer>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
+<ConfirmPlanDialog
+	bind:pending={confirming}
+	currentMonth={view.month}
+	{disabled}
+	applying={budget.applyingPlan}
+	returnFocusFallback={() => firstVisible(['[data-auto-assign-trigger]']) ?? mainRegion()}
+	onconfirm={(snapshot) => {
+		void commitPlanSnapshot(budget, view, snapshot);
+	}}
+/>

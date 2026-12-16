@@ -4,8 +4,15 @@
 	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
-	import { planAutoAssign } from '$lib/domain/budgetPlan';
+	import { planAutoAssign, planNeedsConfirmation } from '$lib/domain/budgetPlan';
 	import { formatCents } from '$lib/domain/money';
+	import { firstVisible, mainRegion } from '$lib/focusReturn';
+
+	import ConfirmPlanDialog, {
+		commitPlanSnapshot,
+		snapshotPlan,
+		type PlanSnapshot
+	} from './confirm-plan-dialog.svelte';
 
 	let {
 		view,
@@ -19,35 +26,26 @@
 
 	const budget = getBudgetMonth();
 	let open = $state(false);
+	let confirming = $state<PlanSnapshot | null>(null);
 	const ready = $derived(view.readyToAssign);
 	const breakdown = $derived(ready.breakdown);
 	const underfunded = $derived(planAutoAssign(view, 'underfunded'));
 
 	$effect(() => {
-		if (disabled && open) open = false;
+		if (!disabled) return;
+		open = false;
+		confirming = null;
 	});
 
 	async function assignUnderfunded() {
 		if (disabled || underfunded.changes.length === 0 || budget.applyingPlan) return;
-		const availableById = new Map(
-			view.groups.flatMap((group) => group.categories.map((row) => [row.id, row.available]))
-		);
-		const expectedAvailable = underfunded.changes.flatMap(({ categoryId }) => {
-			const available = availableById.get(categoryId);
-			return available === undefined ? [] : [{ categoryId, available }];
-		});
-		const ok = await budget.applyPlan(
-			underfunded.changes.map(({ categoryId, after }) => ({ categoryId, amount: after })),
-			{
-				label: 'Auto-Assign underfunded',
-				month: view.month,
-				expected: underfunded.changes.map(({ categoryId, before }) => ({
-					categoryId,
-					assigned: before
-				})),
-				expectedAvailable
-			}
-		);
+		const snapshot = snapshotPlan(view, 'Auto-Assign underfunded', underfunded, true);
+		if (planNeedsConfirmation(underfunded)) {
+			open = false;
+			confirming = snapshot;
+			return;
+		}
+		const ok = await commitPlanSnapshot(budget, view, snapshot);
 		if (ok) open = false;
 	}
 </script>
@@ -62,7 +60,7 @@
 				data-testid="ready-to-assign"
 				aria-label="Ready to Assign: {formatCents(ready.amount)}"
 				class={[
-					'inline-flex items-center gap-1 rounded-sm text-xl leading-tight font-bold whitespace-nowrap tabular-nums underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 sm:text-2xl',
+					'inline-flex items-center gap-1 rounded-sm text-lg leading-none font-bold whitespace-nowrap tabular-nums underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 xs:text-xl sm:text-2xl sm:leading-tight',
 					ready.amount < 0 ? 'text-destructive' : 'text-funded'
 				]}
 			>
@@ -132,3 +130,14 @@
 		</div>
 	</Popover.Content>
 </Popover.Root>
+
+<ConfirmPlanDialog
+	bind:pending={confirming}
+	currentMonth={view.month}
+	{disabled}
+	applying={budget.applyingPlan}
+	returnFocusFallback={() => firstVisible(['[data-testid="ready-to-assign"]']) ?? mainRegion()}
+	onconfirm={(snapshot) => {
+		void commitPlanSnapshot(budget, view, snapshot);
+	}}
+/>

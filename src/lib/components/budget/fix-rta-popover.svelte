@@ -4,35 +4,51 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
-	import { planAutoAssign, planRecoverReadyToAssign } from '$lib/domain/budgetPlan';
+	import {
+		planAutoAssign,
+		planNeedsConfirmation,
+		planRecoverReadyToAssign
+	} from '$lib/domain/budgetPlan';
 	import { formatCents } from '$lib/domain/money';
+	import { firstVisible, mainRegion } from '$lib/focusReturn';
+
+	import ConfirmPlanDialog, {
+		commitPlanSnapshot,
+		snapshotPlan,
+		type PlanSnapshot
+	} from './confirm-plan-dialog.svelte';
 
 	let {
 		view,
 		open = $bindable(false),
-		disabled = false
+		disabled = false,
+		onCheckOtherMonth
 	}: {
 		view: BudgetView;
 		open?: boolean;
 		disabled?: boolean;
+		onCheckOtherMonth: () => void;
 	} = $props();
 
 	const budget = getBudgetMonth();
+	let error = $state('');
+	let confirming = $state<PlanSnapshot | null>(null);
 	const deficit = $derived(Math.max(0, -view.readyToAssign.amount));
 	const recovery = $derived(planRecoverReadyToAssign(view, deficit));
 	const resetPlan = $derived(planAutoAssign(view, 'resetAssigned'));
-	const canReset = $derived(
-		view.readyToAssign.breakdown.assignedThisMonth > 0 && resetPlan.changes.length > 0
-	);
+	const canReset = $derived(resetPlan.changes.length > 0 && resetPlan.totalDelta < 0);
 	const previewChanges = $derived(recovery.autoChanges.slice(0, 2));
 	const extraChanges = $derived(Math.max(0, recovery.autoChanges.length - previewChanges.length));
 
 	$effect(() => {
-		if (disabled && open) open = false;
+		if (!disabled) return;
+		open = false;
+		confirming = null;
 	});
 
 	async function coverFromFunded() {
 		if (disabled || recovery.autoChanges.length === 0 || budget.applyingPlan) return;
+		error = '';
 		const remaining = recovery.remainingDeficit;
 		const availableById = new Map(
 			recovery.donors.map((donor) => [donor.categoryId, donor.available])
@@ -53,35 +69,55 @@
 				expectedAvailable
 			}
 		);
-		if (ok && remaining <= 0) open = false;
+		if (ok) {
+			if (remaining <= 0) open = false;
+		} else {
+			error = budget.actionError || "Couldn't recover Ready to Assign.";
+		}
 	}
 
 	async function takeFromDonor(categoryId: BudgetView['hidden'][number]['id'], take: number) {
-		if (disabled || take <= 0 || budget.applyingPlan) return;
+		if (
+			disabled ||
+			take <= 0 ||
+			budget.applyingPlan ||
+			budget.hasPendingBudgetMutation(budget.month, categoryId)
+		)
+			return;
+		error = '';
 		const remaining = deficit - take;
 		const ok = await budget.moveToReadyToAssign(categoryId, take);
-		if (ok && remaining <= 0) open = false;
+		if (ok) {
+			if (remaining <= 0) open = false;
+		} else {
+			error = budget.actionError || "Couldn't move money.";
+		}
 	}
 
 	async function resetAssigned() {
 		if (disabled || !canReset || budget.applyingPlan) return;
-		const nextRta = resetPlan.nextReadyToAssign;
-		const ok = await budget.applyPlan(
-			resetPlan.changes.map(({ categoryId, after }) => ({ categoryId, amount: after })),
-			{
-				label: 'Reset assigned to $0',
-				month: view.month,
-				expected: resetPlan.changes.map(({ categoryId, before }) => ({
-					categoryId,
-					assigned: before
-				}))
-			}
-		);
-		if (ok && nextRta >= 0) open = false;
+		error = '';
+		const snapshot = snapshotPlan(view, 'Reset assigned to $0', resetPlan, true);
+		if (planNeedsConfirmation(resetPlan)) {
+			open = false;
+			confirming = snapshot;
+			return;
+		}
+		const ok = await commitPlanSnapshot(budget, view, snapshot);
+		if (ok) {
+			if (resetPlan.nextReadyToAssign >= 0) open = false;
+		} else {
+			error = budget.actionError || "Couldn't reset assigned amounts.";
+		}
 	}
 </script>
 
-<Popover.Root bind:open>
+<Popover.Root
+	bind:open
+	onOpenChange={(next) => {
+		if (next) error = '';
+	}}
+>
 	<Popover.Trigger>
 		{#snippet child({ props })}
 			<button
@@ -125,30 +161,39 @@
 				</div>
 			{/if}
 			{#if recovery.donors.length > 0}
-				<div class="flex max-h-60 flex-col">
-					<ScrollArea>
-						<ul class="flex flex-col gap-1.5 pr-2 pb-2">
-							{#each recovery.donors as donor (donor.categoryId)}
-								{@const take = Math.min(donor.available, deficit)}
-								<li class="flex items-center justify-between gap-2 py-0.5 text-sm">
-									<div class="min-w-0 flex-1">
-										<p class="truncate font-medium">{donor.name}</p>
-										<p class="text-xs text-muted-foreground tabular-nums">
-											Available {formatCents(donor.available)}
-										</p>
-									</div>
-									<Button
-										variant="outline"
-										size="xs"
-										disabled={disabled || budget.applyingPlan || take <= 0}
-										onclick={() => void takeFromDonor(donor.categoryId, take)}
-									>
-										Take {formatCents(take)}
-									</Button>
-								</li>
-							{/each}
-						</ul>
-					</ScrollArea>
+				<div class="flex flex-col">
+					<div class="flex max-h-56 flex-col">
+						<ScrollArea>
+							<ul class="flex flex-col gap-2 pr-2 pb-2">
+								{#each recovery.donors as donor (donor.categoryId)}
+									<li class="flex items-center justify-between gap-2 py-0.5 text-sm">
+										<div class="min-w-0 flex-1">
+											<p class="truncate font-medium">{donor.name}</p>
+											<p class="text-xs text-muted-foreground tabular-nums">
+												Available {formatCents(donor.available)}
+											</p>
+										</div>
+										<Button
+											variant="outline"
+											size="xs"
+											disabled={disabled ||
+												budget.applyingPlan ||
+												budget.hasPendingBudgetMutation(budget.month, donor.categoryId) ||
+												donor.take <= 0}
+											onclick={() => void takeFromDonor(donor.categoryId, donor.take)}
+										>
+											Take {formatCents(donor.take)}
+										</Button>
+									</li>
+								{/each}
+							</ul>
+						</ScrollArea>
+					</div>
+					{#if recovery.donors.length > 4}
+						<p class="pt-1 text-xs text-muted-foreground">
+							{recovery.donors.length} funded categories
+						</p>
+					{/if}
 				</div>
 			{/if}
 			{#if recovery.donors.length === 0 && !canReset}
@@ -163,7 +208,17 @@
 						Review {view.uncategorizedCount} uncategorized
 					</a>
 				{:else}
-					<p class="text-sm text-warning">Check other months</p>
+					<Button
+						variant="outline"
+						size="sm"
+						{disabled}
+						onclick={() => {
+							open = false;
+							onCheckOtherMonth();
+						}}
+					>
+						{budget.canGoBack ? 'Check previous month' : 'Check next month'}
+					</Button>
 				{/if}
 			{/if}
 			{#if canReset}
@@ -178,6 +233,20 @@
 					</Button>
 				</div>
 			{/if}
+			{#if error}
+				<p role="alert" class="text-xs text-destructive">{error}</p>
+			{/if}
 		</div>
 	</Popover.Content>
 </Popover.Root>
+
+<ConfirmPlanDialog
+	bind:pending={confirming}
+	currentMonth={view.month}
+	{disabled}
+	applying={budget.applyingPlan}
+	returnFocusFallback={() => firstVisible(['[data-fix-rta-action]']) ?? mainRegion()}
+	onconfirm={(snapshot) => {
+		void commitPlanSnapshot(budget, view, snapshot);
+	}}
+/>

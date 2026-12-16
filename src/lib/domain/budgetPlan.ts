@@ -90,6 +90,10 @@ function targetAssignedFor<C extends string, A extends string>(
 	return TARGET_ASSIGNER[mode](category);
 }
 
+export function planNeedsConfirmation<C extends string = string>(plan: AutoAssignPlan<C>): boolean {
+	return (plan.nextReadyToAssign < 0 && plan.totalDelta > 0) || plan.createsOverspendingCount > 0;
+}
+
 export function planAutoAssign<C extends string, G extends string, A extends string>(
 	budget: Budget<C, G, A>,
 	mode: AutoAssignMode,
