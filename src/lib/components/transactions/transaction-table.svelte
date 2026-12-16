@@ -23,6 +23,7 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Table from '$lib/components/ui/table';
 	import { formatDate, localToday } from '$lib/domain/dates';
+	import { dedupeById } from '$lib/domain/dedupe';
 	import { formatCents } from '$lib/domain/money';
 	import { BANK_CHANGE_LIMIT, bankChangeLabel } from '$lib/domain/bankChanges';
 	import { BULK_CATEGORIZE_LIMIT } from '$lib/domain/bulkCategorize';
@@ -423,9 +424,7 @@
 	});
 
 	const rows = $derived(
-		[...first.results, ...(secondShown ? second.results : [])].filter(
-			(row, index, all) => all.findIndex((other) => other._id === row._id) === index
-		)
+		dedupeById(secondShown ? [...first.results, ...second.results] : first.results)
 	);
 	const shownUnapproved = $derived(
 		filtering
@@ -1154,7 +1153,53 @@
 		const back = firstShown(touchedBy(entry), (row) => shownOf(`[${control}="${row._id}"]`));
 		(back ?? approveAllButton ?? addButton)?.focus();
 	}
+	function shortcutBlocked(event: KeyboardEvent) {
+		if (
+			event.defaultPrevented ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.altKey ||
+			event.shiftKey ||
+			event.isComposing
+		)
+			return true;
+		if (
+			event.target instanceof Element &&
+			event.target.closest(
+				'input, textarea, select, [contenteditable], [role="textbox"], [role="combobox"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-slot="popover-trigger"], [data-slot="select-trigger"]'
+			)
+		)
+			return true;
+		return (
+			document.querySelector(
+				'[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]'
+			) !== null
+		);
+	}
+
+	function handleRegisterKeydown(event: KeyboardEvent) {
+		if (shortcutBlocked(event)) return;
+		if (event.key === 'n') {
+			event.preventDefault();
+			add();
+			return;
+		}
+		if (event.key !== 'a') return;
+		if (selecting) {
+			if (selectedUnapproved.length === 0 || approveAllBlocked) return;
+			event.preventDefault();
+			void approveEvery();
+			return;
+		}
+		const firstUnapproved = listed.find((row) => !row.approved && !rowBusy(row));
+		if (firstUnapproved === undefined) return;
+		event.preventDefault();
+		const payee = firstUnapproved.payeeName ?? (firstUnapproved.transfer ? 'Transfer' : 'No Payee');
+		void approveRow(firstUnapproved, payee);
+	}
 </script>
+
+<svelte:window onkeydown={handleRegisterKeydown} />
 
 {#snippet transactionRow(row: (typeof rows)[number])}
 	{@const payee = row.payeeName ?? (row.transfer ? 'Transfer' : 'No Payee')}

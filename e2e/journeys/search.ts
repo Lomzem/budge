@@ -10,6 +10,11 @@ async function openAllAccounts(page: Page) {
 	).toBeVisible();
 }
 
+async function openFilters(page: Page) {
+	const toggle = page.getByRole('button', { name: /^Filters\b/ });
+	if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+}
+
 async function expectVisibleValue(field: Locator, value: string) {
 	const text = field.getByText(value, { exact: true });
 	await expect(text).toBeVisible();
@@ -137,6 +142,7 @@ export const search = {
 				'typing on the Payee filter searches the Payees, and the pick narrows to that exact Payee while the search box stays empty',
 				async () => {
 					await searchbox.fill('');
+					await openFilters(page);
 					const payee = page.getByLabel('Payee', { exact: true });
 					await payee.focus();
 					await page.keyboard.type('land');
@@ -173,7 +179,7 @@ export const search = {
 					await expect(split).toContainText('−$86.40');
 					await page.getByRole('button', { name: 'Remove Category: Gifts' }).click();
 					await expect(category).toHaveText('Any Category');
-					await expect(searchbox).toBeFocused();
+					await expect(page.getByRole('button', { name: /^Filters\b/ })).toBeFocused();
 				}
 			);
 
@@ -223,6 +229,7 @@ export const search = {
 						.toBe(addDays(today, -3));
 					await expect.poll(() => listedDates(page)).toEqual(expectedCustomDates);
 					await reloadOnceSaved(page);
+					await openFilters(page);
 					await expect(from).toHaveValue(addDays(today, -3));
 					await expect(page.getByLabel('Dates', { exact: true })).toHaveText('Custom dates');
 					await expect.poll(() => listedDates(page)).toEqual(expectedCustomDates);
@@ -263,9 +270,11 @@ export const search = {
 			await step(
 				'after a reload, the filter chosen last is the one Back returns to from another Section',
 				async () => {
+					await openFilters(page);
 					const payee = page.getByLabel('Payee', { exact: true });
 					await choose(payee, 'Sample Landlord');
 					await reloadOnceSaved(page);
+					await openFilters(page);
 					await expect(payee).toHaveText('Sample Landlord');
 					await choose(payee, 'Sample Coffee Shop');
 					await expect

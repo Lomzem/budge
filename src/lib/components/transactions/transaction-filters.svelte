@@ -202,7 +202,7 @@
 				autocomplete="off"
 			/>
 		</div>
-		<div class="@3xl:hidden">
+		<div>
 			<Button
 				bind:ref={filtersToggle}
 				type="button"
@@ -258,7 +258,7 @@
 	<div
 		id="transaction-filter-fields"
 		class={[
-			'grid-cols-2 gap-3 @3xl:grid',
+			'grid-cols-2 gap-3',
 			dateChoice === 'custom' && showAccount && '@3xl:grid-cols-4 @6xl:grid-cols-7',
 			dateChoice === 'custom' && !showAccount && '@3xl:grid-cols-3 @5xl:grid-cols-6',
 			dateChoice !== 'custom' && showAccount && '@3xl:grid-cols-3 @4xl:grid-cols-5',
