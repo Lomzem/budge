@@ -1155,6 +1155,7 @@
 	}
 	function shortcutBlocked(event: KeyboardEvent) {
 		if (
+			event.repeat ||
 			event.defaultPrevented ||
 			event.metaKey ||
 			event.ctrlKey ||
@@ -1172,7 +1173,7 @@
 			return true;
 		return (
 			document.querySelector(
-				'[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]'
+				'[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"]), [data-slot="popover-content"]:not([data-state="closed"])'
 			) !== null
 		);
 	}
@@ -1191,11 +1192,17 @@
 			void approveEvery();
 			return;
 		}
-		const firstUnapproved = listed.find((row) => !row.approved && !rowBusy(row));
-		if (firstUnapproved === undefined) return;
+		const focusedRowId = document.activeElement
+			?.closest('[data-tx-id]')
+			?.getAttribute('data-tx-id');
+		if (!focusedRowId) return;
+		const focusedRow = listed.find(
+			(row) => row._id === focusedRowId && !row.approved && !rowBusy(row)
+		);
+		if (focusedRow === undefined) return;
 		event.preventDefault();
-		const payee = firstUnapproved.payeeName ?? (firstUnapproved.transfer ? 'Transfer' : 'No Payee');
-		void approveRow(firstUnapproved, payee);
+		const payee = focusedRow.payeeName ?? (focusedRow.transfer ? 'Transfer' : 'No Payee');
+		void approveRow(focusedRow, payee);
 	}
 </script>
 
@@ -1212,6 +1219,7 @@
 		weight={looksApproved ? 'normal' : 'strong'}
 		aria-busy={rowBusy(row)}
 		opens
+		data-tx-id={row._id}
 		data-state={selection.has(row._id) ? 'selected' : undefined}
 		onclick={(event: MouseEvent) => {
 			openFromRow(event, row);
@@ -1574,6 +1582,7 @@
 		<Button
 			bind:ref={addButton}
 			disabled={accountFilterPending}
+			aria-keyshortcuts="n"
 			onclick={add}
 			size={compactActions.current ? 'icon-lg' : 'default'}
 		>
