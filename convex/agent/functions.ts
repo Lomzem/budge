@@ -7,6 +7,7 @@ import { accountRows, readAccounts } from '../accounts/model';
 import { budgetMonth, readBudget } from '../budget/model';
 import { categoryTree, readCategoryTree, readReadyToAssign } from '../categories/model';
 import { publicError } from '../shared/errors';
+import { assignedMoney } from '../shared/validators';
 import { readTransactions } from '../transactions/functions';
 import {
 	canUnapprove,
@@ -24,7 +25,7 @@ import {
 	type SetTargets,
 	targetsAnswer
 } from './categories';
-import { assignedMoney, parseApprovalRequest, parseTransactionsQuery } from './parsers';
+import { parseApprovalRequest, parseTransactionsQuery } from './parsers';
 import {
 	appliedProposal,
 	type ApplyAnswer,

@@ -1,4 +1,3 @@
-import { type Infer, v } from 'convex/values';
 import { Result } from 'effect';
 
 import { isIsoDate, isIsoMonth } from '../../src/lib/shared/domain/date';
@@ -423,43 +422,6 @@ export function parseCategoryOperations(text: string): CategoryOperation[] | Ref
 	return answered(Result.flatMap(bodyOf(text), categoryOperationsOf));
 }
 
-const assignedCategory = v.id('categories');
-const assignedAmount = v.number();
-
-export const assignedMoney = v.object({
-	month: v.string(),
-	readyToAssign: v.number(),
-	results: v.array(
-		v.union(
-			v.object({
-				op: v.literal('setAssigned'),
-				categoryId: assignedCategory,
-				amount: assignedAmount
-			}),
-			v.object({
-				op: v.literal('moveMoney'),
-				fromCategoryId: assignedCategory,
-				toCategoryId: assignedCategory,
-				amount: assignedAmount
-			}),
-			v.object({
-				op: v.literal('cover'),
-				categoryId: assignedCategory,
-				fromCategoryId: v.union(assignedCategory, v.null()),
-				amount: assignedAmount
-			}),
-			v.object({
-				op: v.literal('assignNeeded'),
-				categoryId: assignedCategory,
-				amount: assignedAmount
-			})
-		)
-	),
-	updatedCategories: v.array(
-		v.object({ categoryId: assignedCategory, assigned: assignedAmount, available: assignedAmount })
-	)
-});
-
 export interface AssignRequest {
 	requestId: string | undefined;
 	month: string;
@@ -661,28 +623,6 @@ function targetChangesOf(value: unknown): Parsed<TargetChange[]> {
 export function parseTargetChanges(text: string): TargetChange[] | Refusal {
 	return answered(Result.flatMap(bodyOf(text), targetChangesOf));
 }
-
-export const proposalOutcome = v.union(
-	v.literal('applied'),
-	v.literal('changed'),
-	v.literal('transfer'),
-	v.literal('startingBalance'),
-	v.literal('split'),
-	v.literal('notAllowed')
-);
-
-export type ProposalOutcome = Infer<typeof proposalOutcome>;
-
-export const transferOutcome = v.union(
-	v.literal('applied'),
-	v.literal('changed'),
-	v.literal('transfer'),
-	v.literal('startingBalance'),
-	v.literal('split'),
-	v.literal('notEligible')
-);
-
-export type TransferOutcome = Infer<typeof transferOutcome>;
 
 export const PROPOSAL_CHANGE_LIMIT = 100;
 export const NEW_NAME_LIMIT = 20;

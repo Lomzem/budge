@@ -4,8 +4,9 @@ import { env, type MutationCtx } from '../_generated/server';
 import { planFunding, readBudgetInput, requireBudgetMonth, updateAssigned } from '../budget/model';
 import { publicError } from '../shared/errors';
 import { requireTodaySomewhere } from '../shared/input';
+import type { assignedMoney } from '../shared/validators';
 import { assignmentKeyId, sha256Hex } from './key';
-import { type assignedMoney, parseAssignRequest } from './parsers';
+import { parseAssignRequest } from './parsers';
 
 export type AssignedMoney = Infer<typeof assignedMoney>;
 

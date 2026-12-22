@@ -239,6 +239,32 @@ cases.push(
 	['no-restricted-imports', 'convex/shared/refusal.ts', "import * as E from 'effect/Effect'", 1],
 	['no-restricted-imports', 'convex/shared/refusal.ts', "import {v} from 'convex/values'", 0],
 	['no-restricted-imports', 'convex/bank/program.ts', "import {Effect} from 'effect'", 0],
+	[
+		'no-restricted-imports',
+		'src/lib/shared/domain/errorCodes.ts',
+		"import {Schema} from 'effect'",
+		1
+	],
+	...(['convex/shared/refusal.ts', 'convex/schema.ts'] as const).flatMap((file): typeof cases => [
+		[
+			'no-restricted-imports',
+			file,
+			"import {readPublicError} from '../src/lib/shared/domain/errors'",
+			1
+		],
+		[
+			'no-restricted-imports',
+			file,
+			"import type {PublicError} from '../src/lib/shared/domain/errors'",
+			0
+		],
+		[
+			'no-restricted-imports',
+			file,
+			"import {ERROR_REASONS} from '../src/lib/shared/domain/errorCodes'",
+			0
+		]
+	]),
 	['result-errors', 'src/fail.ts', 'try { throw Error() }catch{}', 1],
 	...[
 		'src/try.ts',

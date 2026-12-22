@@ -1,4 +1,4 @@
-import type { BankErrorReason } from '../../src/lib/shared/domain/errors';
+import type { BankErrorReason } from '../../src/lib/shared/domain/errorCodes';
 import type { PlaidError } from './plaidClient';
 import type { TokenCipherError } from './tokenCipher';
 

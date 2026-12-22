@@ -1,10 +1,6 @@
 import { formatDate, formatMonth, isIsoDate, isIsoMonth } from './domain/date';
-import {
-	type ErrorField,
-	type ErrorReason,
-	type PublicError,
-	readPublicError
-} from './domain/errors';
+import type { ErrorField, ErrorReason } from './domain/errorCodes';
+import { type PublicError, readPublicError } from './domain/errors';
 import { formatCents } from './domain/money';
 
 export type ErrorDetail = Pick<PublicError, 'reason' | 'field' | 'meta'>;

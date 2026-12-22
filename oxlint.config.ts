@@ -318,7 +318,7 @@ export default defineConfig({
 			}
 		},
 		{
-			files: ['convex/shared/**'],
+			files: ['convex/shared/**', 'convex/schema.ts', 'src/lib/shared/domain/errorCodes.ts'],
 			rules: {
 				'no-restricted-imports': [
 					'error',
@@ -328,6 +328,12 @@ export default defineConfig({
 								group: ['effect', 'effect/*', '@effect/*'],
 								message:
 									'Most Convex functions load convex/shared, so Effect here slows each call. Import it in the feature that runs it, as convex/bank/service.ts does.'
+							},
+							{
+								group: ['**/domain/errors', '**/agent/parsers', '**/bank/plaidWebhook'],
+								allowTypeImports: true,
+								message:
+									'This module loads Effect, which slows each call to most Convex functions. Take constants from src/lib/shared/domain/errorCodes.ts and validators from convex/shared/validators.ts.'
 							}
 						]
 					}

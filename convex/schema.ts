@@ -1,9 +1,14 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
-import { accountKind, bankLastError } from './shared/validators';
-import { proposalOutcome, transferOutcome, assignedMoney } from './agent/parsers';
-import { webhookKeyValidator } from './bank/plaidWebhook';
+import {
+	accountKind,
+	assignedMoney,
+	bankLastError,
+	proposalOutcome,
+	transferOutcome,
+	webhookKeyValidator
+} from './shared/validators';
 import { targetValidator } from './budget/model';
 
 const clearedState = v.union(v.literal('uncleared'), v.literal('cleared'), v.literal('reconciled'));

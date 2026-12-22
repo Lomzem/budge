@@ -7,6 +7,12 @@ import { categoriesCutoverUndoNeeds } from '../cutover/laterCutover';
 import { readCutoverDate } from '../cutover/model';
 import { publicError } from '../shared/errors';
 import {
+	proposalOutcome,
+	type ProposalOutcome,
+	transferOutcome,
+	type TransferOutcome
+} from '../shared/validators';
+import {
 	canLinkImportedTransfer,
 	categorizeTransaction,
 	linkImportedTransfer,
@@ -21,14 +27,10 @@ import {
 	parseProposal,
 	parseProposalId,
 	type Proposal,
-	proposalOutcome,
-	type ProposalOutcome,
 	type ProposedChange,
 	type ProposedTransfer,
 	type ProposedTransferSide,
-	type Refusal,
-	transferOutcome,
-	type TransferOutcome
+	type Refusal
 } from './parsers';
 
 export const refusal = v.object({ refused: v.string() });

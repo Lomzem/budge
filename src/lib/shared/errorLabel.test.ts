@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { ERROR_FIELDS, ErrorReason } from './domain/errors';
+import { ERROR_FIELDS, ERROR_REASONS } from './domain/errorCodes';
 import { errorLabel, type ErrorDetail } from './errorLabel';
 
 describe('labelling a refusal', () => {
@@ -31,7 +31,7 @@ describe('labelling a refusal', () => {
 		expect(errorLabel({ reason: 'unknown', field: 'name' }, 'Save')).toBe('Save failed');
 	});
 
-	const details = ErrorReason.literals.flatMap((reason): ErrorDetail[] => [
+	const details = ERROR_REASONS.flatMap((reason): ErrorDetail[] => [
 		{ reason },
 		...ERROR_FIELDS.map((field) => ({ reason, field }))
 	]);

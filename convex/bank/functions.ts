@@ -24,7 +24,7 @@ import {
 import { readCutoverDate, requireCutoverDate } from '../cutover/model';
 import { publicError, type Refusal } from '../shared/errors';
 import { requireOwner } from '../shared/owner';
-import { accountKind, bankLastError } from '../shared/validators';
+import { accountKind, bankLastError, webhookKeyValidator } from '../shared/validators';
 import { dropHeldBankRow } from '../transactions/ledger';
 import {
 	applySyncPage,
@@ -50,7 +50,7 @@ import {
 	settleHeld
 } from './heldAccounts';
 import { PlaidClient, type WebhookKey } from './plaidClient';
-import { KEY_LOOKUP_INTERVAL_MS, KEY_TTL_MS, webhookKeyValidator } from './plaidWebhook';
+import { KEY_LOOKUP_INTERVAL_MS, KEY_TTL_MS } from './plaidWebhook';
 import {
 	bankSyncService,
 	liveLayer,

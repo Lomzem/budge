@@ -1,4 +1,3 @@
-import { v } from 'convex/values';
 import { Context, Effect, Layer, Option, Result, Schema } from 'effect';
 
 import { isRetryable, PlaidClient, type WebhookKey } from './plaidClient';
@@ -8,14 +7,6 @@ const TOKEN_REPLAY_WINDOW_SECONDS = 5 * 60;
 export const KEY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export const KEY_LOOKUP_INTERVAL_MS = 60 * 1000;
-
-export const webhookKeyValidator = v.object({
-	kty: v.string(),
-	crv: v.string(),
-	x: v.string(),
-	y: v.string(),
-	expiredAt: v.union(v.number(), v.null())
-});
 
 export class KeyLookupDeferred extends Schema.TaggedError<
 	KeyLookupDeferred,
