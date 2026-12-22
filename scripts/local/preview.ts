@@ -8,6 +8,7 @@ import type { Server as SvelteKitServer, SSRManifest } from '@sveltejs/kit';
 import * as Result from 'effect/Result';
 
 import { buildMarker } from './build-marker';
+import { previewSignInPage, previewSignInPath } from './preview-sign-in';
 import { exitCode, portInUse, waitFor } from './processes';
 
 interface BunHttpServer {
@@ -124,7 +125,10 @@ function servePrebuilt(bun: BunRuntime, port: number, buildDir: string) {
 			hostname: '127.0.0.1',
 			port,
 			idleTimeout: 0,
-			fetch: async (request) => (await app)(request)
+			fetch: async (request) =>
+				new URL(request.url).pathname === previewSignInPath
+					? previewSignInPage(process.env.PUBLIC_CLERK_PUBLISHABLE_KEY ?? '')
+					: (await app)(request)
 		})
 	);
 	if (Result.isFailure(served)) {
