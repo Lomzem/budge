@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 import type { Server as SvelteKitServer, SSRManifest } from '@sveltejs/kit';
 
-import { Result } from 'effect';
+import * as Result from 'effect/Result';
 
 import { exitCode, portInUse } from './processes';
 

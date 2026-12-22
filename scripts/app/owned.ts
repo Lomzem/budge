@@ -3,7 +3,7 @@ import { execFileSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { Result } from 'effect';
+import * as Result from 'effect/Result';
 
 import { processGroupAlive, stopProcessGroup } from '../local/process-groups';
 import { sleep } from '../local/processes';

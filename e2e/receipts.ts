@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { test } from '@playwright/test';
 import type { Reporter, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
-import { Result } from 'effect';
+import * as Result from 'effect/Result';
 import { z } from 'zod';
 
 export const shiftTags = [

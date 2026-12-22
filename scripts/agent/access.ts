@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { Result } from 'effect';
+import * as Result from 'effect/Result';
 
 import { convexCli } from '../local/backend';
 import { findCheckout } from '../local/checkout';

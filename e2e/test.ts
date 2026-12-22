@@ -1,5 +1,5 @@
 import { test as base, type BrowserContext } from '@playwright/test';
-import { Result } from 'effect';
+import * as Result from 'effect/Result';
 
 import { findFixture, type FixtureName } from '../scripts/app/fixtures';
 import { withCleanup } from '../scripts/local/cleanup';
