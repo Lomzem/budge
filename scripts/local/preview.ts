@@ -7,7 +7,8 @@ import type { Server as SvelteKitServer, SSRManifest } from '@sveltejs/kit';
 
 import * as Result from 'effect/Result';
 
-import { exitCode, portInUse } from './processes';
+import { buildMarker } from './build-marker';
+import { exitCode, portInUse, waitFor } from './processes';
 
 interface BunHttpServer {
 	stop(closeActiveConnections?: boolean): Promise<void>;
@@ -18,6 +19,7 @@ interface BunRuntime {
 	serve(options: {
 		hostname: string;
 		port: number;
+		idleTimeout: number;
 		fetch(request: Request): Response | Promise<Response>;
 	}): BunHttpServer;
 }
@@ -83,15 +85,15 @@ function stringEnv() {
 	return env;
 }
 
-async function servePrebuilt(bun: BunRuntime, port: number) {
-	const outputDir = resolve('.svelte-kit/output');
+async function loadApp(bun: BunRuntime, outputDir: string) {
 	const clientDir = join(outputDir, 'client');
 	const serverDir = join(outputDir, 'server');
-	const serverIndex = join(serverDir, 'index.js');
-	const manifestPath = join(serverDir, 'manifest-full.js');
-	if (!existsSync(serverIndex) || !existsSync(manifestPath)) return false;
-	const { Server } = (await import(pathToFileURL(serverIndex).href)) as ServerModule;
-	const { manifest } = (await import(pathToFileURL(manifestPath).href)) as ManifestModule;
+	const { Server } = (await import(
+		pathToFileURL(join(serverDir, 'index.js')).href
+	)) as ServerModule;
+	const { manifest } = (await import(
+		pathToFileURL(join(serverDir, 'manifest-full.js')).href
+	)) as ManifestModule;
 	const app = new Server(manifest);
 	await app.init({
 		env: stringEnv(),
@@ -100,17 +102,29 @@ async function servePrebuilt(bun: BunRuntime, port: number) {
 			return bun.file(existsSync(clientPath) ? clientPath : join(serverDir, file)).stream();
 		}
 	});
+	return (request: Request) => {
+		if (request.method === 'GET' || request.method === 'HEAD') {
+			const asset = resolveStaticAsset(clientDir, new URL(request.url).pathname);
+			if (asset) return staticResponse(bun, asset, request.method === 'HEAD');
+		}
+		return app.respond(request, { getClientAddress: () => '127.0.0.1' });
+	};
+}
+
+function servePrebuilt(bun: BunRuntime, port: number, buildDir: string) {
+	const app = waitFor('the build', 120, () => existsSync(join(buildDir, buildMarker)), 25).then(
+		() => loadApp(bun, resolve(buildDir, '.svelte-kit/output'))
+	);
+	app.catch((error: unknown) => {
+		console.error(error);
+		process.exit(1);
+	});
 	const served = Result.try(() =>
 		bun.serve({
 			hostname: '127.0.0.1',
 			port,
-			fetch(request) {
-				if (request.method === 'GET' || request.method === 'HEAD') {
-					const asset = resolveStaticAsset(clientDir, new URL(request.url).pathname);
-					if (asset) return staticResponse(bun, asset, request.method === 'HEAD');
-				}
-				return app.respond(request, { getClientAddress: () => '127.0.0.1' });
-			}
+			idleTimeout: 0,
+			fetch: async (request) => (await app)(request)
 		})
 	);
 	if (Result.isFailure(served)) {
@@ -128,7 +142,6 @@ async function servePrebuilt(bun: BunRuntime, port: number) {
 	process.once('SIGINT', shutdown);
 	process.once('SIGTERM', shutdown);
 	console.log(`  ➜  Local:   http://127.0.0.1:${String(port)}/`);
-	return true;
 }
 
 async function runVitePreview(port: number) {
@@ -148,5 +161,7 @@ async function runVitePreview(port: number) {
 
 const port = Number(process.argv[2]);
 if (await portInUse(port)) throw new Error(collision);
+const buildDir = process.env.E2E_BUILD_DIR;
 const bun = process.env.E2E_PREBUILT === '1' ? getBunRuntime() : undefined;
-if (!bun || !(await servePrebuilt(bun, port))) await runVitePreview(port);
+if (bun && buildDir) servePrebuilt(bun, port, buildDir);
+else await runVitePreview(port);

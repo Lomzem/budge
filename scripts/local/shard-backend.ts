@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { runConvex, setBackendEnvironment, type BackendPorts, type TestRuntime } from './backend';
 import type { Credentials } from './credentials';
 import { localConfigPath, requireLocalAnonymousDeployment } from './deployment';
@@ -36,13 +37,24 @@ async function generateAdminKey(
 	return adminKey;
 }
 
+const databaseFile = 'convex_local_backend.sqlite3';
+const storageDir = 'convex_local_storage';
+
+function copyBackendData(from: string, to: string) {
+	const database = new DatabaseSync(join(from, databaseFile), { readOnly: true, timeout: 5000 });
+	database.prepare('VACUUM INTO ?').run(join(to, databaseFile));
+	database.close();
+	cpSync(join(from, storageDir), join(to, storageDir), { recursive: true });
+}
+
 export async function startShardBackend(
 	{ binary, backendVersion }: { binary: string; backendVersion: string },
 	dir: string,
 	{ cloud, site }: BackendPorts,
 	identity: Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>,
 	test: TestRuntime,
-	dataDir: string | undefined
+	data: string,
+	installedData: string | undefined
 ) {
 	test.ensureOpen();
 	const env = { HOME: test.home, TMPDIR: test.home, PATH: process.env.PATH };
@@ -53,7 +65,6 @@ export async function startShardBackend(
 	test.ensureOpen();
 	const config = localConfigPath(dir);
 	const state = dirname(config);
-	const data = dataDir ?? state;
 	mkdirSync(state, { recursive: true, mode: 0o700 });
 	writeFileSync(
 		config,
@@ -75,6 +86,7 @@ export async function startShardBackend(
 	const deployment = requireLocalAnonymousDeployment(dir, 'configure the backend');
 	if (deployment.url !== url || deployment.adminKey !== adminKey)
 		throw new Error('Backend configuration changed.');
+	if (installedData) copyBackendData(installedData, data);
 	const backend = spawn(
 		binary,
 		[
@@ -87,8 +99,8 @@ export async function startShardBackend(
 			'--site-proxy-port',
 			String(site),
 			'--local-storage',
-			join(data, 'convex_local_storage'),
-			join(data, 'convex_local_backend.sqlite3')
+			join(data, storageDir),
+			join(data, databaseFile)
 		],
 		{ cwd: dir, env, detached: true, stdio: 'ignore' }
 	);
@@ -114,6 +126,7 @@ export async function startShardBackend(
 	);
 	if ((await setBackendEnvironment(deployment, dir, identity, test)) !== 0)
 		throw new Error('Setting backend environment failed.');
+	if (installedData) return deployment;
 	const code = await runConvex(
 		deployment,
 		dir,

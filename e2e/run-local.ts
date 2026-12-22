@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { headlessShellInstalled } from '../scripts/local/browser';
+import { buildMarker } from '../scripts/local/build-marker';
 import { findCheckout, requireInstalled } from '../scripts/local/checkout';
 import { withCleanup } from '../scripts/local/cleanup';
 import { loadCredentials, testUserProblem } from '../scripts/local/credentials';
@@ -91,7 +92,11 @@ async function main() {
 			setupFailed = true;
 			throw error;
 		}
-		const build = run('build', ['run', 'build'], { BUDGE_PREVIEW_ONLY: '1' }).catch(failSetup);
+		const build = run('build', ['run', 'build'], { BUDGE_PREVIEW_ONLY: '1' })
+			.then(() => {
+				writeFileSync(join(dir, buildMarker), '');
+			})
+			.catch(failSetup);
 		const install =
 			shard && !headlessShellInstalled(browsersPath)
 				? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
@@ -130,15 +135,16 @@ async function main() {
 			const since = performance.now();
 			return ready(await startSecondary(), name + '-backend', since);
 		}
-		const results = await finish(
+		const startups = workers.map(startWorker);
+		const testing = finish(
 			workers.map(async (name, index) => {
-				const [worker, journeys] = await finish([startWorker(name), shared]);
-				if (index > 0)
-					cpSync(join(dir, '.svelte-kit'), join(worker.dir, '.svelte-kit'), { recursive: true });
+				const [worker, journeys] = await finish([startups[index] ?? primary, prepared, install]);
+				if (setupFailed) await shared;
 				const testEnv = {
 					...credentials,
 					PUBLIC_CONVEX_URL: worker.url,
 					E2E_PREBUILT: '1',
+					E2E_BUILD_DIR: dir,
 					...(shard ? { E2E_TESTS_START: String(Date.now()) } : {}),
 					E2E_OWN_PREVIEW: '1',
 					E2E_PREVIEW_PORT: String(worker.ports.preview)
@@ -167,7 +173,9 @@ async function main() {
 				return readPassed(assigned, readFileSync(join(worker.dir, 'passed.json'), 'utf8'));
 			})
 		);
-		const journeys = await shared;
+		testing.catch(() => undefined);
+		const [journeys] = await finish([shared, Promise.allSettled(startups)]);
+		const results = await testing;
 		if (!journeys) return;
 		const { all, selected } = journeys;
 		const passed = readPassed(selected, JSON.stringify(results.flat()));

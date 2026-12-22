@@ -14,6 +14,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { expect, test, type TestContext } from 'vitest';
 import { fakeCheckout } from '../test-support';
+import { buildMarker } from './build-marker';
 import { processGroupAlive } from './process-groups';
 
 type RegisterCleanup = TestContext['onTestFinished'];
@@ -239,6 +240,7 @@ function fixture(
 		'convex/auth.config.ts': '',
 		'node_modules/.bin/playwright': `#!/bin/sh
 			if [ "$1" = install ]; then ${install}; exit $?; fi
+			while [ ! -e "$E2E_BUILD_DIR/${buildMarker}" ]; do sleep 0.02; done
 			${runTests ? 'exec bun version.js "$@"' : 'touch "$STARTS.tests"'}
 		`,
 		'e2e/journeys.ts': `export const journeys = ${JSON.stringify(discovered.map((name) => ({ name })))};\n`,
@@ -274,11 +276,16 @@ function fixture(
 					process.exit(1);
 				appendFileSync(process.env.REQUESTS, process.cwd() + ' environment\\n');
 			}
-			if (process.argv.includes('--push'))
-				appendFileSync(process.env.REQUESTS, process.cwd() + ' functions\\n');
+			if (process.argv.includes('--push')) {
+				const target = await Bun.file(process.argv[process.argv.indexOf('--env-file') + 1]).text();
+				const url = target.match(/^CONVEX_SELF_HOSTED_URL=(.+)$/m)[1];
+				const response = await fetch(url + '/push', { method: 'POST' });
+				if (!response.ok) process.exit(1);
+			}
 		`,
 		'convex-local-backend': `#!/usr/bin/env bun
-			import { appendFileSync, readFileSync, statSync } from 'node:fs';
+			import { Database } from 'bun:sqlite';
+			import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 			import { createServer } from 'node:http';
 			import { dirname, join } from 'node:path';
 			const tmp = dirname(process.cwd());
@@ -305,8 +312,20 @@ function fixture(
 			const workers = readFileSync(starts, 'utf8').trim().split('\\n');
 			const position = workers.findIndex(line => line.split('\\t')[0] === String(process.pid)) + 1;
 			const wrong = position === ${String(wrongWorker)};
+			mkdirSync(flag('--local-storage'), { recursive: true });
+			const database = new Database(process.argv.at(-1));
+			database.run('create table if not exists functions (name text)');
+			function reportFunctions() {
+				if (database.query('select name from functions').get())
+					appendFileSync(requests, process.cwd() + ' functions\\n');
+			}
 			let starting = true;
 			createServer((request, response) => {
+				if (request.url === '/push' && request.method === 'POST') {
+					database.run("insert into functions values ('testReset:clear')");
+					reportFunctions();
+					return response.end();
+				}
 				if (request.url === '/version') {
 					appendFileSync(requests, process.cwd() + ' version\\n');
 					return response.end(process.cwd());
@@ -321,6 +340,7 @@ function fixture(
 					return response.end();
 				}
 				appendFileSync(requests, process.cwd() + ' identity\\n');
+				if (!wrong) reportFunctions();
 				response.end(wrong ? 'anonymous-other' : instance);
 			}).listen(cloud, '127.0.0.1');
 			setTimeout(() => process.exit(1), 10000);

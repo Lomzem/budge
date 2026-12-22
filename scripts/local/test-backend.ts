@@ -1,12 +1,12 @@
 import type { ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { runLocalCommand, spawnAnonymousBackend, waitForAnonymousBackend } from './backend';
 import { copyCheckout } from './checkout';
 import { withCleanup } from './cleanup';
 import type { Credentials } from './credentials';
-import { requireNoDeploymentOverrides } from './deployment';
+import { localConfigPath, requireNoDeploymentOverrides } from './deployment';
 import { claimE2EPorts } from './e2e-ports';
 import { processGroupAlive, stopProcessGroup } from './process-groups';
 import { startShardBackend } from './shard-backend';
@@ -42,6 +42,7 @@ export async function withTestBackend(
 	const hostedLinux = isHostedLinux();
 	const dirs: string[] = [];
 	let release: ReturnType<typeof installShardBinary> | undefined;
+	let firstData: string | undefined;
 	const claims: PortClaim[] = [];
 	const pids = new Set<number>();
 	let closing: Promise<void> | undefined;
@@ -98,15 +99,20 @@ export async function withTestBackend(
 				if (home) {
 					requireNoDeploymentOverrides(dir, 'start the shard backend');
 					mkdirSync(home, { mode: 0o700 });
-					const dataDir = hostedLinux ? mkdtempSync('/dev/shm/budge-' + purpose + '-') : undefined;
-					if (dataDir) dirs.push(dataDir);
+					const tmpfsData = hostedLinux
+						? mkdtempSync('/dev/shm/budge-' + purpose + '-')
+						: undefined;
+					if (tmpfsData) dirs.push(tmpfsData);
+					const data = tmpfsData ?? dirname(localConfigPath(dir));
+					const installedData = firstData;
+					firstData ??= data;
 					if (!release) {
 						const tools = mkdtempSync(join(tmpdir(), 'budge-convex-'));
 						dirs.push(tools);
 						release = installShardBinary(tools, runtime);
 					}
 					ready = release.then((installed) =>
-						startShardBackend(installed, dir, ports, identity, runtime, dataDir)
+						startShardBackend(installed, dir, ports, identity, runtime, data, installedData)
 					);
 				} else {
 					const logPath = join(dir, 'convex.log');
