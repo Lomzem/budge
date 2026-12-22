@@ -3,7 +3,7 @@
 (* One BudgetMonth controller, the convex-svelte query adapter and Convex  *)
 (* client under it, and the budget mutations on the server.                *)
 (*                                                                         *)
-(* A comment line such as `ctl:638 #flushQueued` names the code below it.  *)
+(* A comment line such as `ctl:661 #flushQueued` names the code below it.  *)
 (* The text after the line number stands on that line. check.ts tests that.*)
 (*   ctl  src/lib/features/budget/budget.svelte.ts                         *)
 (*   inp  src/lib/features/budget/assigned-input.svelte                    *)
@@ -24,20 +24,20 @@ EXTENDS Integers, Sequences, FiniteSets, TLC
 
 CONSTANTS
     None, Conflict, Failed,
-    Variant,          \* {} is the code as written. See Repairs and Breaks.
+    Variant,          \* {} is the code as written. See Breaks.
     Editable,         \* the categories the user types into
     MaxEdits, MaxMoves, MaxPlans, MaxHistory, MaxSwitches,
     MaxRefusals, MaxReadFailures, MaxRestores, MaxRetries,
     MaxOutsideWrites, \* writes by another client, such as the agent API
     MayDestroy
 
-Repairs == {"WaitForSaves", "TrustOnlyAnsweredMonth"}
 Breaks == {
     "NoEpochCheck", "ResolveWhilePending", "FlushBeforeDecrement",
     "ClearAnyRefusal", "ClientReceipt", "NoExpectedGuard",
     "KeepQueueOnDispatch", "SaveUnderViewedMonth", "NoDestroyCheck",
-    "NoReadRetry", "DropDeltaOnFailedRead" }
-ASSUME Variant \subseteq (Repairs \cup Breaks)
+    "NoReadRetry", "DropDeltaOnFailedRead", "FlushDuringSave",
+    "NoFlushAfterSave", "TrustReopenedMonth" }
+ASSUME Variant \subseteq Breaks
 
 On(change) == change \in Variant
 
@@ -115,8 +115,8 @@ NewAmount(call, c, assigned) ==
     THEN assigned + (IF c = "A" THEN -MoveAmount ELSE MoveAmount)
     ELSE call.amounts[c]
 
-\* ctl:469 optimisticUpdate: (store)
-\* ctl:509 optimisticUpdate: (store)
+\* ctl:492 optimisticUpdate: (store)
+\* ctl:532 optimisticUpdate: (store)
 \* dom:1227 applyAssignedDelta
 Project(rows, call) ==
     LET bases == call.bases IN
@@ -161,7 +161,7 @@ Resubscribe(s) ==
                  !.asked = kept \o add("October") \o add("November")]
 
 \* ada:81 structuredClone(dataFromServer)
-\* ctl:231 #watchMonth
+\* ctl:238 #watchMonth
 \* The adapter keeps a copy, and #watchMonth queues #arrive as a microtask.
 Notify(s) ==
     LET m == s.month
@@ -191,34 +191,43 @@ Send(s, call) ==
 (***************************************************************************)
 (* BudgetMonth.                                                            *)
 (***************************************************************************)
-\* ctl:155 readonly view
+\* ctl:162 readonly view
 \* The page has a result for the month it is on, and the adapter calls it current.
 Ready(s) == s.seen.month = s.month
 
-\* ctl:423 #assignedIn
+\* ctl:446 #currentView(month: string)
+\* ctl:267 isAnswered: () => subscription.getCurrentValue()
+\* The adapter also calls its old copy of a reopened month current.
+\* Only the client's own local result says that the open subscription has an answer.
+Current(s) ==
+    Ready(s) /\ (On("TrustReopenedMonth") \/ s.local[s.month] \notin {None, Failed})
+
+\* ctl:440 #assignedIn
 AssignedIn(row) ==
     IF row.confirmed = None THEN row.shown ELSE row.confirmed
 
-\* ctl:429 #savedAssigned
+\* ctl:452 #savedAssigned
 Saved(s, k) ==
-    IF ~Ready(s) \/ s.month /= MonthOf(k) THEN None
-    ELSE IF On("TrustOnlyAnsweredMonth") /\ s.remote[s.month] = None THEN None
+    IF ~Current(s) \/ s.month /= MonthOf(k) THEN None
     ELSE AssignedIn(s.seen.rows[CatOf(k)])
 
-SavesInFlight(s, k) ==
-    \E i \in 1..Len(s.calls) :
-        /\ s.calls[i].kind = "save" /\ s.calls[i].month = MonthOf(k)
-        /\ CatOf(k) \in s.calls[i].cats
+\* ctl:390 #hasSaveInFlight(month: string
+\* ctl:560 adjustCount(this.#savesInFlight, key, 1)
+\* A save counts until its continuation runs, also when a later save replaced its edit.
+SaveInFlight(s, k) ==
+    LET saves(call) == call.kind = "save" /\ call.month = MonthOf(k) /\ CatOf(k) \in call.cats
+    IN \/ \E i \in 1..Len(s.calls) : saves(s.calls[i])
+       \/ \E i \in 1..Len(s.ready) : s.ready[i].what = "call" /\ saves(s.ready[i].call)
 
-\* ctl:376 #isPending
-Pending(s, k) == s.pending[k] > 0 \/ (On("WaitForSaves") /\ SavesInFlight(s, k))
+\* ctl:386 #isPending
+Pending(s, k) == s.pending[k] > 0
 Saving(s, k) == s.edits[k] /= None /\ s.edits[k].status = "saving"
 
-\* ctl:456 #optimistic(
-\* ctl:495 #optimisticBatch(
+\* ctl:479 #optimistic(
+\* ctl:518 #optimisticBatch(
 \* The part that runs before the call: which confirmed values the projection expects to find.
 Bases(s, m, cats, batch) ==
-    IF ~Ready(s) \/ s.month /= m \/ m /= Today THEN None
+    IF ~Current(s) \/ s.month /= m \/ m /= Today THEN None
     ELSE IF \E c \in cats : Pending(s, <<m, c>>) \/ Saving(s, <<m, c>>)
          THEN IF batch THEN None ELSE Conflict
          ELSE [c \in cats |-> AssignedIn(s.seen.rows[c])]
@@ -236,7 +245,7 @@ BumpEpoch(s, keys) ==
 AdjustPending(s, keys, by) ==
     [s EXCEPT !.pending = [k \in Keys |-> IF k \in keys THEN @[k] + by ELSE @[k]]]
 
-\* ctl:526 #saveAssigned
+\* ctl:549 #saveAssigned
 \* Up to its await.
 SaveAssigned(s, k, amount) ==
     IF Pending(s, k) /\ ~On("ResolveWhilePending") THEN s
@@ -250,7 +259,7 @@ SaveAssigned(s, k, amount) ==
                                  {target}), "calls"),
                  call)
 
-\* ctl:555 #resolveAmount
+\* ctl:578 #resolveAmount
 \* mon:158 applyAssignmentIntent
 Resolve(intent, current) ==
     CASE intent.kind = "set" -> intent.amount
@@ -263,7 +272,7 @@ Compose(prior, next) ==
     ELSE [kind |-> prior.kind, amount |-> prior.amount + next.amount,
           from |-> prior.from \cup next.from, for |-> prior.for]
 
-\* ctl:560 #applyQueued
+\* ctl:583 #applyQueued
 ApplyQueued(s, k, intent, current) ==
     LET next == Resolve(intent, current)
         refused == s.edits[k] /= None /\ s.edits[k].status = "refused"
@@ -283,7 +292,7 @@ ApplyQueued(s, k, intent, current) ==
        ELSE IF sends THEN [sent EXCEPT !.facts.strayed = @ \/ strayed]
        ELSE noted
 
-\* ctl:604 #resolveOffMonthQueued
+\* ctl:627 #resolveOffMonthQueued
 \* Up to its await. client.query answers from the local results when it has them, and fails at once while a failed answer lingers there.
 StartRead(s, k) ==
     LET m == MonthOf(k)
@@ -294,11 +303,15 @@ StartRead(s, k) ==
     IN IF held = None THEN Resubscribe(started)
        ELSE [started EXCEPT !.ready = Append(@, [what |-> "read", key |-> k])]
 
-\* ctl:638 #flushQueued
-\* ctl:639 if (this.#destroyed || this.#isPending(month, categoryId)) return;
-\* ctl:648 this.#queuedAssignments.delete(key);
+\* ctl:661 #flushQueued
+\* ctl:662 if (this.#destroyed || this.#isPending(month, categoryId)) return;
+\* ctl:663 if (this.#hasSaveInFlight(month, categoryId)) return;
+\* ctl:672 this.#queuedAssignments.delete(key);
 FlushQueued(s, k) ==
-    IF (s.destroyed /\ ~On("NoDestroyCheck")) \/ Pending(s, k) THEN s
+    IF \/ s.destroyed /\ ~On("NoDestroyCheck")
+       \/ Pending(s, k)
+       \/ SaveInFlight(s, k) /\ ~On("FlushDuringSave")
+    THEN s
     ELSE LET quiet == ClearTimer(s, k)
              intent == s.queued[k]
              current == Saved(s, k)
@@ -314,12 +327,12 @@ FlushEach(s, m, cats, order) ==
     ELSE FlushEach(IF Head(order) \in cats THEN FlushQueued(s, <<m, Head(order)>>) ELSE s,
                    m, cats, Tail(order))
 
-\* ctl:267 #flushQueuedIn
+\* ctl:277 #flushQueuedIn
 FlushQueuedIn(s, m) == FlushEach(s, m, {c \in Cats : s.queued[<<m, c>>] /= None}, InOrder)
 
-\* ctl:660 #runPendingMutation
-\* ctl:449 #bumpEpoch
-\* ctl:547 #adjustPending
+\* ctl:684 #runPendingMutation
+\* ctl:472 #bumpEpoch
+\* ctl:574 #adjustPending
 \* Up to its await.
 RunPendingMutation(s, kind, m, cats, amounts, expected, record) ==
     LET keys == {m} \X cats
@@ -330,12 +343,12 @@ RunPendingMutation(s, kind, m, cats, amounts, expected, record) ==
                      [c \in cats |-> refusal(c)], record)
     IN Send(Spend(AdjustPending(BumpEpoch(s, keys), keys, 1), "calls"), call)
 
-\* ctl:380 #hasPendingMonthMutation
+\* ctl:394 #hasPendingMonthMutation
 MonthBusy(s, m) ==
     \E c \in Cats : LET k == <<m, c>>
                     IN Pending(s, k) \/ Saving(s, k) \/ s.queued[k] /= None
 
-\* ctl:345 #recordUndo
+\* ctl:355 #recordUndo
 RecordUndo(s, call) ==
     LET receipt == IF On("ClientReceipt")
                    THEN [c \in call.cats |->
@@ -355,7 +368,8 @@ Idle == ready = <<>>
 CanAct == Idle /\ ~destroyed /\ seen.month = month      \* a stale page is inert
 
 \* inp:138 function submit
-\* ctl:394 submitAssignment
+\* ctl:408 submitAssignment
+\* ctl:417 (intent.kind === 'delta' && this.#hasSaveInFlight(month, categoryId));
 \* A relative edit reaches the queue only
 \* while the row is busy. Otherwise the input sends the total that it shows.
 EnterAssignment(c, kind) ==
@@ -367,19 +381,21 @@ EnterAssignment(c, kind) ==
         held == queued[k]
         next == Compose(held, intent)
         replaced == IF held = None THEN {} ELSE held.from \ next.from
+        waits == \/ Pending(s, k)
+                 \/ kind = "delta" /\ SaveInFlight(s, k) /\ ~On("FlushDuringSave")
         waiting == [s EXCEPT !.queued[k] = next, !.facts.dropped = @ \cup replaced]
     IN /\ CanAct /\ c \in Editable /\ budgets.edits < MaxEdits
        /\ IF On("ResolveWhilePending") /\ kind = "delta"
           THEN Pending(s, k) /\ Become(ApplyQueued(s, k, intent, seen.rows[c].shown))
-          ELSE IF ~Pending(s, k) /\ held = None
+          ELSE IF ~waits /\ held = None
           THEN /\ kind = "set"
                /\ Become(SaveAssigned([s EXCEPT !.facts.delivered = @ \cup {n}], k, intent.amount))
           ELSE Become(IF ~Pending(s, k) /\ next.kind = "set" THEN FlushQueued(waiting, k)
                       ELSE waiting)
 
 \* inp:170 function restore
-\* ctl:443 restore(
-\* ctl:417 cancelQueued(
+\* ctl:466 restore(
+\* ctl:434 cancelQueued(
 RestoreAssignment(c) ==
     LET k == <<month, c>>
         s == Spend(ClearTimer(State, k), "restores")
@@ -391,35 +407,36 @@ RestoreAssignment(c) ==
                            !.facts.dropped =
                                IF queued[k] = None THEN @ ELSE @ \cup queued[k].from])
 
-\* ctl:436 retry(
+\* ctl:456 retry(
 RetryRefusedAssignment(c) ==
     LET k == <<month, c>>
         s == Spend(State, "retries")
     IN /\ CanAct /\ c \in Editable /\ budgets.retries < MaxRetries
        /\ edits[k] /= None /\ edits[k].status = "refused"
        /\ ~Pending(s, k) /\ queued[k] = None
-       /\ Become(IF edits[k].amount = Saved(s, k) THEN [s EXCEPT !.edits[k] = None]
+       /\ Become(IF ~SaveInFlight(s, k) /\ edits[k].amount = Saved(s, k)
+                 THEN [s EXCEPT !.edits[k] = None]
                  ELSE SaveAssigned(s, k, edits[k].amount))
 
-\* ctl:705 async moveMoney
-\* ctl:691 #runBudgetMutation
+\* ctl:729 async moveMoney
+\* ctl:715 #runBudgetMutation
 \* cover, assignNeeded and fundTargets take the same path.
 MoveMoney ==
     /\ CanAct /\ budgets.moves < MaxMoves
     /\ Become(RunPendingMutation(Spend(State, "moves"), "move", month, Cats, None, None, None))
 
-\* ctl:843 async applyPlan
-\* ctl:812 #expectedFor
+\* ctl:867 async applyPlan
+\* ctl:836 #expectedFor
 ApplyPlan ==
     LET expected == [c \in {"A"} |-> AssignedIn(seen.rows[c])]
-    IN /\ CanAct /\ budgets.plans < MaxPlans /\ applying = 0
+    IN /\ CanAct /\ Current(State) /\ budgets.plans < MaxPlans /\ applying = 0
        /\ Become(RunPendingMutation([Spend(State, "plans") EXCEPT !.applying = 1],
                                     "plan", month, {"A"}, [c \in {"A"} |-> PlanAmount],
                                     expected, None))
 
-\* ctl:949 #stepHistory
-\* ctl:912 #isStaleHistory
-\* ctl:923 #discardStaleHistory
+\* ctl:972 #stepHistory
+\* ctl:935 #isStaleHistory
+\* ctl:946 #discardStaleHistory
 \* Up to its await.
 StepHistory(kind) ==
     LET stack == IF kind = "undo" THEN undo[month] ELSE redo[month]
@@ -432,7 +449,7 @@ StepHistory(kind) ==
         stale == \E c \in cats : AssignedIn(seen.rows[c]) /= expected[c]
         s == Spend(State, "history")
         popped == SubSeq(stack, 1, Len(stack) - 1)
-    IN /\ CanAct /\ budgets.history < MaxHistory
+    IN /\ CanAct /\ Current(State) /\ budgets.history < MaxHistory
        /\ applying = 0 /\ ~MonthBusy(State, month) /\ stack /= <<>>
        /\ Become(IF stale
                  THEN IF kind = "undo" THEN [s EXCEPT !.undo[month] = popped]
@@ -440,12 +457,12 @@ StepHistory(kind) ==
                  ELSE RunPendingMutation([s EXCEPT !.applying = 1], kind, month, cats,
                                          target, expected, record))
 
-\* ctl:1005 async undo
+\* ctl:1019 async undo
 Undo == StepHistory("undo")
-\* ctl:1010 async redo
+\* ctl:1024 async redo
 Redo == StepHistory("redo")
 
-\* ctl:288 setMonth
+\* ctl:298 setMonth
 \* ada:127 const syncResult
 \* ada:157 const isStale
 \* The adapter reads the local results for the new month. When
@@ -461,7 +478,7 @@ ChangeMonth ==
     IN /\ Idle /\ ~destroyed /\ budgets.switches < MaxSwitches /\ local[next] /= Failed
        /\ Become(IF shown.month = next THEN FlushQueuedIn(s, next) ELSE s)
 
-\* ctl:197 #destroy
+\* ctl:204 #destroy
 DestroyController ==
     /\ MayDestroy /\ Idle /\ ~destroyed
     /\ Become(Resubscribe([State EXCEPT !.destroyed = TRUE, !.timers = {}]))
@@ -557,7 +574,7 @@ FailOffMonthRead ==
     /\ Become(Settled([Spend(State, "readFailures") EXCEPT !.remote = Fresh({}),
                                                            !.asked = Tail(@)], {Head(asked)}))
 
-\* ctl:597 setTimeout
+\* ctl:620 setTimeout
 \* The first delay is two seconds. The model
 \* assumes that the server has acknowledged the dropped subscription by then.
 FireReadRetry ==
@@ -576,13 +593,13 @@ OutsideWrite ==
 Turn(what) == ready /= <<>> /\ Head(ready).what = what
 Took == [State EXCEPT !.ready = Tail(@)]
 
-\* ctl:261 #arrive
+\* ctl:271 #arrive
 Arrive == Turn("arrive") /\ Become(FlushQueuedIn(Took, Head(ready).month))
 
-\* ctl:615 this.#adjustPending([key], -1)
-\* ctl:616 if (this.#destroyed || this.#isPending(month, categoryId)) return;
-\* ctl:619 if ((this.#mutationEpoch.get(key) ?? 0) !== epoch) {
-\* ctl:586 #scheduleQueuedRetry
+\* ctl:638 this.#adjustPending([key], -1)
+\* ctl:639 if (this.#destroyed || this.#isPending(month, categoryId)) return;
+\* ctl:642 if ((this.#mutationEpoch.get(key) ?? 0) !== epoch) {
+\* ctl:609 #scheduleQueuedRetry
 \* #resolveOffMonthQueued after its await.
 ReceiveOffMonthRead ==
     /\ Turn("read")
@@ -605,7 +622,9 @@ ReceiveOffMonthRead ==
                                        !.facts.usedOldRead = @ \/ old],
                              k, intent, current))
 
-\* ctl:538 if (this.#assignmentEdits.get(key) !== edit) return
+\* ctl:562 adjustCount(this.#savesInFlight, key, -1);
+\* ctl:563 if (this.#assignmentEdits.get(key) === edit) {
+\* ctl:571 this.#flushQueued(month, categoryId, key);
 \* #saveAssigned after its await.
 ReceiveSave ==
     /\ Turn("call")
@@ -620,10 +639,11 @@ ReceiveSave ==
                             THEN RecordUndo([s EXCEPT !.edits[k] = None], call)
                             ELSE [s EXCEPT !.edits[k] = [@ EXCEPT !.status = "refused"]]
         IN /\ call.kind = "save"
-           /\ Become(IF On("WaitForSaves") THEN FlushQueued(settled, k) ELSE settled)
+           /\ Become(IF On("FlushDuringSave") \/ On("NoFlushAfterSave") THEN settled
+                     ELSE FlushQueued(settled, k))
 
-\* ctl:652 #clearPriorRefusals
-\* ctl:654 this.#assignmentEdits.get(key) === prior
+\* ctl:676 #clearPriorRefusals
+\* ctl:678 this.#assignmentEdits.get(key) === prior
 ClearPriorRefusals(s, call) ==
     LET edit(c) == s.edits[<<call.month, c>>]
         clears(c) == /\ edit(c) /= None
@@ -634,7 +654,7 @@ ClearPriorRefusals(s, call) ==
                                            THEN None ELSE @[k]],
                  !.facts.clearedNewer = @ \/ \E c \in cleared : call.prior[c] /= edit(c)]
 
-\* ctl:684 .finally(
+\* ctl:708 .finally(
 \* moveMoney records its undo right after it.
 \* applyPlan and #stepHistory wait through one more promise.
 ReceiveMutation ==
@@ -654,9 +674,9 @@ ReceiveMutation ==
                     THEN [settled EXCEPT !.ready = Append(@, [what |-> "history", call |-> call])]
                     ELSE IF ok THEN RecordUndo(settled, call) ELSE settled)
 
-\* ctl:873 this.#applyingPlanCount -= 1
-\* ctl:984 this.#applyingPlanCount -= 1
-\* ctl:936 #handleHistoryFailure
+\* ctl:897 this.#applyingPlanCount -= 1
+\* ctl:1007 this.#applyingPlanCount -= 1
+\* ctl:959 #handleHistoryFailure
 \* applyPlan and #stepHistory after their awaits.
 UpdateHistory ==
     /\ Turn("history")

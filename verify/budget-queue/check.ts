@@ -36,23 +36,11 @@ type Scope = (typeof SCOPES)[number];
 const DEADLOCK = 'NoDeadlock';
 const WHEN_SHOWN = 'WhenShown';
 const HOLDS = 'holds';
-const REPAIRS = ['WaitForSaves', 'TrustOnlyAnsweredMonth'];
-
-interface Finding {
-	readonly name: string;
-	readonly scope: Scope;
-	readonly rule: string;
-}
-
-const FINDINGS: readonly Finding[] = [
-	{ name: 'flush-before-save-lands', scope: 'BudgetQueue', rule: 'ConfirmedBase' },
-	{ name: 'old-month-result', scope: 'BudgetQueueReads', rule: 'ConfirmedBase' }
-];
 
 interface Control {
 	readonly scope: Scope;
 	readonly rule: string;
-	readonly variant: readonly string[];
+	readonly variant: string;
 	readonly shownWhen?: string;
 	readonly looksTheSame?: boolean;
 }
@@ -61,30 +49,31 @@ const PAGE_SETTLED = 'ready = <<>>';
 const UNDO_FINISHED = 'ready = <<>> /\\ calls = <<>> /\\ budgets.history > 0';
 
 const CONTROLS: readonly Control[] = [
-	{ scope: 'BudgetQueue', rule: 'SingleConsumption', variant: ['KeepQueueOnDispatch'] },
-	{ scope: 'BudgetQueue', rule: 'ConfirmedBase', variant: [...REPAIRS, 'ResolveWhilePending'] },
+	{ scope: 'BudgetQueue', rule: 'SingleConsumption', variant: 'KeepQueueOnDispatch' },
+	{ scope: 'BudgetQueue', rule: 'ConfirmedBase', variant: 'ResolveWhilePending' },
 	{
 		scope: 'BudgetQueueReads',
 		rule: 'EpochValidity',
-		variant: ['NoEpochCheck'],
+		variant: 'NoEpochCheck',
 		looksTheSame: true
 	},
-	{ scope: 'BudgetQueue', rule: 'RefusalOwnership', variant: ['ClearAnyRefusal'] },
-	{ scope: 'BudgetQueue', rule: 'MonthCategoryIsolation', variant: ['SaveUnderViewedMonth'] },
+	{ scope: 'BudgetQueue', rule: 'RefusalOwnership', variant: 'ClearAnyRefusal' },
+	{ scope: 'BudgetQueue', rule: 'MonthCategoryIsolation', variant: 'SaveUnderViewedMonth' },
 	{
 		scope: 'BudgetQueueHistory',
 		rule: 'ReceiptAccuracy',
-		variant: ['ClientReceipt'],
+		variant: 'ClientReceipt',
 		shownWhen: UNDO_FINISHED
 	},
-	{ scope: 'BudgetQueueHistory', rule: 'GuardedUndo', variant: ['NoExpectedGuard'] },
-	{ scope: 'BudgetQueue', rule: 'SilentAfterDestroy', variant: ['NoDestroyCheck'] },
-	{ scope: 'BudgetQueue', rule: 'NoLostEdit', variant: ['DropDeltaOnFailedRead'] },
-	{ scope: 'BudgetQueue', rule: 'NoStrandedEdit', variant: ['FlushBeforeDecrement'] },
-	{ scope: 'BudgetQueue', rule: 'NoStrandedEdit', variant: ['NoReadRetry'] },
-	{ scope: 'BudgetQueue', rule: 'ConfirmedBase', variant: ['WaitForSaves'] },
-	{ scope: 'BudgetQueue', rule: 'ConfirmedBase', variant: ['TrustOnlyAnsweredMonth'] },
-	{ scope: 'BudgetQueueRows', rule: DEADLOCK, variant: ['FlushBeforeDecrement'] }
+	{ scope: 'BudgetQueueHistory', rule: 'GuardedUndo', variant: 'NoExpectedGuard' },
+	{ scope: 'BudgetQueue', rule: 'SilentAfterDestroy', variant: 'NoDestroyCheck' },
+	{ scope: 'BudgetQueue', rule: 'NoLostEdit', variant: 'DropDeltaOnFailedRead' },
+	{ scope: 'BudgetQueue', rule: 'NoStrandedEdit', variant: 'FlushBeforeDecrement' },
+	{ scope: 'BudgetQueue', rule: 'NoStrandedEdit', variant: 'NoReadRetry' },
+	{ scope: 'BudgetQueue', rule: 'NoStrandedEdit', variant: 'NoFlushAfterSave' },
+	{ scope: 'BudgetQueue', rule: 'ConfirmedBase', variant: 'FlushDuringSave' },
+	{ scope: 'BudgetQueueReads', rule: 'ConfirmedBase', variant: 'TrustReopenedMonth' },
+	{ scope: 'BudgetQueueRows', rule: DEADLOCK, variant: 'FlushBeforeDecrement' }
 ];
 
 interface Outcome {
@@ -238,16 +227,15 @@ async function replay(name: string, traces: string): Promise<Outcome> {
 
 async function checkControl(tools: Tools, out: string, control: Control) {
 	const { scope, rule, variant, shownWhen = PAGE_SETTLED, looksTheSame = false } = control;
-	const change = variant.at(-1) ?? '';
 	const model: Model = {
-		name: `control ${change} ${rule}`,
+		name: `control ${variant} ${rule}`,
 		scope,
-		variant,
+		variant: [variant],
 		rules: (listed) => listed === rule,
 		shownWhen
 	};
 	const caught = await checkModel(tools, out, model, rule);
-	if (REPAIRS.includes(change) || rule === DEADLOCK || looksTheSame) return [caught];
+	if (rule === DEADLOCK || looksTheSame) return [caught];
 	const { verdict, detail } = await runReplay(join(out, model.name, 'tlc.txt'));
 	const outcome = {
 		agrees: 'HAS THIS BUG',
@@ -257,7 +245,7 @@ async function checkControl(tools: Tools, out: string, control: Control) {
 	return [
 		caught,
 		{
-			name: `real code against ${change}`,
+			name: `real code against ${variant}`,
 			ok: verdict === 'disagrees',
 			detail: `real code ${outcome}, ${detail}`
 		}
@@ -280,17 +268,6 @@ async function replayRandomRuns(tools: Tools, out: string, scope: Scope): Promis
 	]);
 	await writeFile(join(folder, 'tlc.txt'), output);
 	return await replay(name, traces);
-}
-
-async function checkFinding(tools: Tools, out: string, finding: Finding): Promise<Outcome[]> {
-	const model: Model = {
-		name: `finding ${finding.name}`,
-		scope: finding.scope,
-		variant: [],
-		rules: (rule) => rule === finding.rule
-	};
-	const found = await checkModel(tools, out, model, finding.rule);
-	return [found, await replay(`replay ${finding.name}`, join(out, model.name, 'tlc.txt'))];
 }
 
 async function checkCodeReferences(): Promise<Outcome> {
@@ -322,21 +299,10 @@ function report(outcomes: readonly Outcome[]) {
 async function checkEverything() {
 	const out = await mkdtemp(join(tmpdir(), 'budget-queue-'));
 	const tools = await findTools();
-	const open = new Set(FINDINGS.map(({ rule }) => rule));
 	const jobs: (() => Promise<Outcome | Outcome[]>)[] = [
 		checkCodeReferences,
 		...SCOPES.map((scope) => {
-			const model = {
-				name: `as written ${scope}`,
-				scope,
-				variant: [],
-				rules: (rule: string) => !open.has(rule)
-			};
-			return () => checkModel(tools, out, model, HOLDS);
-		}),
-		...FINDINGS.map((finding) => () => checkFinding(tools, out, finding)),
-		...SCOPES.map((scope) => {
-			const model = { name: `repaired ${scope}`, scope, variant: REPAIRS, rules: () => true };
+			const model = { name: `as written ${scope}`, scope, variant: [], rules: () => true };
 			return () => checkModel(tools, out, model, HOLDS);
 		}),
 		...CONTROLS.map((control) => () => checkControl(tools, out, control)),
