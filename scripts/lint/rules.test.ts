@@ -185,7 +185,9 @@ cases.push(
 		"$effect['pre'](()=>{save()})",
 		'const watch=$effect;watch(()=>{save()})',
 		'const {pre}=$effect;pre(()=>{save()})',
-		'const runes={$effect}'
+		'const runes={$effect}',
+		"const {run}=await import('svelte/legacy')",
+		'void import(`svelte/legacy`).then(({run})=>run(save))'
 	].flatMap((code): typeof cases => [
 		['no-svelte-effect', 'src/lib/shared/effects.svelte.ts', code, 1],
 		['no-svelte-effect', 'src/script-effect.svelte', script(code), 1]
@@ -193,7 +195,7 @@ cases.push(
 	[
 		'no-svelte-effect',
 		'src/lib/shared/effects.svelte.ts',
-		"const named={$effect:1};named.$effect;const total=$derived(1);say('$effect')",
+		"const named={$effect:1};named.$effect;const total=$derived(1);say('$effect');void import('svelte');void import(name)",
 		0
 	],
 	[

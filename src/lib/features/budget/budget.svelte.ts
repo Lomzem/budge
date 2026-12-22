@@ -412,23 +412,39 @@ export class BudgetMonth {
 		fallback: number
 	) {
 		const key = this.#key(month, categoryId);
+		const prior = this.#queuedAssignments.get(key) ?? this.#refusedAsSet(key);
+		const composed = composeAssignmentIntent(prior, intent);
+		if (composed === undefined) return false;
 		const waits =
 			this.#isPending(month, categoryId) ||
-			(intent.kind === 'delta' && this.#hasSaveInFlight(month, categoryId));
+			(composed.kind === 'delta' && this.#hasSaveInFlight(month, categoryId));
 		if (!waits && !this.#queuedAssignments.has(key)) {
 			const current = this.#savedAssigned(month, categoryId) ?? fallback;
-			const next = applyAssignmentIntent(intent, current);
+			const next = applyAssignmentIntent(composed, current);
 			if (next === undefined) return false;
 			void this.#saveAssigned(month, categoryId, next);
 			return true;
 		}
-		const composed = composeAssignmentIntent(this.#queuedAssignments.get(key), intent);
-		if (composed === undefined) return false;
 		this.#queuedAssignments.set(key, composed);
 		if (!this.#isPending(month, categoryId) && composed.kind === 'set') {
 			this.#flushQueued(month, categoryId, key);
 		}
 		return true;
+	}
+
+	#refusedAsSet(key: string): AssignmentIntent | undefined {
+		const edit = this.#assignmentEdits.get(key);
+		return edit?.status === 'refused' ? { kind: 'set', amount: edit.amount } : undefined;
+	}
+
+	#refuse(key: string, attempted: number) {
+		const queued = this.#queuedAssignments.get(key);
+		let amount = attempted;
+		if (queued?.kind === 'delta') {
+			this.#queuedAssignments.delete(key);
+			amount = applyAssignmentIntent(queued, attempted) ?? attempted;
+		}
+		this.#assignmentEdits.set(key, { amount, status: 'refused' });
 	}
 
 	cancelQueued(month: string, categoryId: Id<'categories'>) {
@@ -566,7 +582,7 @@ export class BudgetMonth {
 				this.#actionError = '';
 				const label = categoryName ? `Assign ${categoryName}` : 'Assign';
 				this.#recordUndo(label, month, saved.value.applied, false);
-			} else this.#assignmentEdits.set(key, { amount, status: 'refused' });
+			} else this.#refuse(key, amount);
 		}
 		this.#flushQueued(month, categoryId, key);
 	}

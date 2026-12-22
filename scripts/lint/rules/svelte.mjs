@@ -5,7 +5,7 @@ import { parse } from 'svelte/compiler';
 import { parseSync } from 'oxc-parser';
 import { BUDGET_MUTATION_OWNER, DIRECTIVE, GENERATED_UI_PATHS, GUARDED_RULES } from '../policy.ts';
 import { templateDepth } from './depth.mjs';
-import { namesTheEffectRune, NO_SVELTE_EFFECT } from './no-svelte-effect.js';
+import { reachesSvelteEffect, NO_SVELTE_EFFECT } from './no-svelte-effect.js';
 import { lintStyle } from './shadcn.mjs';
 import { template } from './template.mjs';
 import { attr, attrTexts } from './variants.mjs';
@@ -206,7 +206,7 @@ function syntax(nodes, source, file, report, templateStart) {
 			.map((n) => n.expression.name)
 	);
 	for (const node of nodes) {
-		if (namesTheEffectRune(node)) report('local/no-svelte-effect', node.start, NO_SVELTE_EFFECT);
+		if (reachesSvelteEffect(node)) report('local/no-svelte-effect', node.start, NO_SVELTE_EFFECT);
 		switch (node.type) {
 			case 'EachBlock':
 				checkEach(node, warn);

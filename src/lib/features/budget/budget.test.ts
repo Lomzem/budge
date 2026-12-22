@@ -1,6 +1,6 @@
 import type { OptimisticLocalStore } from 'convex/browser';
 import { getFunctionName, type FunctionReference } from 'convex/server';
-import { afterEach, assert, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
@@ -817,6 +817,69 @@ describe('BudgetMonth arrivals', () => {
 			expect(savedAmounts()).toEqual([5_000, 5_200]);
 		});
 	});
+
+	function openRefused() {
+		const saving = deferred<never>();
+		handle(api.budget.functions.setAssigned, () => saving.promise);
+		const budget = createBudget(makeView(1_000, 1_000));
+		onTestFinished(budget.mount());
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 5_000 }, 1_000);
+		return {
+			budget,
+			refuse: async () => {
+				saving.reject(new Error('refused'));
+				await vi.waitFor(() => {
+					expect(budget.assignment('2026-04', catA).saving).toBe(false);
+				});
+			}
+		};
+	}
+
+	test('a relative edit queued behind a refused save stays not saved with it, and Retry sends both', async () => {
+		const { budget, refuse } = openRefused();
+		budget.submitAssignment('2026-04', catA, { kind: 'delta', amount: 200 }, 5_000);
+		await refuse();
+		await arrive(makeView(1_000, 1_000));
+		expect(savedAmounts()).toEqual([5_000]);
+		expect(budget.assignment('2026-04', catA)).toEqual({
+			amount: 5_200,
+			saving: false,
+			refused: true,
+			pending: false,
+			queued: undefined
+		});
+
+		budget.retry('2026-04', catA);
+		expect(savedAmounts()).toEqual([5_000, 5_200]);
+	});
+
+	test('an absolute edit queued behind a refused save is still sent', async () => {
+		const { budget, refuse } = openRefused();
+		const moving = deferred<{ applied: [] }>();
+		handle(api.budget.functions.moveMoney, () => moving.promise);
+		const moved = budget.moveMoney(catA, catB, 300);
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 7_000 }, 5_000);
+		await refuse();
+		moving.resolve({ applied: [] });
+		await moved;
+		expect(savedAmounts()).toEqual([5_000, 7_000]);
+	});
+
+	test.each(['saved', 'refused'])(
+		'a relative edit typed on a refused amount adds to that amount after a pending move is %s',
+		async (outcome) => {
+			const { budget, refuse } = openRefused();
+			await refuse();
+			const moving = deferred<{ applied: [] }>();
+			handle(api.budget.functions.moveMoney, () => moving.promise);
+			const moved = budget.moveMoney(catA, catB, 300).catch(() => undefined);
+			budget.submitAssignment('2026-04', catA, { kind: 'delta', amount: 200 }, 5_000);
+			if (outcome === 'saved') moving.resolve({ applied: [] });
+			else moving.reject(new Error('refused'));
+			await moved;
+			expect(savedAmounts()).toEqual([5_000, 5_200]);
+		}
+	);
 
 	test('retrying a refused amount sends it when an earlier typed amount is still saving', async () => {
 		const answers = [deferred<{ applied: [] }>(), deferred<never>(), deferred<never>()];

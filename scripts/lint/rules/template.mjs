@@ -5,7 +5,8 @@ import {
 	correlated,
 	visibleText,
 	inlineElement,
-	runs
+	runs,
+	variants
 } from './variants.mjs';
 import { BANNED_COPY, POPUP_CONTENT, proseIn } from '../policy.ts';
 
@@ -256,6 +257,10 @@ export function template(nodes, source, file, report) {
 		if (node.type === 'Attribute' && copyNames.has(node.name)) {
 			copy(attrTexts(node), node.start, report);
 			if (!spokenNames.has(node.name)) explains(attrTexts(node), node.start, report);
+		}
+		if (node.type === 'SvelteElement') {
+			const tags = variants(node.tag, { values: bindings });
+			inspectHeading({ node, role: tags.find((tag) => subheading.test(tag)) ?? '' }, report);
 		}
 		if (!['Component', 'RegularElement'].includes(node.type)) continue;
 		const item = element(node, aliases, bindings);

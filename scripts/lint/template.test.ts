@@ -398,6 +398,13 @@ test.each([
 
 test.each([
 	...[2, 3, 4, 5, 6].map((level) => `<h${String(level)}>Export</h${String(level)}>`),
+	...[2, 3, 4, 5, 6].flatMap((level) => [
+		`<svelte:element this="h${String(level)}">Export</svelte:element>`,
+		`<svelte:element this={'h${String(level)}'}>Export</svelte:element>`
+	]),
+	"<svelte:element this={nested ? 'h3' : 'h1'}>Export</svelte:element>",
+	"<script>const tag = 'h2';</script><svelte:element this={tag}>Export</svelte:element>",
+	'<svelte:element this="div" role="heading">Export</svelte:element>',
 	'<div role="heading" aria-level="2">Export</div>',
 	dialog('<Dialog.Description>{amount}</Dialog.Description>'),
 	dialog('<AlertDialog.Description>{amount}</AlertDialog.Description>'),
@@ -417,6 +424,8 @@ test.each([
 
 test.each([
 	'<h1>Settings</h1>',
+	'<svelte:element this="h1">Settings</svelte:element>',
+	"<svelte:element this={href ? 'a' : 'button'}>Settings</svelte:element>",
 	'<fieldset><legend>Theme</legend><button>Dark</button></fieldset>',
 	'<section aria-label="Hidden"><button aria-expanded={open}>Hidden</button></section>',
 	dialog('<Dialog.Title>Rename Payee</Dialog.Title>'),

@@ -17,6 +17,7 @@ const files = scanAll
 				'convex/**/*.ts',
 				'scripts/**/*.{js,mjs,ts}',
 				'e2e/**/*.ts',
+				'verify/**/*.{svelte,js,mjs,ts}',
 				'*.{ts,js,mjs}'
 			],
 			{ exclude: ['convex/_generated/**'] }
