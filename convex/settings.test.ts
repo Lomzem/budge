@@ -160,15 +160,17 @@ describe('previewing a later cutover date', () => {
 
 		assert(preview.kind === 'ready', `expected a ready preview, got ${preview.kind}`);
 		expect(preview).toMatchObject({ from: '2026-09-01', to: '2026-11-01' });
+		type FoldedTransaction = (typeof preview.accounts)[number]['transactions'][number];
+		const foldedRow = (row: FoldedTransaction) => [
+			row.date,
+			row.amount,
+			row.fromBank ? 'bank' : 'by hand',
+			row.cleared
+		];
 		const folded = preview.accounts.map((account) => ({
 			name: account.name,
 			startingBalance: account.startingBalance,
-			transactions: account.transactions.map((row) => [
-				row.date,
-				row.amount,
-				row.fromBank ? 'bank' : 'by hand',
-				row.cleared
-			]),
+			transactions: account.transactions.map(foldedRow),
 			proposedStartingBalance: account.proposedStartingBalance
 		}));
 		expect(folded).toEqual([

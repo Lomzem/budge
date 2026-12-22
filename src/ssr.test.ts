@@ -42,9 +42,25 @@ function sessionCookie() {
 	return `__session=${header}.${payload}.${signature}; __client_uat=${String(now - 10)}`;
 }
 
+function silenceErrors() {
+	const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+	onTestFinished(() => {
+		logged.mockRestore();
+	});
+	return logged;
+}
+
 async function withEnv<T>(env: Record<string, string>, start: () => Promise<T>) {
 	for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
 	return await start().finally(() => vi.unstubAllEnvs());
+}
+
+function startBuiltApp() {
+	return preview({
+		configFile: 'vite.config.ts',
+		logLevel: 'silent',
+		preview: { port: 0, host: '127.0.0.1', open: false }
+	});
 }
 
 function startApp(env: Record<string, string>) {
@@ -166,10 +182,7 @@ describe('server-rendered pages', () => {
 		afterAll(() => server.close());
 
 		test('the error page renders privately with the render error, not a header clash', async () => {
-			const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-			onTestFinished(() => {
-				logged.mockRestore();
-			});
+			const logged = silenceErrors();
 
 			const response = await get(server, '/', true);
 			expect(response.status).toBe(500);
@@ -193,12 +206,7 @@ describe('server-rendered pages', () => {
 			const emptyNotUnsetSoADevelopersEnvLocalCantFillItIn = '';
 			server = await withEnv(
 				{ ...clerkEnv, PUBLIC_CONVEX_URL: emptyNotUnsetSoADevelopersEnvLocalCantFillItIn },
-				() =>
-					preview({
-						configFile: 'vite.config.ts',
-						logLevel: 'silent',
-						preview: { port: 0, host: '127.0.0.1', open: false }
-					})
+				startBuiltApp
 			);
 		}, 120_000);
 		afterAll(() => server.close());

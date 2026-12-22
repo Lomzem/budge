@@ -2,6 +2,7 @@ import { afterEach, assert, describe, expect, test, vi } from 'vitest';
 
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import type { QueryCtx } from './_generated/server';
 import { makeLegacyStartingBalance, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
@@ -9,6 +10,20 @@ useOwnerEnv();
 afterEach(() => {
 	vi.useRealTimers();
 });
+
+function transactionOn(ctx: QueryCtx, accountId: Id<'accounts'>, date: string) {
+	return ctx.db
+		.query('transactions')
+		.withIndex('by_account_date', (q) => q.eq('accountId', accountId).eq('date', date))
+		.unique();
+}
+
+function splitsOf(ctx: QueryCtx, transactionId: Id<'transactions'>) {
+	return ctx.db
+		.query('transactionSplits')
+		.withIndex('by_transaction', (q) => q.eq('transactionId', transactionId))
+		.collect();
+}
 
 async function budgetWithCard() {
 	const backend = await startBudget({
@@ -129,12 +144,7 @@ describe('backfilling Payment Categories', () => {
 			{ categoryId: groceries, amount: -15_000 },
 			{ categoryId: dining, amount: -5_000 }
 		]);
-		const startingRow = await t.run(async (ctx) =>
-			ctx.db
-				.query('transactions')
-				.withIndex('by_account_date', (q) => q.eq('accountId', card).eq('date', '2026-08-01'))
-				.unique()
-		);
+		const startingRow = await t.run((ctx) => transactionOn(ctx, card, '2026-08-01'));
 		assert(startingRow !== null, 'No starting row.');
 		const before = await legacy.view();
 
@@ -145,10 +155,7 @@ describe('backfilling Payment Categories', () => {
 
 		const after = await t.run(async (ctx) => ({
 			row: await ctx.db.get('transactions', startingRow._id),
-			lines: await ctx.db
-				.query('transactionSplits')
-				.withIndex('by_transaction', (q) => q.eq('transactionId', startingRow._id))
-				.collect()
+			lines: await splitsOf(ctx, startingRow._id)
 		}));
 		expect(after.row).toMatchObject({ split: true });
 		expect(after.row?.categoryId).toBeUndefined();

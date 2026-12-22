@@ -49,6 +49,8 @@ function fakePlaid(
 const json = (status: number, body: unknown) =>
 	new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+const urlsAndBodies = (sent: readonly Sent[]) => sent.map(({ url, body }) => [url, body]);
+
 const syncBody = {
 	added: [],
 	modified: [],
@@ -131,9 +133,11 @@ describe('PlaidClient', () => {
 			Promise.resolve(json(200, { request_id: 'request-synthetic-1' }))
 		);
 		return Effect.gen(function* () {
-			yield* PlaidClient.use((client) => client.itemRemove(accessToken));
-			expect(plaid.sent.map(({ url, body }) => ({ url, body }))).toEqual([
-				{ url: 'https://sandbox.plaid.com/item/remove', body: { access_token: accessToken } }
+			const client = yield* PlaidClient;
+			yield* client.itemRemove(accessToken);
+
+			expect(urlsAndBodies(plaid.sent)).toEqual([
+				['https://sandbox.plaid.com/item/remove', { access_token: accessToken }]
 			]);
 		}).pipe(Effect.provide(plaid.layer));
 	});
@@ -149,13 +153,12 @@ describe('PlaidClient', () => {
 			)
 		);
 		return Effect.gen(function* () {
-			const token = yield* PlaidClient.use((client) =>
-				client.linkTokenCreate({
-					mode: 'update',
-					accessToken,
-					clientUserId: 'connection-synthetic-1'
-				})
-			);
+			const client = yield* PlaidClient;
+			const token = yield* client.linkTokenCreate({
+				mode: 'update',
+				accessToken,
+				clientUserId: 'connection-synthetic-1'
+			});
 
 			expect(token).toBe('link-token-synthetic-1');
 			expect(plaid.sent[0]?.url).toBe('https://sandbox.plaid.com/link/token/create');
@@ -178,13 +181,12 @@ describe('PlaidClient', () => {
 				)
 			);
 			return Effect.gen(function* () {
-				const token = yield* PlaidClient.use((client) =>
-					client.linkTokenCreate({
-						mode: 'create',
-						webhook: 'https://budge.example.test/plaid/webhook',
-						clientUserId: 'budge-owner'
-					})
-				);
+				const client = yield* PlaidClient;
+				const token = yield* client.linkTokenCreate({
+					mode: 'create',
+					webhook: 'https://budge.example.test/plaid/webhook',
+					clientUserId: 'budge-owner'
+				});
 
 				expect(token).toBe('link-token-synthetic-2');
 				expect(plaid.sent[0]?.body).toEqual({
@@ -210,9 +212,8 @@ describe('PlaidClient', () => {
 			)
 		);
 		return Effect.gen(function* () {
-			const item = yield* PlaidClient.use((client) =>
-				client.publicTokenExchange('public-token-synthetic-1')
-			);
+			const client = yield* PlaidClient;
+			const item = yield* client.publicTokenExchange('public-token-synthetic-1');
 
 			expect(item).toEqual({ accessToken, itemId: 'item-synthetic-9' });
 			expect(plaid.sent[0]?.url).toBe('https://sandbox.plaid.com/item/public_token/exchange');
@@ -223,10 +224,9 @@ describe('PlaidClient', () => {
 	it.effect('never retries a public token exchange, which Plaid honors only once', () => {
 		const plaid = fakePlaid(() => Promise.resolve(plaidError(500, 'INTERNAL_SERVER_ERROR')));
 		return Effect.gen(function* () {
+			const client = yield* PlaidClient;
 			const fiber = yield* Effect.forkChild(
-				Effect.flip(
-					PlaidClient.use((client) => client.publicTokenExchange('public-token-synthetic-1'))
-				)
+				Effect.flip(client.publicTokenExchange('public-token-synthetic-1'))
 			);
 			yield* TestClock.adjust('1 minute');
 			const error = yield* Fiber.join(fiber);
@@ -354,8 +354,9 @@ describe('PlaidClient', () => {
 		() => {
 			const plaid = fakePlaid((_, signal) => hang(signal));
 			return Effect.gen(function* () {
+				const client = yield* PlaidClient;
 				const fiber = yield* Effect.forkChild(
-					Effect.flip(PlaidClient.use((client) => client.webhookVerificationKey('key-synthetic-1')))
+					Effect.flip(client.webhookVerificationKey('key-synthetic-1'))
 				);
 				yield* TestClock.adjust('5 seconds');
 				const error = yield* Fiber.join(fiber);
@@ -375,7 +376,7 @@ describe('PlaidClient', () => {
 			yield* client.transactionsRefresh(accessToken);
 			yield* client.setWebhook(accessToken, 'https://example.invalid/plaid/webhook');
 
-			expect(plaid.sent.map(({ url, body }) => [url, body])).toEqual([
+			expect(urlsAndBodies(plaid.sent)).toEqual([
 				['https://sandbox.plaid.com/transactions/refresh', { access_token: accessToken }],
 				[
 					'https://sandbox.plaid.com/item/webhook/update',
@@ -419,7 +420,7 @@ describe('PlaidClient', () => {
 					balance: -1_250
 				}
 			]);
-			expect(plaid.sent.map(({ url, body }) => [url, body])).toEqual([
+			expect(urlsAndBodies(plaid.sent)).toEqual([
 				['https://sandbox.plaid.com/accounts/get', { access_token: accessToken }],
 				[
 					'https://sandbox.plaid.com/accounts/get',

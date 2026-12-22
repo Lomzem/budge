@@ -988,14 +988,13 @@ describe('the Bank changes list', () => {
 				bankChanges: true,
 				paginationOpts: { numItems: 1, cursor }
 			});
+		const listedOn = ({ page, isDone }: Awaited<ReturnType<typeof pageAfter>>) => ({
+			payees: page.map((row) => row.payeeName),
+			isDone
+		});
 		const first = await pageAfter(null);
 		const second = await pageAfter(first.continueCursor);
-		expect(
-			[first, second].map(({ page, isDone }) => ({
-				payees: page.map((row) => row.payeeName),
-				isDone
-			}))
-		).toEqual([
+		expect([listedOn(first), listedOn(second)]).toEqual([
 			{ payees: ['SAMPLE PAYROLL'], isDone: false },
 			{ payees: ['SAMPLE GROCER 0193'], isDone: true }
 		]);

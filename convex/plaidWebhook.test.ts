@@ -393,10 +393,8 @@ describe('the Plaid webhook', () => {
 
 		vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
 		expect((await postWebhook(backend, body, await signer.sign(body))).status).toBe(200);
-		const kids = await backend.t.run(async (ctx) =>
-			(await ctx.db.query('webhookKeys').collect()).map((row) => row.kid)
-		);
-		expect(kids).toEqual(['key-synthetic-1']);
+		const keys = await backend.t.run((ctx) => ctx.db.query('webhookKeys').collect());
+		expect(keys.map((row) => row.kid)).toEqual(['key-synthetic-1']);
 	});
 
 	test('answers 429 with Retry-After while Plaid cannot serve the key, then accepts the retry', async () => {

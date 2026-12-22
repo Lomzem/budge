@@ -2,7 +2,8 @@ import { convexTest } from 'convex-test';
 import { assert, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { api, internal } from './_generated/api';
-import type { Id } from './_generated/dataModel';
+import type { Doc, Id } from './_generated/dataModel';
+import type { MutationCtx } from './_generated/server';
 import {
 	agentGet,
 	agentPost,
@@ -56,6 +57,28 @@ async function listRows(t: Backend, query = '') {
 async function rows(t: Backend) {
 	const transactions = await listRows(t);
 	return new Map(transactions.map((row) => [row.payee ?? 'transfer', row]));
+}
+
+interface Named {
+	name: string;
+}
+
+function categoryNamesByGroup(groups: readonly (Named & { categories: readonly Named[] })[]) {
+	return groups.map((group) => [group.name, group.categories.map((category) => category.name)]);
+}
+
+async function changeBankRow(
+	ctx: MutationCtx,
+	transactionId: Id<'transactions'>,
+	change: Partial<Doc<'imports'>>
+) {
+	const row = await ctx.db
+		.query('imports')
+		.withIndex('by_transactionId_state', (q) => q.eq('transactionId', transactionId))
+		.first();
+	assert(row !== null, 'bank row missing');
+	await ctx.db.patch('imports', row._id, change);
+	return row._id;
 }
 
 async function budgetOf(t: Backend, month = '2026-08', today = '2026-08-31') {
@@ -355,9 +378,7 @@ describe('applying a Categorization Proposal', () => {
 
 		expect(result.changes.map((change) => change.outcome)).toEqual(['applied', 'applied']);
 		const { groups: listed } = await owner.query(api.categories.list, {});
-		expect(
-			listed.map((group) => [group.name, group.categories.map((category) => category.name)])
-		).toEqual([
+		expect(categoryNamesByGroup(listed)).toEqual([
 			['Everyday', ['Groceries', 'Dining', 'Old', 'Snacks']],
 			['Archive', ['Retired']],
 			['Treats', ['Coffee']]
@@ -659,9 +680,7 @@ describe('undoing a Categorization Proposal', () => {
 			categories.Dining
 		]);
 		const { groups } = await owner.query(api.categories.list, {});
-		expect(
-			groups.map((group) => [group.name, group.categories.map((category) => category.name)])
-		).toEqual([
+		expect(categoryNamesByGroup(groups)).toEqual([
 			['Everyday', ['Groceries', 'Dining', 'Old', 'Snacks']],
 			['Archive', ['Retired']]
 		]);
@@ -736,9 +755,8 @@ describe('undoing a Categorization Proposal', () => {
 
 		expect(await response.json()).toMatchObject({ restored: 1, removedCategories: [] });
 		const { groups: after } = await owner.query(api.categories.list, {});
-		expect(after.flatMap((group) => group.categories.map((category) => category.name))).toContain(
-			'Snacks'
-		);
+		const remaining = after.flatMap((group) => group.categories);
+		expect(remaining.map((category) => category.name)).toContain('Snacks');
 	});
 
 	test('keeps a new Category that undoing the latest cutover move would put back', async () => {
@@ -1717,15 +1735,7 @@ describe('linking imported Transactions as a Transfer', () => {
 			id: 'transfer-bank-removed',
 			transfers: [{ first: await sideOf(t, fromChecking), second: await sideOf(t, intoCard) }]
 		});
-		const bankRow = await t.run(async (ctx) => {
-			const row = await ctx.db
-				.query('imports')
-				.withIndex('by_transactionId_state', (q) => q.eq('transactionId', fromChecking))
-				.first();
-			assert(row !== null, 'bank row missing');
-			await ctx.db.patch('imports', row._id, { state: 'removed' });
-			return row._id;
-		});
+		const bankRow = await t.run((ctx) => changeBankRow(ctx, fromChecking, { state: 'removed' }));
 		await owner.mutation(api.imports.resolveBankChange, { importId: bankRow, keep: 'mine' });
 
 		const undone = await agentPost(t, '/agent/proposals/undo', { id: 'transfer-bank-removed' });
@@ -1752,15 +1762,9 @@ describe('linking imported Transactions as a Transfer', () => {
 			id: 'transfer-bank-date-changed',
 			transfers: [{ first: await sideOf(t, fromChecking), second: await sideOf(t, intoCard) }]
 		});
-		const bankRow = await t.run(async (ctx) => {
-			const row = await ctx.db
-				.query('imports')
-				.withIndex('by_transactionId_state', (q) => q.eq('transactionId', intoCard))
-				.first();
-			assert(row !== null, 'bank row missing');
-			await ctx.db.patch('imports', row._id, { date: '2026-08-23', state: 'changed' });
-			return row._id;
-		});
+		const bankRow = await t.run((ctx) =>
+			changeBankRow(ctx, intoCard, { date: '2026-08-23', state: 'changed' })
+		);
 		await owner.mutation(api.imports.resolveBankChange, { importId: bankRow, keep: 'mine' });
 
 		const undone = await agentPost(t, '/agent/proposals/undo', {

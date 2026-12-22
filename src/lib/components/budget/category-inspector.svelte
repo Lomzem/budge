@@ -275,6 +275,31 @@
 	}
 </script>
 
+{#snippet stepButton(step: Step, previous: boolean)}
+	{#if step}
+		<Button
+			variant="outline"
+			size="wrap"
+			aria-label="{previous ? 'Previous' : 'Next'} Category: {step.name}"
+			onclick={() => onstep?.(step.id)}
+		>
+			{#if previous}<ChevronLeftIcon aria-hidden="true" />{/if}
+			<span class="min-w-0 truncate">{step.name}</span>
+			{#if !previous}<ChevronRightIcon aria-hidden="true" />{/if}
+		</Button>
+	{:else}
+		<span></span>
+	{/if}
+{/snippet}
+
+{#snippet balanceAfter(after: number)}
+	{#if projected && !moving}
+		<span aria-hidden="true">→</span>
+		<span class="sr-only">after </span>
+		<span class={after < 0 ? 'text-destructive' : ''}>{formatCents(after)}</span>
+	{/if}
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
 	bind:this={section}
@@ -412,20 +437,7 @@
 	{#if steps}
 		<nav aria-label="Other Categories" class="-mt-1 grid grid-cols-2 gap-2">
 			{#each [steps.previous, steps.next] as step, index (index)}
-				{#if step}
-					<Button
-						variant="outline"
-						size="wrap"
-						aria-label="{index === 0 ? 'Previous' : 'Next'} Category: {step.name}"
-						onclick={() => onstep?.(step.id)}
-					>
-						{#if index === 0}<ChevronLeftIcon aria-hidden="true" />{/if}
-						<span class="min-w-0 truncate">{step.name}</span>
-						{#if index === 1}<ChevronRightIcon aria-hidden="true" />{/if}
-					</Button>
-				{:else}
-					<span></span>
-				{/if}
+				{@render stepButton(step, index === 0)}
 			{/each}
 		</nav>
 	{/if}
@@ -601,11 +613,7 @@
 							</dt>
 							<dd class="ml-auto flex flex-wrap justify-end gap-x-1">
 								<span class="sr-only">Available </span>{formatCents(balance.available)}
-								{#if projected && !moving}
-									<span aria-hidden="true">→</span>
-									<span class="sr-only">after </span>
-									<span class={after < 0 ? 'text-destructive' : ''}>{formatCents(after)}</span>
-								{/if}
+								{@render balanceAfter(after)}
 							</dd>
 						</div>
 					{/each}

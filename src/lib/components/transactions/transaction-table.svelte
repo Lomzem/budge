@@ -1483,6 +1483,15 @@
 	</Table.Row>
 {/snippet}
 
+{#snippet payeeRows(group: PayeeGroup<Row>, section: string)}
+	<Table.Body>
+		{@render payeeHeading(group, section)}
+		{#each group.rows as row (row._id)}
+			{@render transactionRow(row)}
+		{/each}
+	</Table.Body>
+{/snippet}
+
 {#snippet payeeLabel(group: PayeeGroup<Row>)}
 	<span class="font-semibold break-words text-foreground">{group.label}</span>
 	<span class="ms-2 inline-block font-normal whitespace-nowrap">{group.rows.length} shown</span>
@@ -1777,12 +1786,7 @@
 						<Table.Body>{@render sectionHeading(section.label)}</Table.Body>
 					{/if}
 					{#each section.payees as group (group.key)}
-						<Table.Body>
-							{@render payeeHeading(group, section.label)}
-							{#each group.rows as row (row._id)}
-								{@render transactionRow(row)}
-							{/each}
-						</Table.Body>
+						{@render payeeRows(group, section.label)}
 					{/each}
 				{:else}
 					<Table.Body>

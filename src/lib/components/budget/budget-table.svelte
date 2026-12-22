@@ -497,6 +497,18 @@
 	{/if}
 {/snippet}
 
+{#snippet assigned(category: CategoryBudget)}
+	{#key month}
+		<AssignedInput
+			quiet
+			{month}
+			categoryId={category.id}
+			amount={category.assigned}
+			label="Assigned for {category.name}"
+		/>
+	{/key}
+{/snippet}
+
 {#snippet groupCells(group: Group)}
 	<Table.Cell align="end" numeric>
 		<span class="font-medium">{formatCents(group.assigned)}</span>
@@ -581,15 +593,7 @@
 										<Table.Cell>{@render name(category, group)}</Table.Cell>
 										<Table.Cell align="end">
 											<div class="relative -mr-2 sm:-mr-3">
-												{#key month}
-													<AssignedInput
-														quiet
-														{month}
-														categoryId={category.id}
-														amount={category.assigned}
-														label="Assigned for {category.name}"
-													/>
-												{/key}
+												{@render assigned(category)}
 											</div>
 											<div class="-mt-1 flex justify-end @md:hidden">
 												<AvailablePopover {category} {view} {onselect} compact {disabled} />

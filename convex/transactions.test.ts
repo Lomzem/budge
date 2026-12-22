@@ -4,6 +4,7 @@ import { assert, describe, expect, test } from 'vitest';
 import { BULK_CATEGORIZE_LIMIT } from '../src/lib/domain/bulkCategorize';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import type { QueryCtx } from './_generated/server';
 import { holdBankRow, matchBankRow, transferRevisionOf, updateBankRow } from './lib/transactions';
 import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
 
@@ -27,6 +28,23 @@ async function budgetWithTwoAccounts() {
 			})
 		).page;
 	return { ...backend, checking, card, balanceOf, page };
+}
+
+function payeesNamed(ctx: QueryCtx, name: string) {
+	return ctx.db
+		.query('payees')
+		.withIndex('by_name', (q) => q.eq('name', name))
+		.collect();
+}
+
+async function bankRowReading(ctx: QueryCtx, transactionId: Id<'transactions'>, bankText: string) {
+	const rows = await ctx.db
+		.query('imports')
+		.withIndex('by_transactionId_state', (q) => q.eq('transactionId', transactionId))
+		.collect();
+	const row = rows.find((candidate) => candidate.bankText === bankText);
+	assert(row !== undefined, `No Bank Row reads ${bankText}`);
+	return row;
 }
 
 const groceries = {
@@ -75,13 +93,7 @@ describe('entering a Transaction by hand', () => {
 			payee: ' Corner Grocer '
 		});
 
-		const payees = await t.run((ctx) =>
-			ctx.db
-				.query('payees')
-				.withIndex('by_name', (q) => q.eq('name', 'Corner Grocer'))
-				.collect()
-		);
-		expect(payees).toHaveLength(1);
+		expect(await t.run((ctx) => payeesNamed(ctx, 'Corner Grocer'))).toHaveLength(1);
 	});
 
 	test.each([
@@ -562,12 +574,7 @@ describe('the Transaction list', () => {
 				amount: 10_000,
 				bankText: 'CARD PAYMENT'
 			});
-			const rows = await ctx.db
-				.query('imports')
-				.withIndex('by_transactionId_state', (q) => q.eq('transactionId', transferId))
-				.collect();
-			const changed = rows.find((row) => row.bankText === 'CHANGED TRANSFER');
-			assert(changed !== undefined);
+			const changed = await bankRowReading(ctx, transferId, 'CHANGED TRANSFER');
 			await updateBankRow(ctx, changed, { state: 'changed' });
 		});
 

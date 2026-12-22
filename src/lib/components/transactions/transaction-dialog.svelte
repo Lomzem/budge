@@ -600,6 +600,17 @@
 	</fieldset>
 {/snippet}
 
+{#snippet currentVersion()}
+	{#if bankChangeShown}
+		<p>
+			You have <strong class="tabular-nums">
+				{formatCents(bankChangeShown.amount)}
+			</strong>
+			on {formatDate(bankChangeShown.date)}.
+		</p>
+	{/if}
+{/snippet}
+
 {#snippet transactionForm()}
 	<form class="flex flex-col gap-3 sm:gap-4" novalidate onsubmit={submit}>
 		<fieldset class="contents" disabled={saving}>
@@ -625,14 +636,7 @@
 										</strong>
 										on {formatDate(bankRow.date)}.
 									</p>
-									{#if bankChangeShown}
-										<p>
-											You have <strong class="tabular-nums">
-												{formatCents(bankChangeShown.amount)}
-											</strong>
-											on {formatDate(bankChangeShown.date)}.
-										</p>
-									{/if}
+									{@render currentVersion()}
 								</div>
 							{:else if flagged.length > 1}
 								<p>The bank removed it.</p>

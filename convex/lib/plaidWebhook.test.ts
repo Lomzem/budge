@@ -51,6 +51,8 @@ const verify = Effect.fnUntraced(function* (
 	return { verified, asked };
 });
 
+const anotherSigner = Effect.promise(() => webhookSigner());
+
 describe('verifying a Plaid webhook', () => {
 	it.effect('accepts a body Plaid signed, under the key its header names', () =>
 		Effect.gen(function* () {
@@ -91,7 +93,7 @@ describe('verifying a Plaid webhook', () => {
 
 	it.effect('rejects a signature from another key', () =>
 		Effect.gen(function* () {
-			const other = yield* Effect.promise(() => webhookSigner());
+			const other = yield* anotherSigner;
 			expect((yield* verify({ key: () => Effect.succeed(other.key) })).verified).toBe(false);
 		})
 	);

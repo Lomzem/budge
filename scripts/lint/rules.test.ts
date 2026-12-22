@@ -9,6 +9,7 @@ import { cases } from './cases';
 const dialog = "import {attempt} from '$lib/attempt';";
 const script = (body: string) => `<script lang="ts">${body}</script>`;
 const raw = "ctx.db.insert('imports',row)";
+const nestedCallbacks = (depth: number) => 'run(() => '.repeat(depth) + '1' + ')'.repeat(depth);
 const repeat = "import {replaceState} from '$app/navigation'";
 for (const file of [
 	'categories/rename-dialog',
@@ -127,6 +128,19 @@ cases.push(
 		script('let {item}:{item:any}=$props()') + '{item}',
 		1
 	],
+	...['src/any.ts', 'convex/any.ts', 'src/any.test.ts'].flatMap((path): typeof cases => [
+		['typescript/no-explicit-any', path, 'export const annotated: any = 1;', 1],
+		['typescript/no-explicit-any', path, 'export const cast = value as any;', 1],
+		['typescript/no-explicit-any', path, 'export const asserted = <any>value;', 1],
+		['typescript/no-explicit-any', path, 'export const generic = new Map<string, any>();', 1],
+		['typescript/no-explicit-any', path, 'export const safe = value as unknown;', 0]
+	]),
+	...['src/deep.test.ts', 'convex/deep.test.ts', 'e2e/journeys/deep.test.ts'].flatMap(
+		(path): typeof cases => [
+			['max-nested-callbacks', path, nestedCallbacks(4), 1],
+			['max-nested-callbacks', path, nestedCallbacks(3), 0]
+		]
+	),
 	['result-errors', 'convex/errors.ts', "throw publicError('FORBIDDEN')", 0],
 	['result-errors', 'convex/fail.ts', 'throw Error()', 1],
 	['no-old-registered-function-syntax', 'convex/query.ts', 'export const all=query(ctx=>1)', 1],
@@ -253,13 +267,19 @@ const isTemplate = ([id, path, code]: [string, string, string, number]) =>
 		'no-try-catch',
 		'result-errors',
 		'no-effect-defects',
-		'typescript/no-explicit-any'
+		'typescript/no-explicit-any',
+		'max-nested-callbacks'
 	].includes(id) &&
 	!(['banned-copy', 'no-ui-prose'].includes(id) && code.startsWith('<script'));
 test.each(cases.filter(isTemplate))('%s in %s', (id, file, code, count) => {
 	const reports = lint(file, code).filter((d) => d.rule === 'local/' + id);
 	expect(reports, code).toHaveLength(count);
 });
+
+const reportedCodes: Record<string, string> = {
+	'typescript/no-explicit-any': 'typescript(no-explicit-any)',
+	'max-nested-callbacks': 'eslint(max-nested-callbacks)'
+};
 
 test('the project configuration applies each script rule at its boundary', () => {
 	const cwd = mkdtempSync(join(tmpdir(), 'budge-oxlint-'));
@@ -308,10 +328,7 @@ test('the project configuration applies each script rule at its boundary', () =>
 			const line = d.labels[0]?.span.line ?? 0;
 			return (
 				d.filename === path &&
-				d.code ===
-					(rule === 'typescript/no-explicit-any'
-						? 'typescript(no-explicit-any)'
-						: `local(${rule})`) &&
+				d.code === (reportedCodes[rule] ?? `local(${rule})`) &&
 				line >= first &&
 				line <= last
 			);
@@ -352,12 +369,14 @@ const Fx = E;
 <Child mutation={convexApi.budget.applyPlan} />
 <Child query={api.budget.month} />
 <button onclick={() => { try { save(); } catch { retry(); } }}>Save</button>
-<button onclick={() => { try { save(); } finally { stop(); } }}>Save</button>`
+<button onclick={() => { try { save(); } finally { stop(); } }}>Save</button>
+{(item as any).name}
+{pick<any>(item)}`
 	);
 	const result = spawnSync('bun', ['scripts/lint/svelte-lint.ts', file], { encoding: 'utf8' });
 	expect(result.status, result.stderr).toBe(1);
 	const lines = result.stderr.trim().split('\n');
-	expect(lines).toHaveLength(12);
+	expect(lines).toHaveLength(14);
 	expect(lines[0]).toMatch(/Handlers\.svelte:7:26 local\/result-errors /);
 	expect(lines[1]).toMatch(/Handlers\.svelte:8:26 local\/no-effect-defects /);
 	expect(lines[2]).toMatch(/Handlers\.svelte:9:27 typescript\/no-explicit-any /);
@@ -372,6 +391,61 @@ const Fx = E;
 	);
 	expect(lines[8]).toMatch(/Handlers\.svelte:24:26 local\/no-try-catch /);
 	expect(lines[9]).toMatch(/Handlers\.svelte:25:26 local\/no-try-catch /);
-	expect(lines[10]).toMatch(/Handlers\.svelte:17:16 local\/no-ui-prose /);
-	expect(lines[11]).toMatch(/Handlers\.svelte:18:1 local\/no-ui-prose /);
+	expect(lines[10]).toMatch(/Handlers\.svelte:26:11 typescript\/no-explicit-any /);
+	expect(lines[11]).toMatch(/Handlers\.svelte:27:7 typescript\/no-explicit-any /);
+	expect(lines[12]).toMatch(/Handlers\.svelte:17:16 local\/no-ui-prose /);
+	expect(lines[13]).toMatch(/Handlers\.svelte:18:1 local\/no-ui-prose /);
+});
+
+const nestedBlocks = {
+	if: ['{#if ready}', '{/if}'],
+	each: ['{#each rows as row (row)}', '{/each}'],
+	await: ['{#await rows then row}', '{/await}'],
+	key: ['{#key rows}', '{/key}']
+} as const;
+
+test.each(Object.values(nestedBlocks))(
+	'a template may nest three blocks but not a fourth %s',
+	(open, close) => {
+		const [openIf, closeIf] = nestedBlocks.if;
+		const inside = (depth: number) =>
+			openIf.repeat(depth) + open + '{total}' + close + closeIf.repeat(depth);
+
+		expect(lint('src/deep.svelte', inside(2))).toEqual([]);
+		expect(lint('src/deep.svelte', inside(3))).toMatchObject([
+			{ rule: 'local/template-depth', line: 1, column: 3 * openIf.length + 1 }
+		]);
+	}
+);
+
+test('an else-if branch keeps the depth of its chain, and a snippet counts where it is written', () => {
+	const inThreeBlocks = (inner: string) => '{#if a}{#key b}' + inner + '{/key}{/if}';
+	const chain = '{#if c}{c}{:else if d}{d}{:else if e}{e}{:else}{total}{/if}';
+	const snippet = '{#snippet row()}{#if d}{d}{/if}{/snippet}';
+
+	expect(lint('src/deep.svelte', inThreeBlocks(chain))).toEqual([]);
+	expect(lint('src/deep.svelte', inThreeBlocks('{#if c}' + snippet + '{/if}'))).toMatchObject([
+		{ rule: 'local/template-depth' }
+	]);
+	expect(lint('src/deep.svelte', snippet + inThreeBlocks('{#if c}{@render row()}{/if}'))).toEqual(
+		[]
+	);
+});
+
+test('an inline handler may nest three statements but not a fourth', () => {
+	const handler = (body: string) => '<button onclick={() => {' + body + '}}>Save</button>';
+	const nested = (depth: number) => 'if (ready) {'.repeat(depth) + 'save();' + '}'.repeat(depth);
+	const chain = 'if (a) { save(); } else if (b) { save(); } else if (c) { save(); }';
+
+	expect(lint('src/deep.svelte', handler(nested(3)))).toEqual([]);
+	expect(lint('src/deep.svelte', handler('for (;;) { while (ready) {' + chain + '} }'))).toEqual(
+		[]
+	);
+	expect(lint('src/deep.svelte', handler(nested(4)))).toMatchObject([{ rule: 'max-depth' }]);
+	expect(
+		lint(
+			'src/deep.svelte',
+			handler('for (;;) { while (ready) { switch (kind) { case 1: ' + nested(1) + ' } } }')
+		)
+	).toMatchObject([{ rule: 'max-depth' }]);
 });

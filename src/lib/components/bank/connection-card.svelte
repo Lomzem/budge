@@ -198,6 +198,37 @@
 	}
 </script>
 
+{#snippet earlierHistory(feed: Feed)}
+	{#if feed.historyIn !== null}
+		<span
+			class={[
+				'flex items-start gap-1.5',
+				feed.startingBalanceConfirmed ? 'text-muted-foreground' : 'font-medium text-warning'
+			]}
+		>
+			{#if feed.startingBalanceConfirmed}
+				<InfoIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
+			{:else}
+				<CircleAlertIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
+			{/if}
+			<span class="min-w-0 break-words">
+				Earlier Transactions are still in
+				<a
+					href={resolve('/(app)/transactions/[accountId]', {
+						accountId: feed.historyIn.accountId
+					})}
+					class={[
+						'inline-flex min-h-11 max-w-full min-w-11 items-center wrap-anywhere underline underline-offset-4 hover:no-underline sm:min-h-6 pointer-coarse:min-h-11',
+						feed.startingBalanceConfirmed && 'font-medium text-foreground'
+					]}
+				>
+					{feed.historyIn.name}
+				</a>.
+			</span>
+		</span>
+	{/if}
+{/snippet}
+
 <article
 	aria-labelledby="connection-{connection._id}"
 	tabindex="-1"
@@ -271,36 +302,7 @@
 										<span class="min-w-0">Starting balance not confirmed</span>
 									</span>
 								{/if}
-								{#if feed.historyIn !== null}
-									<span
-										class={[
-											'flex items-start gap-1.5',
-											feed.startingBalanceConfirmed
-												? 'text-muted-foreground'
-												: 'font-medium text-warning'
-										]}
-									>
-										{#if feed.startingBalanceConfirmed}
-											<InfoIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
-										{:else}
-											<CircleAlertIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
-										{/if}
-										<span class="min-w-0 break-words">
-											Earlier Transactions are still in
-											<a
-												href={resolve('/(app)/transactions/[accountId]', {
-													accountId: feed.historyIn.accountId
-												})}
-												class={[
-													'inline-flex min-h-11 max-w-full min-w-11 items-center wrap-anywhere underline underline-offset-4 hover:no-underline sm:min-h-6 pointer-coarse:min-h-11',
-													feed.startingBalanceConfirmed && 'font-medium text-foreground'
-												]}
-											>
-												{feed.historyIn.name}
-											</a>.
-										</span>
-									</span>
-								{/if}
+								{@render earlierHistory(feed)}
 							</div>
 							{#if !feed.startingBalanceConfirmed}
 								<Button

@@ -271,7 +271,6 @@ export default defineConfig({
 				}
 			}
 		},
-		{ files: ['**/*.test.{ts,js}'], rules: { 'max-nested-callbacks': 'off' } },
 		{
 			files: ['convex/**', 'src/**'],
 			rules: {

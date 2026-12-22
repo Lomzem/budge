@@ -7,6 +7,16 @@ const token = 'access-token-synthetic-not-real';
 
 const freshKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
+const encryptUnder = (key: string | undefined) =>
+	TokenCipher.use((cipher) => cipher.encrypt(token, 'item-synthetic-1')).pipe(
+		Effect.provide(TokenCipher.layer(key))
+	);
+
+const decryptUnder = (key: string, sealed: string) =>
+	TokenCipher.use((cipher) => cipher.decrypt(sealed, 'item-synthetic-1')).pipe(
+		Effect.provide(TokenCipher.layer(key))
+	);
+
 describe('TokenCipher', () => {
 	it.effect('round-trips a token, storing only ciphertext with a fresh IV each time', () =>
 		Effect.gen(function* () {
@@ -36,15 +46,9 @@ describe('TokenCipher', () => {
 
 	it.effect('refuses ciphertext sealed under another key', () =>
 		Effect.gen(function* () {
-			const sealed = yield* TokenCipher.use((cipher) =>
-				cipher.encrypt(token, 'item-synthetic-1')
-			).pipe(Effect.provide(TokenCipher.layer(freshKey())));
+			const sealed = yield* encryptUnder(freshKey());
 
-			const exit = yield* Effect.exit(
-				TokenCipher.use((cipher) => cipher.decrypt(sealed, 'item-synthetic-1')).pipe(
-					Effect.provide(TokenCipher.layer(freshKey()))
-				)
-			);
+			const exit = yield* Effect.exit(decryptUnder(freshKey(), sealed));
 
 			expect(Exit.isFailure(exit)).toBe(true);
 		})
@@ -99,11 +103,7 @@ describe('TokenCipher', () => {
 	it.effect('fails without a 32-byte key, never encrypting with a weak one', () =>
 		Effect.gen(function* () {
 			for (const key of [undefined, '', btoa('too short')]) {
-				const error = yield* Effect.flip(
-					TokenCipher.use((cipher) => cipher.encrypt(token, 'item-synthetic-1')).pipe(
-						Effect.provide(TokenCipher.layer(key))
-					)
-				);
+				const error = yield* Effect.flip(encryptUnder(key));
 				expect(error._tag).toBe('TokenCipherError');
 			}
 		})

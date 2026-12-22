@@ -135,6 +135,23 @@ function makeView(
 	});
 }
 
+interface PlanArgs {
+	month: string;
+	changes: { categoryId: Id<'categories'>; amount: number }[];
+	expected: { categoryId: Id<'categories'>; assigned: number }[];
+}
+
+function receiptFor(args: PlanArgs) {
+	return {
+		month: args.month,
+		applied: args.changes.map((c, idx) => ({
+			categoryId: c.categoryId,
+			before: args.expected[idx]?.assigned ?? 0,
+			after: c.amount
+		}))
+	};
+}
+
 function createBudget(view: ReturnType<typeof makeView>) {
 	harness.data = view;
 	const budget = new BudgetMonth(() => true, view.month);
@@ -254,22 +271,10 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('undo and redo send expected conflict guards, project optimistically, and update stacks', async () => {
-		const server = new Map<Id<'categories'>, number>([
-			[catA, 20_000],
-			[catB, 10_000]
-		]);
 		handle(api.budget.applyPlan, (raw) => {
-			const args = raw as {
-				month: string;
-				changes: { categoryId: Id<'categories'>; amount: number }[];
-			};
-			const applied = args.changes.map((c) => {
-				const before = server.get(c.categoryId) ?? 0;
-				server.set(c.categoryId, c.amount);
-				return { categoryId: c.categoryId, before, after: c.amount };
-			});
-			harness.data = makeView(server.get(catA) ?? 0, server.get(catB) ?? 0);
-			return Promise.resolve({ month: args.month, applied });
+			const args = raw as PlanArgs;
+			harness.data = makeView(args.changes[0]?.amount ?? 0, 10_000);
+			return Promise.resolve(receiptFor(args));
 		});
 
 		const budget = createBudget(makeView(20_000, 10_000));
@@ -343,21 +348,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('isolates undo/redo stacks and undoNotice per month', async () => {
-		handle(api.budget.applyPlan, (raw) => {
-			const args = raw as {
-				month: string;
-				changes: { categoryId: Id<'categories'>; amount: number }[];
-				expected: { categoryId: Id<'categories'>; assigned: number }[];
-			};
-			return Promise.resolve({
-				month: args.month,
-				applied: args.changes.map((c, idx) => ({
-					categoryId: c.categoryId,
-					before: args.expected[idx]?.assigned ?? 0,
-					after: c.amount
-				}))
-			});
-		});
+		handle(api.budget.applyPlan, (raw) => Promise.resolve(receiptFor(raw as PlanArgs)));
 
 		const budget = createBudget(makeView(20_000, 10_000, { month: '2026-04' }));
 		await budget.applyPlan([{ categoryId: catA, amount: 25_000 }], { label: 'April plan' });
@@ -478,21 +469,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 				]
 			})
 		);
-		handle(api.budget.applyPlan, (raw) => {
-			const args = raw as {
-				month: string;
-				changes: { categoryId: Id<'categories'>; amount: number }[];
-				expected: { categoryId: Id<'categories'>; assigned: number }[];
-			};
-			return Promise.resolve({
-				month: args.month,
-				applied: args.changes.map((c, idx) => ({
-					categoryId: c.categoryId,
-					before: args.expected[idx]?.assigned ?? 0,
-					after: c.amount
-				}))
-			});
-		});
+		handle(api.budget.applyPlan, (raw) => Promise.resolve(receiptFor(raw as PlanArgs)));
 
 		const budget = createBudget(makeView(20_000, 10_000, { targetA: 30_000, activityB: -15_000 }));
 		await budget.moveMoney(catA, catB, 5_000);
@@ -604,21 +581,10 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 
 	test('undo and redo return false without mutating while the query is stale or mismatched', async () => {
 		handle(api.budget.applyPlan, (raw) => {
-			const args = raw as {
-				month: string;
-				changes: { categoryId: Id<'categories'>; amount: number }[];
-				expected: { categoryId: Id<'categories'>; assigned: number }[];
-			};
+			const args = raw as PlanArgs;
 			const nextAssigned = args.changes[0]?.amount ?? 20_000;
 			harness.data = makeView(nextAssigned, 10_000, { month: args.month });
-			return Promise.resolve({
-				month: args.month,
-				applied: args.changes.map((c, idx) => ({
-					categoryId: c.categoryId,
-					before: args.expected[idx]?.assigned ?? 0,
-					after: c.amount
-				}))
-			});
+			return Promise.resolve(receiptFor(args));
 		});
 
 		const budget = createBudget(makeView(20_000, 10_000, { month: '2026-04' }));

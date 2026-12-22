@@ -221,13 +221,10 @@ describe('setting up a Bank Connection', () => {
 			code: 'INVALID_INPUT',
 			message: `Budge holds at most ${String(MAX_BANK_CONNECTIONS)} Bank Connections. Remove one first.`
 		});
-		expect(
-			await t.run(async (ctx) => (await ctx.db.query('bankConnections').collect()).length)
-		).toBe(MAX_BANK_CONNECTIONS);
-		const items = await t.run(async (ctx) =>
-			(await ctx.db.query('bankConnections').collect()).filter(
-				(c) => c.provider.kind === 'plaid' && c.provider.itemId === itemId
-			)
+		const connections = await t.run((ctx) => ctx.db.query('bankConnections').collect());
+		expect(connections).toHaveLength(MAX_BANK_CONNECTIONS);
+		const items = connections.filter(
+			(c) => c.provider.kind === 'plaid' && c.provider.itemId === itemId
 		);
 		expect(items).toMatchObject([{ provider: { encryptedToken: 'sealed-token-synthetic-2' } }]);
 	});
@@ -505,15 +502,13 @@ describe('syncing a Bank Connection', () => {
 		const { t, sync, connectionId } = await connectedBudget();
 		let calls = 0;
 		const anotherSyncTakesOverTheLease = () =>
-			Effect.promise(() =>
-				t.run((ctx) =>
-					ctx.db.patch('bankConnections', connectionId, { syncLeaseUntil: Date.now() + 60_000 })
-				)
+			t.run((ctx) =>
+				ctx.db.patch('bankConnections', connectionId, { syncLeaseUntil: Date.now() + 60_000 })
 			);
 		const transactionsSync = () => {
 			calls++;
 			if (calls === 1) return Effect.succeed(morePage(1));
-			return anotherSyncTakesOverTheLease().pipe(Effect.andThen(bankChanged));
+			return Effect.promise(anotherSyncTakesOverTheLease).pipe(Effect.andThen(bankChanged));
 		};
 
 		expect(synced(await sync({ transactionsSync }))).toEqual({ kind: 'busy' });

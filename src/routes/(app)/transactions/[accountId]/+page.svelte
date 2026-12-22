@@ -81,6 +81,31 @@
 	<title>{account?.name ?? 'Account'} · Budge</title>
 </svelte:head>
 
+{#snippet syncStatus()}
+	{#if feeders.length}
+		<div data-testid="account-sync">
+			{#each feeders as { connection, attention } (connection._id)}
+				<a
+					href="{resolve('/bank')}#connection-{connection._id}"
+					aria-label={connection.name}
+					aria-describedby={attention === null ? undefined : `account-sync-${connection._id}`}
+					class="flex min-h-11 flex-wrap items-center gap-x-1 rounded-sm text-xs text-muted-foreground hover:bg-accent active:bg-pressed sm:min-h-6 sm:text-sm pointer-coarse:min-h-11"
+				>
+					<span>{formatSynced(connection.lastSyncedAt, bank.now)} from</span>
+					<span class="font-medium wrap-anywhere text-foreground underline underline-offset-4">
+						{connection.name}
+					</span>
+					{#if attention !== null}
+						<span id="account-sync-{connection._id}" class="font-medium text-warning">
+							{attention}
+						</span>
+					{/if}
+				</a>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
+
 {#if account}
 	{#key account._id}
 		<TransactionTable accountId={account._id}>
@@ -181,32 +206,7 @@
 							</div>
 						</div>
 					</div>
-					{#if feeders.length}
-						<div data-testid="account-sync">
-							{#each feeders as { connection, attention } (connection._id)}
-								<a
-									href="{resolve('/bank')}#connection-{connection._id}"
-									aria-label={connection.name}
-									aria-describedby={attention === null
-										? undefined
-										: `account-sync-${connection._id}`}
-									class="flex min-h-11 flex-wrap items-center gap-x-1 rounded-sm text-xs text-muted-foreground hover:bg-accent active:bg-pressed sm:min-h-6 sm:text-sm pointer-coarse:min-h-11"
-								>
-									<span>{formatSynced(connection.lastSyncedAt, bank.now)} from</span>
-									<span
-										class="font-medium wrap-anywhere text-foreground underline underline-offset-4"
-									>
-										{connection.name}
-									</span>
-									{#if attention !== null}
-										<span id="account-sync-{connection._id}" class="font-medium text-warning">
-											{attention}
-										</span>
-									{/if}
-								</a>
-							{/each}
-						</div>
-					{/if}
+					{@render syncStatus()}
 				</header>
 			{/snippet}
 		</TransactionTable>

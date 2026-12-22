@@ -64,6 +64,8 @@
 		mapped: MappedAccount | null;
 	}>();
 
+	type Session = NonNullable<typeof dialog.current>;
+
 	function destinations(kind: AccountKind | null) {
 		return accounts.all.filter((account) => kind === null || account.kind === kind);
 	}
@@ -157,6 +159,87 @@
 	}
 </script>
 
+{#snippet choiceForm(session: Session)}
+	{@const target = accounts.find(session.choice)}
+	{@const untyped = session.error !== '' && session.choice === 'new' && session.kind === ''}
+	<form class="flex flex-col gap-5" onsubmit={decide}>
+		<fieldset class="flex flex-col gap-3">
+			<legend class="mb-3 font-bold">Where its transactions go</legend>
+			<RadioGroup.Root bind:value={session.choice} onValueChange={() => void showDetails()}>
+				<div class="flex min-h-9 items-center gap-2.5">
+					<RadioGroup.Item value="new" id="held-to-new" />
+					<Label for="held-to-new">Into a new Account</Label>
+				</div>
+				{#each destinations(session.bankAccount.kind) as account (account._id)}
+					{@const feeder = fedBy.get(account._id)}
+					<div class="flex min-h-9 items-center gap-2.5">
+						<RadioGroup.Item
+							value={account._id}
+							id="held-to-{account._id}"
+							aria-describedby={feeder === undefined ? undefined : `held-fed-${account._id}`}
+						/>
+						<div class="flex min-w-0 flex-col">
+							<Label for="held-to-{account._id}">Into {account.name}</Label>
+							{#if feeder !== undefined}
+								<span id="held-fed-{account._id}" class="text-sm text-muted-foreground">
+									Already fed by {feeder}
+								</span>
+							{/if}
+						</div>
+					</div>
+				{/each}
+				<div class="flex min-h-9 items-center gap-2.5">
+					<RadioGroup.Item value="ignore" id="held-ignore" />
+					<Label for="held-ignore">Nowhere: ignore this bank Account</Label>
+				</div>
+			</RadioGroup.Root>
+		</fieldset>
+		{#if session.choice === 'new'}
+			<fieldset
+				bind:this={details}
+				class="flex scroll-mb-36 flex-col gap-4 rounded-md bg-muted p-4"
+			>
+				<div class="flex flex-col gap-2">
+					<Label for="held-new-name">Name</Label>
+					<Input id="held-new-name" bind:value={session.name} required autocomplete="off" />
+				</div>
+				<fieldset class="flex flex-col gap-2">
+					<legend class="mb-2 font-bold">Type</legend>
+					<RadioGroup.Root
+						bind:value={session.kind}
+						aria-invalid={untyped || undefined}
+						aria-describedby={untyped ? 'held-error' : undefined}
+					>
+						<div class="flex min-h-9 items-center gap-2.5">
+							<RadioGroup.Item value="cash" id="held-new-cash" />
+							<Label for="held-new-cash">Cash, such as checking or savings</Label>
+						</div>
+						<div class="flex min-h-9 items-center gap-2.5">
+							<RadioGroup.Item value="creditCard" id="held-new-credit" />
+							<Label for="held-new-credit">Credit card</Label>
+						</div>
+					</RadioGroup.Root>
+				</fieldset>
+			</fieldset>
+		{:else if target !== undefined && session.bankAccount.kind === null}
+			<p bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
+				The bank didn't say its kind. Make sure it's {kindName(target.kind)}.
+			</p>
+		{:else if session.choice === 'ignore'}
+			<p bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
+				Its waiting transactions are deleted. Bring it back from its Bank card.
+			</p>
+		{/if}
+		<Dialog.Footer error={session.error} errorId="held-error">
+			<div class="grid min-w-40">
+				<Button type="submit" disabled={dialog.pending('save')}>
+					{session.choice === 'ignore' ? 'Ignore' : 'Import its transactions'}
+				</Button>
+			</div>
+		</Dialog.Footer>
+	</form>
+{/snippet}
+
 <Dialog.Root
 	open={dialog.current !== null}
 	onOpenChange={(isOpen) => {
@@ -178,92 +261,13 @@
 						}}
 					/>
 				{:else}
-					{@const target = accounts.find(session.choice)}
-					{@const untyped = session.error !== '' && session.choice === 'new' && session.kind === ''}
 					<Dialog.Header>
 						<Dialog.Title>{session.bankAccount.label}</Dialog.Title>
 						<Dialog.Description>
 							{session.bankAccount.waiting}
 						</Dialog.Description>
 					</Dialog.Header>
-					<form class="flex flex-col gap-5" onsubmit={decide}>
-						<fieldset class="flex flex-col gap-3">
-							<legend class="mb-3 font-bold">Where its transactions go</legend>
-							<RadioGroup.Root bind:value={session.choice} onValueChange={() => void showDetails()}>
-								<div class="flex min-h-9 items-center gap-2.5">
-									<RadioGroup.Item value="new" id="held-to-new" />
-									<Label for="held-to-new">Into a new Account</Label>
-								</div>
-								{#each destinations(session.bankAccount.kind) as account (account._id)}
-									{@const feeder = fedBy.get(account._id)}
-									<div class="flex min-h-9 items-center gap-2.5">
-										<RadioGroup.Item
-											value={account._id}
-											id="held-to-{account._id}"
-											aria-describedby={feeder === undefined
-												? undefined
-												: `held-fed-${account._id}`}
-										/>
-										<div class="flex min-w-0 flex-col">
-											<Label for="held-to-{account._id}">Into {account.name}</Label>
-											{#if feeder !== undefined}
-												<span id="held-fed-{account._id}" class="text-sm text-muted-foreground">
-													Already fed by {feeder}
-												</span>
-											{/if}
-										</div>
-									</div>
-								{/each}
-								<div class="flex min-h-9 items-center gap-2.5">
-									<RadioGroup.Item value="ignore" id="held-ignore" />
-									<Label for="held-ignore">Nowhere: ignore this bank Account</Label>
-								</div>
-							</RadioGroup.Root>
-						</fieldset>
-						{#if session.choice === 'new'}
-							<fieldset
-								bind:this={details}
-								class="flex scroll-mb-36 flex-col gap-4 rounded-md bg-muted p-4"
-							>
-								<div class="flex flex-col gap-2">
-									<Label for="held-new-name">Name</Label>
-									<Input id="held-new-name" bind:value={session.name} required autocomplete="off" />
-								</div>
-								<fieldset class="flex flex-col gap-2">
-									<legend class="mb-2 font-bold">Type</legend>
-									<RadioGroup.Root
-										bind:value={session.kind}
-										aria-invalid={untyped || undefined}
-										aria-describedby={untyped ? 'held-error' : undefined}
-									>
-										<div class="flex min-h-9 items-center gap-2.5">
-											<RadioGroup.Item value="cash" id="held-new-cash" />
-											<Label for="held-new-cash">Cash, such as checking or savings</Label>
-										</div>
-										<div class="flex min-h-9 items-center gap-2.5">
-											<RadioGroup.Item value="creditCard" id="held-new-credit" />
-											<Label for="held-new-credit">Credit card</Label>
-										</div>
-									</RadioGroup.Root>
-								</fieldset>
-							</fieldset>
-						{:else if target !== undefined && session.bankAccount.kind === null}
-							<p bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
-								The bank didn't say its kind. Make sure it's {kindName(target.kind)}.
-							</p>
-						{:else if session.choice === 'ignore'}
-							<p bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
-								Its waiting transactions are deleted. Bring it back from its Bank card.
-							</p>
-						{/if}
-						<Dialog.Footer error={session.error} errorId="held-error">
-							<div class="grid min-w-40">
-								<Button type="submit" disabled={dialog.pending('save')}>
-									{session.choice === 'ignore' ? 'Ignore' : 'Import its transactions'}
-								</Button>
-							</div>
-						</Dialog.Footer>
-					</form>
+					{@render choiceForm(session)}
 				{/if}
 			{/key}
 		{/if}

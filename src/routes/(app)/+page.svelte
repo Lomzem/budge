@@ -559,42 +559,9 @@
 							>
 								{selectionMode ? 'Done' : 'Select'}
 							</Button>
-							{#if checkedList.length > 0}
-								<Button variant="ghost" size="xs" onclick={clearChecked}>
-									<XIcon aria-hidden="true" />
-									Clear selection
-								</Button>
-							{/if}
-							{#if budget.canUndo}
-								<Button
-									variant="ghost"
-									size="xs"
-									disabled={navigatingMonth}
-									aria-label={budget.undoLabel ? `Undo ${budget.undoLabel}` : 'Undo'}
-									aria-keyshortcuts="Control+Z Meta+Z"
-									onclick={() => {
-										void budget.undo();
-									}}
-								>
-									<Undo2Icon aria-hidden="true" />
-									Undo
-								</Button>
-							{/if}
-							{#if budget.canRedo}
-								<Button
-									variant="ghost"
-									size="xs"
-									disabled={navigatingMonth}
-									aria-label={budget.redoLabel ? `Redo ${budget.redoLabel}` : 'Redo'}
-									aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
-									onclick={() => {
-										void budget.redo();
-									}}
-								>
-									<Redo2Icon aria-hidden="true" />
-									Redo
-								</Button>
-							{/if}
+							{@render clearSelection()}
+							{@render compactUndo()}
+							{@render compactRedo()}
 						</div>
 					{/if}
 				</div>
@@ -607,13 +574,6 @@
 			</div>
 		{/if}
 
-		{#snippet needText(need: Need)}
-			{#if need.short === undefined}
-				{need.text}
-			{:else}
-				<span class="sm:hidden">{need.short}</span><span class="hidden sm:inline">{need.text}</span>
-			{/if}
-		{/snippet}
 		{#if needs.length > 0}
 			<section
 				aria-label="Needs you"
@@ -626,35 +586,7 @@
 					{#each needs as need (need.text)}
 						{@const tone = need.tone === 'bad' ? 'text-destructive' : 'text-warning'}
 						<li class={tone}>
-							{#if need.fixRta}
-								<FixRtaPopover
-									{view}
-									bind:open={fixRtaOpen}
-									disabled={navigatingMonth}
-									onCheckOtherMonth={() => {
-										if (budget.canGoBack) budget.previous();
-										else budget.next();
-									}}
-								/>
-							{:else if need.link}
-								<a
-									href="{resolve(need.link.path)}{need.link.query}"
-									class="flex min-h-8 items-center rounded-sm underline underline-offset-4 pointer-coarse:min-h-11"
-								>
-									{@render needText(need)}
-								</a>
-							{:else if need.action}
-								<button
-									type="button"
-									data-overspent-action
-									class="min-h-8 rounded-sm text-left underline underline-offset-4 pointer-coarse:min-h-11"
-									onclick={need.action}
-								>
-									{@render needText(need)}
-								</button>
-							{:else}
-								<span>{@render needText(need)}</span>
-							{/if}
+							{@render needEntry(need, view)}
 						</li>
 					{/each}
 				</ul>
@@ -888,6 +820,91 @@
 		</div>
 	</div>
 {/if}
+
+{#snippet needText(need: Need)}
+	{#if need.short === undefined}
+		{need.text}
+	{:else}
+		<span class="sm:hidden">{need.short}</span><span class="hidden sm:inline">{need.text}</span>
+	{/if}
+{/snippet}
+
+{#snippet needEntry(need: Need, view: BudgetView)}
+	{#if need.fixRta}
+		<FixRtaPopover
+			{view}
+			bind:open={fixRtaOpen}
+			disabled={navigatingMonth}
+			onCheckOtherMonth={() => {
+				if (budget.canGoBack) budget.previous();
+				else budget.next();
+			}}
+		/>
+	{:else if need.link}
+		<a
+			href="{resolve(need.link.path)}{need.link.query}"
+			class="flex min-h-8 items-center rounded-sm underline underline-offset-4 pointer-coarse:min-h-11"
+		>
+			{@render needText(need)}
+		</a>
+	{:else if need.action}
+		<button
+			type="button"
+			data-overspent-action
+			class="min-h-8 rounded-sm text-left underline underline-offset-4 pointer-coarse:min-h-11"
+			onclick={need.action}
+		>
+			{@render needText(need)}
+		</button>
+	{:else}
+		<span>{@render needText(need)}</span>
+	{/if}
+{/snippet}
+
+{#snippet clearSelection()}
+	{#if checkedList.length > 0}
+		<Button variant="ghost" size="xs" onclick={clearChecked}>
+			<XIcon aria-hidden="true" />
+			Clear selection
+		</Button>
+	{/if}
+{/snippet}
+
+{#snippet compactUndo()}
+	{#if budget.canUndo}
+		<Button
+			variant="ghost"
+			size="xs"
+			disabled={navigatingMonth}
+			aria-label={budget.undoLabel ? `Undo ${budget.undoLabel}` : 'Undo'}
+			aria-keyshortcuts="Control+Z Meta+Z"
+			onclick={() => {
+				void budget.undo();
+			}}
+		>
+			<Undo2Icon aria-hidden="true" />
+			Undo
+		</Button>
+	{/if}
+{/snippet}
+
+{#snippet compactRedo()}
+	{#if budget.canRedo}
+		<Button
+			variant="ghost"
+			size="xs"
+			disabled={navigatingMonth}
+			aria-label={budget.redoLabel ? `Redo ${budget.redoLabel}` : 'Redo'}
+			aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
+			onclick={() => {
+				void budget.redo();
+			}}
+		>
+			<Redo2Icon aria-hidden="true" />
+			Redo
+		</Button>
+	{/if}
+{/snippet}
 
 {#snippet editCategoriesMenu()}
 	<DropdownMenu.Root>

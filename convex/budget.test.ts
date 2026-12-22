@@ -2,9 +2,17 @@ import { assert, describe, expect, test, vi } from 'vitest';
 
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import type { QueryCtx } from './_generated/server';
 import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';
 
 useOwnerEnv();
+
+function assignmentsIn(ctx: QueryCtx, month: string) {
+	return ctx.db
+		.query('assignments')
+		.withIndex('by_month_category', (q) => q.eq('month', month))
+		.collect();
+}
 
 async function budgetWithCategories() {
 	const backend = await startBudget({
@@ -499,12 +507,7 @@ describe('applyPlan', () => {
 				{ categoryId: b.rent, before: 50_000, after: 0 }
 			]
 		});
-		const octoberRows = await b.t.run((ctx) =>
-			ctx.db
-				.query('assignments')
-				.withIndex('by_month_category', (q) => q.eq('month', '2026-10'))
-				.collect()
-		);
+		const octoberRows = await b.t.run((ctx) => assignmentsIn(ctx, '2026-10'));
 		expect(octoberRows.map(({ categoryId, amount }) => ({ categoryId, amount }))).toEqual([
 			{ categoryId: b.groceries, amount: -20_000 }
 		]);

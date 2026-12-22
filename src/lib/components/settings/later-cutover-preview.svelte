@@ -121,6 +121,37 @@
 	</span>
 {/snippet}
 
+{#snippet foldedTransactions(account: Account)}
+	{#if account.transactions.length > 0}
+		<details class="group rounded-md bg-muted">
+			<summary
+				class="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md px-3 font-bold [&::-webkit-details-marker]:hidden"
+			>
+				<ChevronRightIcon
+					aria-hidden="true"
+					class="size-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
+				/>
+				{transactions(account.transactions.length)} that fold in
+			</summary>
+			<ul class="flex flex-col px-3 pb-2">
+				{#each account.transactions as row (row.transactionId)}
+					<li class="flex gap-3 border-t py-2 first:border-t-0">
+						<div class="flex min-w-0 flex-1 flex-col">
+							<span class="break-words">{describe(row)}</span>
+							<span class="text-muted-foreground">
+								<time datetime={row.date}>
+									{formatDate(row.date)}
+								</time>{#if detailsOf(row) !== ''}, {detailsOf(row)}{/if}
+							</span>
+						</div>
+						<span class="shrink-0 text-right tabular-nums">{formatCents(row.amount)}</span>
+					</li>
+				{/each}
+			</ul>
+		</details>
+	{/if}
+{/snippet}
+
 <Dialog.Header>
 	<Dialog.Title>Start on {newDate}?</Dialog.Title>
 	<Dialog.Description>
@@ -178,34 +209,7 @@
 					</p>
 				</div>
 				<p class="text-muted-foreground">{basisOf(account)}</p>
-				{#if account.transactions.length > 0}
-					<details class="group rounded-md bg-muted">
-						<summary
-							class="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md px-3 font-bold [&::-webkit-details-marker]:hidden"
-						>
-							<ChevronRightIcon
-								aria-hidden="true"
-								class="size-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
-							/>
-							{transactions(account.transactions.length)} that fold in
-						</summary>
-						<ul class="flex flex-col px-3 pb-2">
-							{#each account.transactions as row (row.transactionId)}
-								<li class="flex gap-3 border-t py-2 first:border-t-0">
-									<div class="flex min-w-0 flex-1 flex-col">
-										<span class="break-words">{describe(row)}</span>
-										<span class="text-muted-foreground">
-											<time datetime={row.date}>
-												{formatDate(row.date)}
-											</time>{#if detailsOf(row) !== ''}, {detailsOf(row)}{/if}
-										</span>
-									</div>
-									<span class="shrink-0 text-right tabular-nums">{formatCents(row.amount)}</span>
-								</li>
-							{/each}
-						</ul>
-					</details>
-				{/if}
+				{@render foldedTransactions(account)}
 			</section>
 		{/each}
 	</section>

@@ -5,6 +5,7 @@ import { decodeSyncPage, type BankAccount, type SyncPage } from '../src/lib/doma
 import syncPage from '../src/lib/domain/fixtures/synthetic/plaid-sync-page.json';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
+import type { QueryCtx } from './_generated/server';
 import { PlaidApi, PlaidClient } from './lib/plaidClient';
 import { findConnectionAccount } from './bankConnections';
 import { HELD_BATCH } from './heldAccounts';
@@ -72,6 +73,32 @@ function plaidFetch(input: RequestInfo | URL, init?: RequestInit) {
 function stubPlaid(answer: typeof answerPlaid) {
 	answerPlaid = answer;
 	vi.stubGlobal('fetch', plaidFetch);
+}
+
+function answerCheckingBalance(url: URL) {
+	assert(url.pathname === '/accounts/get', `Unexpected Plaid call ${url.pathname}`);
+	const accounts = [
+		{
+			account_id: checkingId,
+			name: 'Sample Checking',
+			mask: '0042',
+			type: 'depository',
+			balances: { current: 1_200 }
+		}
+	];
+	return Promise.resolve(
+		new Response(JSON.stringify({ accounts, request_id: 'request-synthetic' }), {
+			status: 200,
+			headers: { 'content-type': 'application/json' }
+		})
+	);
+}
+
+function heldRows(ctx: QueryCtx) {
+	return ctx.db
+		.query('imports')
+		.withIndex('by_state_transactionId', (q) => q.eq('state', 'held'))
+		.collect();
 }
 
 const listedAccounts = (from: number, count: number) =>
@@ -638,11 +665,10 @@ describe('the Bank list', () => {
 			]
 		});
 		const [brokerage, loan] = await t.run((ctx) =>
-			Promise.all(
-				['account-synthetic-z-brokerage', 'account-synthetic-z-loan'].map((externalId) =>
-					findConnectionAccount(ctx, connectionId, externalId)
-				)
-			)
+			Promise.all([
+				findConnectionAccount(ctx, connectionId, 'account-synthetic-z-brokerage'),
+				findConnectionAccount(ctx, connectionId, 'account-synthetic-z-loan')
+			])
 		);
 		assert(brokerage && loan, 'the late bank Accounts were recorded');
 		await owner.mutation(api.heldAccounts.createAccount, {
@@ -783,12 +809,7 @@ describe('a removed Bank Connection', () => {
 		expect(
 			await t.run(async (ctx) => ({
 				bankAccounts: (await ctx.db.query('connectionAccounts').collect()).length,
-				heldRows: (
-					await ctx.db
-						.query('imports')
-						.withIndex('by_state_transactionId', (q) => q.eq('state', 'held'))
-						.collect()
-				).length
+				heldRows: (await heldRows(ctx)).length
 			}))
 		).toEqual({ bankAccounts: 0, heldRows: 0 });
 	});
@@ -1090,24 +1111,7 @@ describe('a suggested starting balance', () => {
 			vi.stubEnv('PLAID_CLIENT_ID', 'client-id-synthetic');
 			vi.stubEnv('PLAID_SECRET', 'secret-synthetic-not-real');
 			vi.stubEnv('BUDGE_TOKEN_KEY', tokenKey);
-			stubPlaid((url) => {
-				assert(url.pathname === '/accounts/get', `Unexpected Plaid call ${url.pathname}`);
-				const accounts = [
-					{
-						account_id: checkingId,
-						name: 'Sample Checking',
-						mask: '0042',
-						type: 'depository',
-						balances: { current: 1_200 }
-					}
-				];
-				return Promise.resolve(
-					new Response(JSON.stringify({ accounts, request_id: 'request-synthetic' }), {
-						status: 200,
-						headers: { 'content-type': 'application/json' }
-					})
-				);
-			});
+			stubPlaid(answerCheckingBalance);
 		});
 
 		afterEach(() => {
@@ -1120,14 +1124,12 @@ describe('a suggested starting balance', () => {
 				owner.action(api.heldAccounts.suggestStartingBalance, { accountId: checking });
 			const bank = gate();
 			const syncAsked = gate();
-			const running = syncWith({
-				transactionsSync: () =>
-					Effect.promise(async () => {
-						syncAsked.open();
-						await bank.opened;
-						return page;
-					})
-			});
+			const answerOnceOpened = async () => {
+				syncAsked.open();
+				await bank.opened;
+				return page;
+			};
+			const running = syncWith({ transactionsSync: () => Effect.promise(answerOnceOpened) });
 			await syncAsked.opened;
 
 			expect(await suggestion()).toEqual({ kind: 'importing' });
@@ -1147,14 +1149,12 @@ describe('a suggested starting balance', () => {
 			const syncNewBank = await connectNewBank();
 			const bank = gate();
 			const syncAsked = gate();
-			const running = syncNewBank({
-				transactionsSync: () =>
-					Effect.promise(async () => {
-						syncAsked.open();
-						await bank.opened;
-						return rowsFor(movedCheckingId);
-					})
-			});
+			const answerOnceOpened = async () => {
+				syncAsked.open();
+				await bank.opened;
+				return rowsFor(movedCheckingId);
+			};
+			const running = syncNewBank({ transactionsSync: () => Effect.promise(answerOnceOpened) });
 			await syncAsked.opened;
 
 			expect(await suggestion()).toEqual({ kind: 'importing' });

@@ -101,6 +101,17 @@
 	</span>
 {/snippet}
 
+{#snippet members(categories: readonly Member[])}
+	<ul class="flex basis-full flex-col pb-1 pl-4 text-sm text-muted-foreground">
+		{#each categories as member (member.id)}
+			<li class="flex items-center gap-4">
+				{@render name(member)}
+				{@render balance(member.available)}
+			</li>
+		{/each}
+	</ul>
+{/snippet}
+
 {#if rows.length > 0}
 	<section aria-labelledby="hidden-heading" class="flex max-w-md flex-col gap-2">
 		<h2 id="hidden-heading" class="text-sm font-semibold text-muted-foreground">Hidden</h2>
@@ -124,14 +135,7 @@
 						Show
 					</Button>
 					{#if row.kind === 'group' && row.categories.length > 0}
-						<ul class="flex basis-full flex-col pb-1 pl-4 text-sm text-muted-foreground">
-							{#each row.categories as member (member.id)}
-								<li class="flex items-center gap-4">
-									{@render name(member)}
-									{@render balance(member.available)}
-								</li>
-							{/each}
-						</ul>
+						{@render members(row.categories)}
 					{/if}
 					{#if actions.failure !== null && actions.failure.id === row.id}
 						<p

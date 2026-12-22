@@ -4,6 +4,7 @@ import { reactivity, styleDirectives, unusedIgnores } from './reactivity.mjs';
 import { parse } from 'svelte/compiler';
 import { parseSync } from 'oxc-parser';
 import { BUDGET_MUTATION_OWNER, DIRECTIVE, GENERATED_UI_PATHS, GUARDED_RULES } from '../policy.ts';
+import { templateDepth } from './depth.mjs';
 import { lintStyle } from './shadcn.mjs';
 import { template } from './template.mjs';
 import { attr, attrTexts } from './variants.mjs';
@@ -292,6 +293,7 @@ function lintComponent(source, file, report, locate, comment) {
 		report
 	);
 	syntax(nodes, source, file, report, templateStart);
+	templateDepth(nodes.slice(templateStart), report);
 	template(nodes, source, file, report);
 	if (!file.startsWith('src/lib/components/ui/') || GENERATED_UI_PATHS.includes('!' + file))
 		lintStyle(root, source, file, locate, report);
