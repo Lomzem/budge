@@ -846,7 +846,7 @@ export class BudgetMonth {
 	): Promise<boolean> {
 		if (changes.length === 0) return true;
 		if (changes.length > MAX_PLAN_CHANGES) {
-			this.#actionError = `Select at most ${String(MAX_PLAN_CHANGES)} categories.`;
+			this.#actionError = `Limit: ${String(MAX_PLAN_CHANGES)} Categories`;
 			return false;
 		}
 		const month = options.month ?? this.month;
@@ -929,8 +929,8 @@ export class BudgetMonth {
 		if (this.#activeNoticeId === record.id) this.#activeNoticeId = null;
 		this.#actionError =
 			direction === 'undo'
-				? 'Budget changed elsewhere. Undo cleared.'
-				: 'Budget changed elsewhere. Redo cleared.';
+				? 'Budget: Changed elsewhere, undo cleared'
+				: 'Budget: Changed elsewhere, redo cleared';
 	}
 
 	#handleHistoryFailure(

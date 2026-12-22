@@ -1,7 +1,6 @@
 import Action from './alert-dialog-action.svelte';
 import Cancel from './alert-dialog-cancel.svelte';
 import Content from './alert-dialog-content.svelte';
-import Description from './alert-dialog-description.svelte';
 import Footer from './alert-dialog-footer.svelte';
 import Header from './alert-dialog-header.svelte';
 import Media from './alert-dialog-media.svelte';
@@ -22,7 +21,6 @@ export {
 	Trigger,
 	Overlay,
 	Content,
-	Description,
 	Media,
 	Root as AlertDialog,
 	Title as AlertDialogTitle,
@@ -34,6 +32,5 @@ export {
 	Trigger as AlertDialogTrigger,
 	Overlay as AlertDialogOverlay,
 	Content as AlertDialogContent,
-	Description as AlertDialogDescription,
 	Media as AlertDialogMedia
 };

@@ -135,11 +135,11 @@
 
 	const summary = $derived(
 		[
-			plural(counts.new, 'new Transaction', 'new Transactions'),
-			plural(counts.match, 'Match', 'Matches'),
-			`${plural(counts.skip, 'duplicate', 'duplicates')} skipped`,
-			...(counts.ask > 0 ? [`${plural(counts.ask, 'row needs', 'rows need')} a pick`] : [])
-		].join(', ') + '.'
+			`${String(counts.new)} new`,
+			`${String(counts.match)} matched`,
+			`${String(counts.skip)} skipped`,
+			...(counts.ask > 0 ? [`${String(counts.ask)} unmatched`] : [])
+		].join(', ')
 	);
 </script>
 
@@ -180,7 +180,7 @@
 					disabled={cutoverDate === null || reading || saving}
 				/>
 				{#if cutoverDate === null}
-					<p role="alert" class="text-destructive">Set the cutover date before importing.</p>
+					<p role="alert" class="text-destructive">Cutover date: Required</p>
 				{/if}
 			</div>
 
@@ -209,12 +209,11 @@
 				</details>
 			{/if}
 			{#if reading}
-				<p role="status" class="text-muted-foreground">Reading the file…</p>
+				<p role="status" class="text-muted-foreground">Reading…</p>
 			{:else if file?.rows.length === 0}
-				<p role="status">No rows to import.</p>
+				<p role="status">Rows: 0</p>
 			{:else if file}
-				<section aria-labelledby="import-preview-heading" class="flex min-w-0 flex-col gap-2">
-					<h3 id="import-preview-heading" class="font-medium">Preview</h3>
+				<section aria-label="Preview" class="flex min-w-0 flex-col gap-2">
 					{#if preview.data}
 						<p role="status">{summary}</p>
 					{:else if preview.error}
@@ -222,7 +221,7 @@
 							{thrownErrorLabel(preview.error, 'Preview')}
 						</p>
 					{:else}
-						<p role="status" class="text-muted-foreground">Checking for Matches…</p>
+						<p role="status" class="text-muted-foreground">Matching…</p>
 					{/if}
 					<div class="flex max-h-80 min-w-0 flex-col">
 						<ScrollArea>
@@ -345,7 +344,7 @@
 				() => (preview.isStale ? (picks[index] ?? selected) : selected),
 				(pick: string) => (picks[index] = pick)
 			}
-			placeholder="Pick one"
+			placeholder="Match or new"
 			choices={[
 				...candidates.map((candidate) => ({
 					value: candidate._id,
@@ -360,7 +359,7 @@
 {#snippet twin(id: string, index: number, alike: PreviewCandidate)}
 	<div class="flex min-w-0 flex-col gap-1 text-sm">
 		<label for={id} class="text-warning">
-			Likely already here: {alike.payeeName ?? 'No Payee'}, {formatDate(alike.date)}
+			Possible duplicate: {alike.payeeName ?? 'No Payee'}, {formatDate(alike.date)}
 		</label>
 		<SelectField
 			{id}
@@ -368,8 +367,8 @@
 			disabled={saving}
 			bind:value={() => picks[index] ?? '', (pick: string) => (picks[index] = pick)}
 			choices={[
-				{ value: '', label: 'Skip this row' },
-				{ value: 'new', label: 'Add it as new' }
+				{ value: '', label: 'Skip' },
+				{ value: 'new', label: 'Add as new' }
 			]}
 		/>
 	</div>

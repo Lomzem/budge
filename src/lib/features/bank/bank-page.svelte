@@ -11,6 +11,8 @@
 	import { getAccounts, type Account, StartingBalanceDialog } from '$lib/features/accounts';
 	import { CutoverDate } from '$lib/features/cutover';
 	import { Button } from '$lib/components/ui/button';
+	import Facts from '$lib/shared/facts.svelte';
+	import ReloadButton from '$lib/shared/reload-button.svelte';
 	import { mainRegion, type FocusReturn } from '$lib/shared/focusReturn';
 
 	import {
@@ -77,7 +79,7 @@
 		if (!hash.startsWith('#connection-')) return;
 		await tick();
 		if (page.url.hash !== hash) return;
-		const target = document.getElementById(hash.slice(1))?.closest('article') ?? connectButton;
+		const target = document.getElementById(hash.slice(1)) ?? connectButton;
 		target?.scrollIntoView({ block: 'start' });
 		target?.focus({ preventScroll: true });
 	}
@@ -92,9 +94,7 @@
 		result = report;
 		await tick();
 		const card =
-			following === undefined
-				? null
-				: document.getElementById(`connection-${following._id}`)?.closest('article');
+			following === undefined ? null : document.getElementById(`connection-${following._id}`);
 		if (card) card.focus();
 		else connectButton?.focus();
 	}
@@ -126,7 +126,7 @@
 			if (landed) return nextLink;
 			if (settingUp === null) return undefined;
 			const { connectionId, connectionAccountId } = settingUp;
-			const card = document.getElementById(`connection-${connectionId}`)?.closest('article');
+			const card = document.getElementById(`connection-${connectionId}`);
 			if (!card) return connectButton;
 			const setup = card.querySelector<HTMLElement>(`[data-setup="${connectionAccountId}"]`);
 			const check = card.querySelector<HTMLElement>(`[data-check="${connectionAccountId}"]`);
@@ -140,10 +140,10 @@
 			.flatMap((connection) => connection.feeds)
 			.find((feed) => feed.accountId === account._id && feed.historyIn !== null)?.historyIn;
 		if (history) {
-			result = `${account.name}'s starting balance is confirmed. Its bank Account's earlier Transactions are still in ${history.name}.`;
+			result = `${account.name}: Starting balance confirmed`;
 			next = { to: 'history', accountId: history.accountId, name: history.name };
 		} else {
-			result = `${account.name}'s starting balance is confirmed.`;
+			result = `${account.name}: Starting balance confirmed`;
 			next = { to: 'categorize', accountId: account._id, name: account.name };
 		}
 		landed = true;
@@ -173,25 +173,26 @@
 	</header>
 
 	{#if bank.failed}
-		<p role="alert" class="text-destructive">
-			Budge couldn't load your banks. Try reloading the page.
-		</p>
+		<div class="flex flex-wrap items-center gap-4">
+			<p role="alert" class="text-destructive">Bank Connections: Unavailable</p>
+			<ReloadButton />
+		</div>
 	{:else if !ready}
 		<p role="status" class="text-muted-foreground">Loading…</p>
 	{:else}
 		{#if blocker === 'unavailable'}
-			<p id="bank-blocker" class="rounded-lg bg-warning-tint p-4">
-				Bank sync needs Plaid credentials. Import a bank file from an Account.
-			</p>
+			<p id="bank-blocker" class="rounded-lg bg-warning-tint p-4">Plaid: Unconfigured</p>
 		{:else if blocker === 'cutover'}
-			<p id="bank-blocker" class="rounded-lg bg-warning-tint p-4">
-				Set the cutover date below before connecting a bank.
-			</p>
+			<p id="bank-blocker" class="rounded-lg bg-warning-tint p-4">Cutover date: Required</p>
 		{:else if bank.service?.environment === 'sandbox'}
-			<p class="rounded-lg bg-muted p-4">
-				Plaid sandbox login <kbd class="font-bold">user_good</kbd> with password
-				<kbd class="font-bold">pass_good</kbd>.
-			</p>
+			<div class="max-w-xs rounded-lg bg-muted p-4">
+				<Facts
+					facts={[
+						{ label: 'Plaid sandbox login', value: 'user_good' },
+						{ label: 'Password', value: 'pass_good' }
+					]}
+				/>
+			</div>
 		{/if}
 
 		{#if cutoverUnsetOnArrival}
@@ -201,18 +202,15 @@
 		{/if}
 
 		{#if bank.all.length > 0}
-			<section aria-labelledby="connections-heading" class="flex flex-col gap-3">
-				<div class="flex flex-wrap items-center justify-between gap-x-4">
-					<h2 id="connections-heading" class="text-lg font-bold">Connections</h2>
-					{#if bankChangeCount.data?.count}
-						<a
-							href="{resolve('/transactions')}?status=bank-changes"
-							class="inline-flex min-h-11 items-center font-medium underline underline-offset-4 hover:no-underline"
-						>
-							Review {formatBankChangeCount(bankChangeCount.data)}
-						</a>
-					{/if}
-				</div>
+			<section aria-label="Connections" class="flex flex-col gap-3">
+				{#if bankChangeCount.data?.count}
+					<a
+						href="{resolve('/transactions')}?status=bank-changes"
+						class="inline-flex min-h-11 items-center self-start font-medium underline underline-offset-4 hover:no-underline"
+					>
+						Review {formatBankChangeCount(bankChangeCount.data)}
+					</a>
+				{/if}
 				<ul aria-label="Bank Connections" class="flex flex-col gap-4">
 					{#each connections as connection (connection._id)}
 						<li>
@@ -245,7 +243,7 @@
 				href="{resolve('/transactions')}?account={next.accountId}&category=uncategorized"
 				class="inline-flex min-h-11 items-center font-medium wrap-anywhere underline underline-offset-4 hover:no-underline"
 			>
-				Categorize its Transactions
+				Categorize Transactions
 			</a>
 		{:else if result !== '' && next?.to === 'history'}
 			<a

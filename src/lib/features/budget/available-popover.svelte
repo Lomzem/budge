@@ -104,7 +104,7 @@
 		const ok = await budget.moveToReadyToAssign(category.id, cents);
 		busy = false;
 		if (ok) popover.current = false;
-		else error = budget.actionError || "Couldn't move money.";
+		else error = budget.actionError || 'Move failed';
 	}
 
 	async function submitMove(event: SubmitEvent) {
@@ -113,7 +113,7 @@
 		error = '';
 		const cents = parseCents(amount);
 		if (cents === undefined || cents <= 0) {
-			error = 'Enter an amount above zero.';
+			error = 'Invalid amount: above $0.00';
 			return;
 		}
 		if (destination === READY_TO_ASSIGN) {
@@ -156,7 +156,7 @@
 		const added = await budget.assignNeeded(category.id, 'table');
 		busy = false;
 		if (added !== undefined) popover.current = false;
-		else error = budget.fundingError(category.id, 'table') ?? "Couldn't assign money.";
+		else error = budget.fundingError(category.id, 'table') ?? 'Assign failed';
 	}
 </script>
 

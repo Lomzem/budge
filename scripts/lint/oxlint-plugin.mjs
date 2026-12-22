@@ -1,5 +1,5 @@
 import globals from 'globals';
-import { DIRECTIVE, BANNED_COPY, EMPTY_STATE } from './policy.ts';
+import { DIRECTIVE, BANNED_COPY, proseIn } from './policy.ts';
 import ownedWrites from './rules/owned-writes.js';
 import noEffectDefects from './rules/no-effect-defects.js';
 import shellQueries from './rules/shell-queries.js';
@@ -52,17 +52,19 @@ const domain = imports((source) => {
 	)
 		return 'Keep the domain independent of Convex, Svelte and SvelteKit.';
 });
+function copyOwner(owner) {
+	const parent = owner.parent;
+	return !(
+		parent.key === owner ||
+		parent.property === owner ||
+		parent.source === owner ||
+		parent.type === 'TSExternalModuleReference' ||
+		['cn', 'clsx'].includes(parent.callee?.name)
+	);
+}
 function strings(context, inspect) {
 	function check(node, text, owner) {
-		const parent = owner.parent;
-		if (
-			parent.key === owner ||
-			parent.source === owner ||
-			parent.type === 'TSExternalModuleReference' ||
-			['cn', 'clsx'].includes(parent.callee?.name)
-		)
-			return;
-		inspect(node, text);
+		if (copyOwner(owner)) inspect(node, text);
 	}
 	return {
 		Literal(node) {
@@ -93,14 +95,21 @@ export default {
 				})
 		},
 		'no-ui-prose': {
-			create: (context) =>
-				strings(context, (node, text) => {
-					if (EMPTY_STATE.test(text.trim()))
-						context.report({
-							node,
-							message: 'Replace empty-state narration with a value or an action.'
-						});
-				})
+			create(context) {
+				const { Literal } = strings(context, inspect);
+				function inspect(node, text) {
+					const found = proseIn(text);
+					if (found)
+						context.report({ node, message: `${found} Use a label, a value or an action.` });
+				}
+				return {
+					Literal,
+					TemplateLiteral(node) {
+						const text = node.quasis.map((q) => q.value.cooked ?? q.value.raw).join('X');
+						if (copyOwner(node)) inspect(node, text);
+					}
+				};
+			}
 		},
 		'no-comments': {
 			create: (context) => ({

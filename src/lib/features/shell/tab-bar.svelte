@@ -63,7 +63,7 @@
 							{@render navCount(
 								counts.bankNeedsYou,
 								String(counts.bankNeedsYou),
-								'need you',
+								'to review',
 								counts.bankBroken ? 'text-destructive' : 'text-warning'
 							)}
 						{/if}

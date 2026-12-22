@@ -53,7 +53,11 @@ function parsedString<T extends Schema.Top>(
 			decode: SchemaGetter.transformEffect((text: string) => {
 				const value = parse(text);
 				return value === undefined
-					? Effect.fail(new SchemaIssue.InvalidValue({ message: `${message}: “${text}”` }))
+					? Effect.fail(
+							new SchemaIssue.InvalidValue({
+								message: text.trim() === '' ? `${message}: Empty` : `${message}: ${text}`
+							})
+						)
 					: Effect.succeed(value);
 			}),
 			encode: SchemaGetter.transform(String)
@@ -74,7 +78,7 @@ const CsvDate = parsedString(
 			: trimmed;
 		return isIsoDate(iso) ? iso : undefined;
 	},
-	'Expected a date'
+	'Invalid date'
 );
 
 const OfxDate = parsedString(
@@ -84,25 +88,25 @@ const OfxDate = parsedString(
 		const iso = digits ? `${digits[1] ?? ''}-${digits[2] ?? ''}-${digits[3] ?? ''}` : '';
 		return isIsoDate(iso) ? iso : undefined;
 	},
-	'Expected a date'
+	'Invalid date'
 );
 
 const Cents = parsedString(
 	Schema.Finite,
 	(text) => parseCents(text.trim().replace(/^\+/, '')),
-	'Expected an amount in dollars and cents'
+	'Invalid amount'
 );
 
 const OptionalCents = parsedString(
 	Schema.Finite,
 	(text) => (text.trim() === '' ? 0 : parseCents(text)),
-	'Expected an amount in dollars and cents'
+	'Invalid amount'
 );
 
 const Text = parsedString(
 	Schema.String,
 	(text) => text.replace(/\s+/g, ' ').trim() || undefined,
-	'Expected a description'
+	'Invalid description'
 );
 
 interface CsvProfile {
@@ -161,20 +165,27 @@ const csvProfiles = [
 	)
 ];
 
+const SUPPORTED = 'Capital One CSV, Discover CSV, QFX';
+
 const unknownLayout = (columns: readonly string[]) => {
 	const named = columns.filter((name) => name !== '');
-	const listed = named.slice(0, 6).map((name) => `“${name}”`);
+	const listed = named.slice(0, 6);
 	const more = named.length - listed.length;
-	const found =
-		named.length === 0
-			? ' It has no column names.'
-			: ` Its columns are ${listed.join(', ')}${more > 0 ? ` and ${String(more)} more` : ''}.`;
+	const found = named.length === 0 ? 'None' : listed.join(', ');
 	return new BankFileError({
-		message: `This file is not a Capital One or Discover CSV, or a QFX file.${found} Download the CSV from your bank's transactions page.`
+		message: `Columns: ${found}${more > 0 ? `, ${String(more)} more` : ''} → Supported: ${SUPPORTED}`
 	});
 };
 
-const formatIssue = SchemaIssue.makeFormatterDefault();
+const issuesOf = SchemaIssue.makeFormatterStandardSchemaV1();
+
+function refusedAt(place: string, { issue }: Schema.SchemaError) {
+	const [first] = issuesOf(issue).issues;
+	const where = [place, ...(first?.path ?? []).map(String)].join(', ');
+	return new BankFileError({
+		message: `${where}: ${first === undefined ? 'Invalid' : first.message.replace(/^Missing key$/, 'Missing')}`
+	});
+}
 
 const decodeCsv = Effect.fnUntraced(function* (
 	text: string
@@ -188,7 +199,7 @@ const decodeCsv = Effect.fnUntraced(function* (
 	const repeated = columns.find((name, column) => name !== '' && columns.indexOf(name) !== column);
 	if (repeated !== undefined) {
 		return yield* new BankFileError({
-			message: `The header names the column “${repeated}” more than once, so its values are ambiguous.`
+			message: `Duplicate column: ${repeated}`
 		});
 	}
 
@@ -197,7 +208,7 @@ const decodeCsv = Effect.fnUntraced(function* (
 		if (cells.every((cell) => cell.trim() === '')) continue;
 		if (cells.length > columns.length) {
 			return yield* new BankFileError({
-				message: `Row ${String(index + 2)} has ${String(cells.length)} cells but the header has ${String(columns.length)} columns. A comma may be missing its quotes.`
+				message: `Row ${String(index + 2)}: ${String(cells.length)} columns (expected ${String(columns.length)})`
 			});
 		}
 		const record = Object.fromEntries(
@@ -207,14 +218,9 @@ const decodeCsv = Effect.fnUntraced(function* (
 			})
 		);
 		rows.push(
-			yield* profile.decode(record).pipe(
-				Effect.mapError(
-					(error) =>
-						new BankFileError({
-							message: `Row ${String(index + 2)}: ${formatIssue(error.issue)}`
-						})
-				)
-			)
+			yield* profile
+				.decode(record)
+				.pipe(Effect.mapError((error) => refusedAt(`Row ${String(index + 2)}`, error)))
 		);
 	}
 	return { format: profile.format, source: 'csv', rows, corrections: 0, pending: 0 };
@@ -255,14 +261,14 @@ function parseCsv(text: string): Effect.Effect<string[][], BankFileError> {
 			if (quoted === undefined) {
 				return Effect.fail(
 					new BankFileError({
-						message: `Row ${String(rows.length + 1)} opens a quote that never closes, so the file may be cut off. Download it from your bank again.`
+						message: `Row ${String(rows.length + 1)}: Unclosed quote`
 					})
 				);
 			}
 			if (!endsField(text, quoted.end + 1)) {
 				return Effect.fail(
 					new BankFileError({
-						message: `Row ${String(rows.length + 1)} has text after a closing quote, so the file may be damaged. Download it from your bank again.`
+						message: `Row ${String(rows.length + 1)}: Text after closing quote`
 					})
 				);
 			}
@@ -308,7 +314,7 @@ const decodeQfx = Effect.fnUntraced(function* (
 	for (const [index, [, block = '', closingTag]] of postedBlocks.entries()) {
 		if (closingTag === undefined) {
 			return yield* new BankFileError({
-				message: `Transaction ${String(index + 1)} never closes, so the file may be cut off. Download it from your bank again.`
+				message: `Transaction ${String(index + 1)}: Unclosed`
 			});
 		}
 		const tags: Record<string, string> = Object.fromEntries(
@@ -324,12 +330,7 @@ const decodeQfx = Effect.fnUntraced(function* (
 			continue;
 		}
 		const transaction = yield* Schema.decodeUnknownEffect(QfxTransaction)(tags).pipe(
-			Effect.mapError(
-				(error) =>
-					new BankFileError({
-						message: `Transaction ${String(index + 1)}: ${formatIssue(error.issue)}`
-					})
-			)
+			Effect.mapError((error) => refusedAt(`Transaction ${String(index + 1)}`, error))
 		);
 		const bankText = [transaction.NAME, transaction.MEMO]
 			.filter((part) => part !== undefined)
@@ -338,7 +339,7 @@ const decodeQfx = Effect.fnUntraced(function* (
 			.trim();
 		if (bankText === '') {
 			return yield* new BankFileError({
-				message: `Transaction ${String(index + 1)}: Expected a name or memo`
+				message: `Transaction ${String(index + 1)}: Missing NAME and MEMO`
 			});
 		}
 		rows.push({

@@ -60,7 +60,7 @@
 		event.preventDefault();
 		const group = known.find((g) => g.id === groupId);
 		if (kind === 'category' && group === undefined && groupId !== NEW_GROUP) {
-			error = 'Pick a Category Group.';
+			error = 'Category Group: Required';
 			return;
 		}
 		const submitted = { name, groupName };

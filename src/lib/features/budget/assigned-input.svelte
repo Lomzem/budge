@@ -47,14 +47,6 @@
 	let focused = $state(false);
 	let invalid = $state(false);
 	const touch = new MediaQuery('(pointer: coarse)', false);
-	const invalidMessage = $derived(
-		touch.current
-			? 'Enter an amount, such as 120.00, 100+20, or +5 to add.'
-			: 'Enter an amount, such as 120.00, 100+20, or +5 to add. Escape puts back the saved amount.'
-	);
-	const invalidHint = $derived(
-		touch.current ? 'Try 120.00, 100+20 or +5.' : 'Try 120.00, 100+20 or +5. Esc restores.'
-	);
 	const errorId = $props.id();
 	let field: HTMLInputElement | null = $state(null);
 
@@ -251,6 +243,7 @@
 				aria-invalid={invalid || refused ? true : undefined}
 				aria-describedby={invalid || refused ? errorId : undefined}
 				inputmode="decimal"
+				placeholder="0.00"
 				autocomplete="off"
 				aria-keyshortcuts="ArrowUp ArrowDown"
 				data-assigned
@@ -271,15 +264,16 @@
 		<NumericAccessoryBar {field} onoperator={operator} {preview} />
 	{/if}
 	{#if invalid}
-		<span id={errorId} role="alert" class="sr-only">{invalidMessage}</span>
 		<span
+			id={errorId}
+			role="alert"
 			{@attach (node: HTMLElement) => {
 				node.scrollIntoView({ block: 'nearest' });
 			}}
-			aria-hidden="true"
 			class="mt-1 block text-xs whitespace-normal text-destructive max-sm:px-2"
 		>
-			{invalidHint}
+			<span class="block">Invalid amount</span>
+			<span class="block">Format: 120.00, 100+20, +5</span>
 		</span>
 	{:else if refused}
 		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive max-sm:px-2">

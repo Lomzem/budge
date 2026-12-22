@@ -124,7 +124,7 @@ export const budget = {
 					await page.setViewportSize({ width: 390, height: 844 });
 					await assigned.fill('abc');
 					await assigned.press('Enter');
-					const hint = page.getByText('Try 120.00, 100+20 or +5. Esc restores.');
+					const hint = page.getByText('Format: 120.00, 100+20, +5');
 					const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
 					await expectClearOf(hint, page.getByRole('row').filter({ has: diningOut }), tabs);
 					await diningOut.scrollIntoViewIfNeeded();
@@ -243,7 +243,7 @@ export const budget = {
 				}
 			);
 			const stop = await useATouchScreen(page);
-			const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+			const inspector = page.getByRole('complementary', { name: 'Groceries', exact: true });
 			async function replaceDuringMove(text: string, clearFirst = false) {
 				const saves = writes.callsTo(save);
 				await page.getByRole('button', { name: 'Groceries', exact: true }).click();
@@ -266,9 +266,7 @@ export const budget = {
 				}
 				await expect(assigned).toHaveValue(text);
 				writes.forward(move);
-				await expect(inspector.getByRole('status')).toHaveText(
-					'Moved $5.00 from Coffee to Groceries.'
-				);
+				await expect(inspector.getByRole('status')).toHaveText('Coffee → Groceries $5.00');
 				await expect(assigned).toBeFocused();
 				await expect(assigned).not.toHaveAttribute('aria-busy', 'true');
 				await expect(assigned).toHaveValue(text);
@@ -594,14 +592,12 @@ export const budget = {
 					await expect(assigned).toHaveAttribute('aria-invalid', 'true');
 					await expect(page.getByText('Last saved totals')).toBeVisible();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
-					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					const inspector = page.getByRole('complementary', { name: 'Groceries', exact: true });
 					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
-					await expect(inspector.getByRole('status')).toHaveText(
-						'Moved $5.00 from Coffee to Groceries.'
-					);
+					await expect(inspector.getByRole('status')).toHaveText('Coffee → Groceries $5.00');
 					await expect(assigned).toHaveValue(typed(savedAmount + 500));
 					await expect(assigned).not.toHaveAttribute('aria-invalid', 'true');
 					await expect(groceriesRow.getByRole('alert')).toHaveCount(0);
@@ -620,7 +616,7 @@ export const budget = {
 					const beforeCoffee = cents(await coffeeAssigned.inputValue());
 					const beforeReady = await ready();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
-					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					const inspector = page.getByRole('complementary', { name: 'Groceries', exact: true });
 					const inspectorAssigned = inspector.locator('dt:has-text("Assigned this month") + dd');
 					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
@@ -672,7 +668,7 @@ export const budget = {
 					const beforeCoffee = cents(await coffeeAssigned.inputValue());
 					const beforeReady = await ready();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
-					const inspector = page.getByRole('region', { name: 'Groceries', exact: true });
+					const inspector = page.getByRole('complementary', { name: 'Groceries', exact: true });
 					await inspector.getByRole('button', { name: 'Move money' }).click();
 					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
 					await inspector.getByLabel('Amount').fill('5.00');
@@ -698,11 +694,10 @@ export const budget = {
 		}
 	},
 	'needs-you': {
-		title:
-			'each Needs you item leads to what needs the owner: a filtered register or the overspent Category',
+		title: 'each To review item leads to its work: a filtered register or the overspent Category',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const needsYou = page.getByRole('region', { name: 'Needs you', exact: true });
+			const toReview = page.getByRole('region', { name: 'To review', exact: true });
 			const rows = page.getByRole('table').getByRole('button', { name: /edit Transaction on/ });
 			const chosen = (label: string) =>
 				page
@@ -711,10 +706,10 @@ export const budget = {
 
 			await step('the first item is painted on screen, not only present in the page', async () => {
 				await openBudget(page);
-				const first = needsYou.getByRole('listitem').first();
+				const first = toReview.getByRole('listitem').first();
 				await expect(first).toBeVisible();
 				const clip = await first.boundingBox();
-				if (clip === null) throw new Error('The first Needs you item has no box.');
+				if (clip === null) throw new Error('The first To review item has no box.');
 				const painted = await page.screenshot({ clip });
 				await first.evaluate((item) => {
 					item.style.visibility = 'hidden';
@@ -732,7 +727,7 @@ export const budget = {
 			] as const) {
 				await step(`${option} opens the register already narrowed to ${option}`, async () => {
 					await openBudget(page);
-					const chip = needsYou.getByRole('link', { name: new RegExp(`^\\d+ ${option}$`) });
+					const chip = toReview.getByRole('link', { name: new RegExp(`^\\d+ ${option}$`) });
 					const count = Number.parseInt((await chip.textContent()) ?? '', 10);
 					expect(count).toBeGreaterThan(0);
 					await chip.click();
@@ -763,7 +758,7 @@ export const budget = {
 					const path = await tableLink.getAttribute('href');
 					await page.getByRole('button', { name: 'Dining Out', exact: true }).click();
 					const link = page
-						.getByRole('region', { name: 'Dining Out', exact: true })
+						.getByRole('complementary', { name: 'Dining Out', exact: true })
 						.getByRole('link', { name: /^Activity for Dining Out/ });
 					await expect(link).toHaveAttribute('href', path ?? '');
 					await link.click();
@@ -781,11 +776,11 @@ export const budget = {
 				'the overspent item opens the first overspent Category',
 				async () => {
 					await openBudget(page);
-					await needsYou.getByRole('button', { name: /^\d+ Categories? overspent$/ }).click();
+					await toReview.getByRole('button', { name: /^\d+ Categories? overspent$/ }).click();
 					const opened = page.locator('[aria-controls="category-inspector"]');
 					await expect(opened).toHaveCount(1);
 					const name = (await opened.textContent())?.trim() ?? '';
-					await expect(page.getByRole('region', { name, exact: true })).toContainText(
+					await expect(page.getByRole('complementary', { name, exact: true })).toContainText(
 						'Overspent by'
 					);
 					return name;
@@ -793,11 +788,13 @@ export const budget = {
 			);
 
 			await step('clicking it again steps to the next overspent Category', async () => {
-				await needsYou.getByRole('button', { name: /^\d+ Categories overspent$/ }).click();
+				await toReview.getByRole('button', { name: /^\d+ Categories overspent$/ }).click();
 				const opened = page.locator('[aria-controls="category-inspector"]');
 				await expect(opened).not.toHaveText(first);
 				const name = (await opened.textContent())?.trim() ?? '';
-				await expect(page.getByRole('region', { name, exact: true })).toContainText('Overspent by');
+				await expect(page.getByRole('complementary', { name, exact: true })).toContainText(
+					'Overspent by'
+				);
 			});
 
 			await step('hidden deficits remain actionable without showing the Categories', async () => {
@@ -812,7 +809,7 @@ export const budget = {
 				const hidden = page.getByRole('region', { name: 'Hidden', exact: true });
 				await expect(hidden.getByRole('button', { name: 'Show Dining Out' })).toBeVisible();
 				await expect(hidden.getByRole('button', { name: 'Show Coffee' })).toBeVisible();
-				const overspentButton = needsYou.getByRole('button', {
+				const overspentButton = toReview.getByRole('button', {
 					name: /^\d+ Categories overspent$/
 				});
 				const overspentCount = Number.parseInt((await overspentButton.textContent()) ?? '', 10);
@@ -847,23 +844,23 @@ export const budget = {
 						'at 320 px the bank alerts leave four Categories above the tabs, and a touch opens a hidden deficit',
 						async () => {
 							await openBudget(page);
-							const phoneOverspent = needsYou.getByRole('button', { name: /^\d+ overspent$/ });
+							const phoneOverspent = toReview.getByRole('button', { name: /^\d+ overspent$/ });
 							await expect(phoneOverspent).toBeVisible();
 							await expect(
-								needsYou.getByRole('link', { name: /^\d+ Uncategorized$/ })
+								toReview.getByRole('link', { name: /^\d+ Uncategorized$/ })
 							).toBeVisible();
-							await expect(needsYou.getByRole('link', { name: /^\d+ Unapproved$/ })).toBeVisible();
-							await expect(needsYou.getByRole('link', { name: /^Bank:/ })).toBeVisible();
+							await expect(toReview.getByRole('link', { name: /^\d+ Unapproved$/ })).toBeVisible();
+							await expect(toReview.getByRole('link', { name: /^Bank:/ })).toBeVisible();
 							await expect(
-								needsYou.getByRole('link', { name: /^\d+ bank changes$/ })
+								toReview.getByRole('link', { name: /^\d+ bank changes$/ })
 							).toBeVisible();
 							await expectFourCategoriesAboveTabs(page);
 							expect(
 								Number.parseInt((await phoneOverspent.textContent()) ?? '', 10)
 							).toBeGreaterThanOrEqual(2);
-							for (const action of await needsYou
+							for (const action of await toReview
 								.getByRole('link')
-								.or(needsYou.getByRole('button'))
+								.or(toReview.getByRole('button'))
 								.all()) {
 								await expect(action).toBeInViewport({ ratio: 1 });
 								expect((await action.boundingBox())?.height).toBeGreaterThanOrEqual(44);
@@ -1002,13 +999,13 @@ export const budget = {
 						name: 'Assigned for Groceries',
 						exact: true
 					});
-					const heading = (month: string) =>
+					const shownMonth = (month: string) =>
 						page.getByText(`${month} ${String(nextYear)}`, {
 							exact: true
 						});
 					const sync = await pausableSync(page);
 					await reloadOnceSaved(page);
-					await expect(heading('August')).toBeVisible();
+					await expect(shownMonth('August')).toBeVisible();
 					const august = cents(await groceries.inputValue());
 					await picker.click();
 					await expect(
@@ -1017,7 +1014,7 @@ export const budget = {
 					sync.pause();
 					await page.keyboard.press('ArrowRight');
 					await page.keyboard.press('Enter');
-					await expect(heading('September')).toBeVisible();
+					await expect(shownMonth('September')).toBeVisible();
 					await groceries.focus();
 					await expect(groceries).not.toBeFocused();
 					const clicked = groceries.click();
@@ -1033,15 +1030,15 @@ export const budget = {
 					await sections.getByRole('link', { name: /^Transactions/ }).click();
 					await expect(page.getByRole('heading', { level: 1, name: 'Transactions' })).toBeVisible();
 					await page.goBack();
-					await expect(heading('September')).toBeVisible();
+					await expect(shownMonth('September')).toBeVisible();
 					await expect(groceries).toHaveValue(typed(september));
 
 					await page.goForward();
 					await expect(page.getByRole('heading', { level: 1, name: 'Transactions' })).toBeVisible();
 					await page.goBack();
-					await expect(heading('September')).toBeVisible();
+					await expect(shownMonth('September')).toBeVisible();
 					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
-					await expect(heading('August')).toBeVisible();
+					await expect(shownMonth('August')).toBeVisible();
 					await expect(groceries).toHaveValue(typed(august));
 				}
 			);
@@ -1341,7 +1338,7 @@ export const budget = {
 
 			await step('the overspent item opens its Category and expands the group', async () => {
 				await page
-					.getByRole('region', { name: 'Needs you', exact: true })
+					.getByRole('region', { name: 'To review', exact: true })
 					.getByRole('button', { name: /overspent$/ })
 					.click();
 				const dialog = page.getByRole('dialog');
@@ -1381,7 +1378,7 @@ export const budget = {
 				async () => {
 					await page.locator('[data-fix-rta-action]').click();
 					await page
-						.getByRole('button', { name: 'Cover from funded categories', exact: true })
+						.getByRole('button', { name: 'Cover from funded Categories', exact: true })
 						.click();
 					await plan.held;
 					await expect.poll(readyToAssign).toBe(0);
@@ -1496,7 +1493,7 @@ export const budget = {
 					await expect(resetItem).toBeVisible();
 					await expect(resetItem).toContainText(`+${formatCents(before.selectedAssignedTotal)}`);
 					await resetItem.click();
-					const confirmDialog = page.getByRole('dialog', { name: 'Reset assigned to $0?' });
+					const confirmDialog = page.getByRole('dialog', { name: 'Reset assigned to $0' });
 					await expect(confirmDialog).toBeVisible();
 					await expect(confirmDialog).toContainText(formatCents(expectedReadyAfter));
 					await confirmDialog.getByRole('button', { name: 'Apply', exact: true }).click();

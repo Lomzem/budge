@@ -91,8 +91,7 @@ export function keptCategoriesNote(rows: readonly Categorizable[]): string {
 		...(splits === 0 ? [] : [counted(splits, 'Split')])
 	];
 	if (named.length === 0) return '';
-	const total = transfers + splits;
-	return `${named.join(' and ')} ${total === 1 ? 'keeps its Category' : 'keep their Categories'}.`;
+	return `Category unchanged: ${named.join(', ')}`;
 }
 
 export function counted(count: number, noun: string): string {

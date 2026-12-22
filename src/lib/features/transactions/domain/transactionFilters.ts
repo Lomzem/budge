@@ -127,7 +127,7 @@ export function registerPage(
 
 export function countedTransactions(count: number, values: TransactionFilterValues) {
 	const noun = count === 1 ? 'Transaction' : 'Transactions';
-	if (values.status === BANK_CHANGES) return `${String(count)} ${noun} the bank changed`;
+	if (values.status === BANK_CHANGES) return `${String(count)} ${noun} with bank changes`;
 	const narrowedFurther =
 		values.search.trim() !== '' ||
 		values.accountId !== '' ||

@@ -28,6 +28,7 @@
 	import { formatBankChangeCount } from '$lib/features/transactions/domain/bankChanges';
 	import { firstVisible, mainRegion, type FocusDestination } from '$lib/shared/focusReturn';
 	import { keepInUrl } from '$lib/shared/keepInUrl';
+	import ReloadButton from '$lib/shared/reload-button.svelte';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 
 	import AutoAssignMenu from './auto-assign-menu.svelte';
@@ -263,8 +264,8 @@
 		}
 		if (bank.needingYou > 0) {
 			list.push({
-				text: `Bank: ${String(bank.needingYou)} ${bank.needingYou === 1 ? 'thing needs' : 'things need'} you`,
-				short: `Bank: ${String(bank.needingYou)} to do`,
+				text: `Bank: ${String(bank.needingYou)} to review`,
+				short: `Bank: ${String(bank.needingYou)}`,
 				link: { path: '/bank', query: '' },
 				tone: bank.broken ? 'bad' : 'warn'
 			});
@@ -461,9 +462,10 @@
 </svelte:head>
 
 {#if budget.error}
-	<p role="alert" class="text-destructive">
-		Budge couldn't load the budget. Try reloading the page.
-	</p>
+	<div class="flex flex-wrap items-center gap-4">
+		<p role="alert" class="text-destructive">Budget: Unavailable</p>
+		<ReloadButton />
+	</div>
 {:else if !ready || view === undefined}
 	<p role="status" class="text-muted-foreground">Loading…</p>
 {:else}
@@ -488,12 +490,12 @@
 					>
 						<ChevronLeftIcon />
 					</Button>
-					<h2
+					<div
 						aria-live="polite"
 						class="min-w-0 text-center text-base font-semibold whitespace-nowrap sm:min-w-40 sm:text-lg"
 					>
 						<MonthPicker />
-					</h2>
+					</div>
 					<Button
 						variant="ghost"
 						size="icon"
@@ -570,7 +572,7 @@
 
 		{#if needs.length > 0}
 			<section
-				aria-label="Needs you"
+				aria-label="To review"
 				class={!selected ? 'max-w-5xl' : undefined}
 				inert={budget.stale}
 			>

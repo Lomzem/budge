@@ -68,7 +68,7 @@
 	function commit(): boolean {
 		const next = draft.trim();
 		if (next === '') {
-			error = 'Enter a name.';
+			error = 'Name: Required';
 			return false;
 		}
 		open.abort();

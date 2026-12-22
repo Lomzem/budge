@@ -9,10 +9,10 @@
 	import { SignOutButton } from '$lib/features/auth';
 	import { BankConnections, setBankConnections } from '$lib/features/bank';
 	import { BudgetMonth, setBudgetMonth } from '$lib/features/budget';
-	import { Button } from '$lib/components/ui/button';
 	import { readCallError } from '$lib/shared/attempt';
 	import { isIsoMonth } from '$lib/shared/domain/date';
 	import { errorLabel } from '$lib/shared/errorLabel';
+	import ReloadButton from '$lib/shared/reload-button.svelte';
 
 	import ShellFrame from './shell-frame.svelte';
 	import ShellNotice from './shell-notice.svelte';
@@ -70,14 +70,7 @@
 		{#if refusal?.reason === 'forbidden'}
 			<SignOutButton />
 		{:else}
-			<Button
-				variant="outline"
-				onclick={() => {
-					location.reload();
-				}}
-			>
-				Reload
-			</Button>
+			<ReloadButton />
 		{/if}
 	</ShellNotice>
 {:else}

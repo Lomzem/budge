@@ -391,7 +391,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 
 		expect(await budget.undo()).toBe(false);
 		expect(budget.applyingPlan).toBe(false);
-		expect(budget.actionError).toBe('Budget changed elsewhere. Undo cleared.');
+		expect(budget.actionError).toBe('Budget: Changed elsewhere, undo cleared');
 		expect(budget.canUndo).toBe(false);
 		expect(budget.canRedo).toBe(false);
 
@@ -410,7 +410,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		const callsBeforePrecheck = harness.calls.length;
 		expect(await budget.undo()).toBe(false);
 		expect(harness.calls).toHaveLength(callsBeforePrecheck);
-		expect(budget.actionError).toBe('Budget changed elsewhere. Undo cleared.');
+		expect(budget.actionError).toBe('Budget: Changed elsewhere, undo cleared');
 		expect(budget.canUndo).toBe(false);
 	});
 

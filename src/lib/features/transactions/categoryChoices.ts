@@ -6,7 +6,7 @@ import { optionOf, unlisted, type AccountChoice } from './transactionDraft';
 
 type CategoryList = FunctionReturnType<typeof api.categories.functions.list>;
 
-export const TRANSFER_GROUP = 'Transfer to or from';
+export const TRANSFER_GROUP = 'Transfer';
 
 export function categoryChoices(
 	list: CategoryList | undefined,
@@ -46,8 +46,10 @@ export function rememberCopy(
 	choices: Choices,
 	payee: string,
 	remembered: string | null | undefined
-): { readonly label: string; readonly hint: string } {
-	const label = `Remember for ${payee}’s later imports`;
-	if (remembered == null) return { label, hint: '' };
-	return { label, hint: `Remembered now: ${labelOf(choices, remembered) ?? 'another Category'}.` };
+): { readonly label: string; readonly current: string | undefined } {
+	return {
+		label: `Remember for ${payee}’s later imports`,
+		current:
+			remembered == null ? undefined : (labelOf(choices, remembered) ?? 'Category unavailable')
+	};
 }

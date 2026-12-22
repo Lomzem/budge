@@ -119,7 +119,7 @@
 	<Dialog.Content returnFocus={{ fallback: returnFocusFallback }}>
 		{#if pending}
 			<Dialog.Header>
-				<Dialog.Title>{pending.label}?</Dialog.Title>
+				<Dialog.Title>{pending.label}</Dialog.Title>
 			</Dialog.Header>
 			<dl class="flex flex-col gap-2 text-sm tabular-nums">
 				<div class="flex justify-between gap-4">

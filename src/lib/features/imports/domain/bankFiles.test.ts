@@ -146,62 +146,63 @@ describe('decoding a bank file', () => {
 		[
 			'an unknown layout, naming the columns it found',
 			'Date,Thing\n08/14/2026,1\n',
-			'not a Capital One or Discover CSV, or a QFX file. Its columns are “Date”, “Thing”.'
+			'Columns: Date, Thing → Supported: Capital One CSV, Discover CSV, QFX'
 		],
 		[
 			'an unknown layout with many columns, naming six and counting the rest',
 			'A,B,C,D,E,F,G,H\n1,2,3,4,5,6,7,8\n',
-			'Its columns are “A”, “B”, “C”, “D”, “E”, “F” and 2 more. Download'
+			'Columns: A, B, C, D, E, F, 2 more → Supported'
 		],
 		[
 			'a date that does not exist',
 			'Trans. Date,Post Date,Description,Amount,Category\n02/30/2026,03/01/2026,SAMPLE,1.00,X\n',
-			'Row 2'
+			'Row 2, Trans. Date: Invalid date: 02/30/2026'
 		],
 		[
 			'an amount with fractions of a cent',
 			'Trans. Date,Post Date,Description,Amount,Category\n08/14/2026,08/14/2026,SAMPLE,1.005,X\n',
-			'Row 2'
+			'Row 2, Amount: Invalid amount: 1.005'
 		],
 		[
-			'an empty file',
-			'',
-			'not a Capital One or Discover CSV, or a QFX file. It has no column names.'
+			'a row that ends before its Amount',
+			'Trans. Date,Post Date,Description,Amount,Category\n08/14/2026,08/14/2026,SAMPLE\n',
+			'Row 2, Amount: Missing'
 		],
+		['an empty file', '', 'Columns: None → Supported: Capital One CSV, Discover CSV, QFX'],
 		[
 			'a quote that never closes',
 			'Trans. Date,Post Date,Description,Amount,Category\n08/14/2026,08/15/2026,SAMPLE TACO STAND,18.25,"Restaurants\n08/18/2026,08/18/2026,SAMPLE PAYMENT,-200.00,Payments\n',
-			'Row 2 opens a quote'
+			'Row 2: Unclosed quote'
 		],
 		[
 			'text after a closing quote',
 			'Trans. Date,Post Date,Description,Amount,Category\n08/14/2026,08/15/2026,"SAMPLE TACO"STAND,18.25,Restaurants\n',
-			'Row 2 has text after a closing quote'
+			'Row 2: Text after closing quote'
 		],
 		[
 			'a header that names a column twice',
 			'Trans. Date,Post Date,Description,Amount, Amount\n08/14/2026,08/15/2026,SAMPLE TACO STAND,18.25,99.00\n',
-			'“Amount” more than once'
+			'Duplicate column: Amount'
 		],
 		[
 			'a row with more cells than the header has columns',
 			'Trans. Date,Post Date,Description,Amount,Category\n08/14/2026,08/15/2026,SAMPLE TACO STAND,18.25,Gas, Auto\n',
-			'Row 2 has 6 cells'
+			'Row 2: 6 columns (expected 5)'
 		],
 		[
 			'a QFX cut off inside a Transaction',
 			fixture('capital-one-checking.qfx').split('<FITID>DEMO-0002')[0] ?? '',
-			'Transaction 2 never closes'
+			'Transaction 2: Unclosed'
 		],
 		[
 			'a QFX Transaction left open at the end of its list',
 			fixture('capital-one-card.qfx').replace('</STMTTRN>', ''),
-			'Transaction 1 never closes'
+			'Transaction 1: Unclosed'
 		],
 		[
 			'a QFX Transaction left open before the next one',
 			fixture('capital-one-checking.qfx').replace('&amp; CO\r\n</STMTTRN>', '&amp; CO\r\n'),
-			'Transaction 2 never closes'
+			'Transaction 2: Unclosed'
 		]
 	] as const)('refuses %s', ([, text, message]) =>
 		Effect.gen(function* () {

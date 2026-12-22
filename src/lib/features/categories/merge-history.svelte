@@ -2,20 +2,35 @@
 	import type { FunctionReturnType } from 'convex/server';
 
 	import type { api } from '$convex/_generated/api';
+	import Facts from '$lib/shared/facts.svelte';
 
-	let { preview }: { preview: FunctionReturnType<typeof api.categories.functions.mergePreview> } =
-		$props();
+	type Preview = FunctionReturnType<typeof api.categories.functions.mergePreview>;
 
-	const rows = $derived([
-		{ label: 'Transactions', count: preview.transactions },
-		{ label: 'Split lines', count: preview.splitLines },
-		{ label: 'Months with assignments', count: preview.assignedMonths }
-	]);
+	let {
+		preview,
+		source,
+		destination
+	}: { preview: Preview; source: string; destination: string | undefined } = $props();
+
+	function amount(count: Preview['transactions']) {
+		return typeof count === 'number' ? String(count) : `${String(count.moreThan)}+`;
+	}
+
+	function months(count: Preview['assignedMonths']) {
+		return `${amount(count)} ${count === 1 ? 'month' : 'months'}`;
+	}
 </script>
 
-<dl aria-label="All history to merge" class="grid grid-cols-3 gap-x-3 gap-y-1 tabular-nums">
-	{#each rows as { label, count } (label)}
-		<dt class="col-span-2">{label}</dt>
-		<dd class="text-right">{typeof count === 'number' ? count : `${String(count.moreThan)}+`}</dd>
-	{/each}
-</dl>
+<Facts
+	label="Merge preview"
+	facts={[
+		{ label: 'History', value: `${source} → ${destination ?? '…'}` },
+		{ label: 'Transactions', value: amount(preview.transactions) },
+		{ label: 'Split lines', value: amount(preview.splitLines) },
+		{ label: 'Assignments', value: months(preview.assignedMonths) },
+		...(preview.removesTarget
+			? [{ label: 'Target', value: 'Removed', tone: 'destructive' as const }]
+			: []),
+		{ label: source, value: 'Deleted permanently', tone: 'destructive' }
+	]}
+/>

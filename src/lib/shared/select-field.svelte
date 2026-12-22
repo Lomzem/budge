@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as Select from '$lib/components/ui/select';
 
-	import type { Choices } from './choices';
+	import { separated, type Choice, type Choices } from './choices';
 
 	let {
 		value = $bindable(''),
@@ -34,6 +34,19 @@
 	const unkey = (picked: string) => picked.slice('choice:'.length);
 </script>
 
+{#snippet item(choice: Choice, group?: string)}
+	<Select.Item value={key(choice.value)} label={choice.label} disabled={choice.disabled ?? false}>
+		<span class="flex items-baseline justify-between gap-3">
+			<span class="min-w-0 break-words">{choice.label}</span>
+			{#if group !== undefined}
+				<span aria-hidden="true" class="max-w-2/5 shrink-0 truncate text-xs text-muted-foreground">
+					{group}
+				</span>
+			{/if}
+		</span>
+	</Select.Item>
+{/snippet}
+
 <Select.Root
 	type="single"
 	bind:value={
@@ -61,23 +74,17 @@
 	</Select.Trigger>
 	<Select.Content>
 		{#each choices as entry, index (index)}
+			{#if separated(choices, index)}
+				<Select.Separator decorative />
+			{/if}
 			{#if 'group' in entry}
-				<Select.Group>
-					<Select.GroupHeading>{entry.group}</Select.GroupHeading>
+				<Select.Group aria-label={entry.group}>
 					{#each entry.choices as choice (choice.value)}
-						<Select.Item
-							value={key(choice.value)}
-							label={choice.label}
-							disabled={choice.disabled ?? false}
-						/>
+						{@render item(choice, entry.group)}
 					{/each}
 				</Select.Group>
 			{:else}
-				<Select.Item
-					value={key(entry.value)}
-					label={entry.label}
-					disabled={entry.disabled ?? false}
-				/>
+				{@render item(entry)}
 			{/if}
 		{/each}
 	</Select.Content>

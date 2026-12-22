@@ -104,7 +104,7 @@
 		if (ok) {
 			if (remaining <= 0) open = false;
 		} else {
-			error = budget.actionError || "Couldn't recover Ready to Assign.";
+			error = budget.actionError || 'Recovery failed';
 		}
 	}
 
@@ -129,7 +129,7 @@
 			if (remaining <= 0) open = false;
 			else void restorePopoverFocus(donorIndex);
 		} else {
-			error = budget.actionError || "Couldn't move money.";
+			error = budget.actionError || 'Move failed';
 		}
 	}
 
@@ -146,7 +146,7 @@
 		if (ok) {
 			if (resetPlan.nextReadyToAssign >= 0) open = false;
 		} else {
-			error = budget.actionError || "Couldn't reset assigned amounts.";
+			error = budget.actionError || 'Reset failed';
 		}
 	}
 </script>
@@ -167,7 +167,7 @@
 				class="min-h-8 rounded-sm text-left underline underline-offset-4 disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11"
 			>
 				<span class="sm:hidden">Fix {formatCents(-deficit)}</span><span class="hidden sm:inline">
-					Fix: assigned {formatCents(deficit)} more than you have
+					Fix: overassigned {formatCents(deficit)}
 				</span>
 			</button>
 		{/snippet}
@@ -193,10 +193,10 @@
 						disabled={disabled || recovery.exceedsLimit || budget.applyingPlan}
 						onclick={() => void coverFromFunded()}
 					>
-						Cover from funded categories
+						Cover from funded Categories
 					</Button>
 					{#if recovery.exceedsLimit}
-						<p class="text-xs text-muted-foreground">Over {MAX_PLAN_CHANGES} categories</p>
+						<p class="text-xs text-muted-foreground">Limit: {MAX_PLAN_CHANGES} Categories</p>
 					{:else}
 						<ul class="flex flex-col gap-0.5 text-xs text-muted-foreground tabular-nums">
 							{#each previewChanges as change (change.categoryId)}
@@ -247,7 +247,7 @@
 					</div>
 					{#if recovery.donors.length > 4}
 						<p class="pt-1 text-xs text-muted-foreground">
-							{recovery.donors.length} funded categories
+							{recovery.donors.length} funded Categories
 						</p>
 					{/if}
 				</div>
@@ -288,7 +288,7 @@
 						Reset assigned to $0
 					</Button>
 					{#if resetPlan.exceedsLimit}
-						<p class="text-xs text-muted-foreground">Over {MAX_PLAN_CHANGES} categories</p>
+						<p class="text-xs text-muted-foreground">Limit: {MAX_PLAN_CHANGES} Categories</p>
 					{/if}
 				</div>
 			{/if}

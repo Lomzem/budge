@@ -15,6 +15,7 @@ import { errorLabel, thrownErrorLabel } from '$lib/shared/errorLabel';
 import { categoryChoices, labelOf, rememberCopy, transferChoices } from './categoryChoices';
 import { SPLIT_LINE_LIMIT } from './domain/limits';
 import type { Row } from './registerRows.svelte';
+import { replacementChanges, type TransactionChange } from './transactionChanges';
 import {
 	addLine,
 	choose,
@@ -53,9 +54,7 @@ export type FocusTarget = Field | { readonly kind: 'payee' };
 export type Confirmation =
 	| {
 			readonly kind: 'replaceTransfer';
-			readonly action: string;
-			readonly accountName: string;
-			readonly balanceChange: number;
+			readonly changes: readonly TransactionChange[];
 	  }
 	| { readonly kind: 'removeSplit'; readonly lineCount: number }
 	| { readonly kind: 'delete' | 'unlock' | 'discard' }
@@ -420,7 +419,16 @@ export class TransactionEditor {
 		if (filledFrom === null) return this.#saveFields(then, fields);
 		const { edit, other } = transactionEdit(filledFrom, fields);
 		if (other) {
-			this.#askToReplace(edit, { kind: 'replaceTransfer', ...other });
+			const kept = {
+				accountName: this.accountName,
+				amount: fields.amount,
+				balanceChange: transferBalanceChange(filledFrom, fields, fields.accountId)
+			};
+			const movesTo = this.#accounts.all.find((a) => a._id === fields.transferAccountId)?.name;
+			this.#askToReplace(edit, {
+				kind: 'replaceTransfer',
+				changes: replacementChanges(kept, other, movesTo)
+			});
 			return undefined;
 		}
 		if (edit.expectedSplit && !fields.splits) {
@@ -516,7 +524,7 @@ export class TransactionEditor {
 		return this.#write({
 			work: () => this.#resolveBankChange({ importId, keep }),
 			operation: 'Bank change',
-			done: keep === 'bank' ? "Took the bank's version" : 'Kept your version'
+			done: keep === 'bank' ? 'Transaction → Bank version' : 'Transaction → Unchanged'
 		});
 	}
 

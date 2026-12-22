@@ -13,8 +13,6 @@
 
 	import LaterCutoverDialog from './later-cutover-dialog.svelte';
 
-	let { headingLevel = 2 }: { headingLevel?: 2 | 3 } = $props();
-
 	const id = $props.id();
 	const { settings } = getShellQueries();
 	const setCutoverDate = useMutation(api.cutover.functions.setCutoverDate);
@@ -66,12 +64,8 @@
 	}
 </script>
 
-<section aria-labelledby="{id}-heading" class="flex flex-col gap-3">
-	{#if headingLevel === 3}
-		<h3 id="{id}-heading" class="font-bold">Cutover date</h3>
-	{:else}
-		<h2 id="{id}-heading" class="text-lg font-bold">Cutover date</h2>
-	{/if}
+<fieldset class="min-w-0">
+	<legend class="mb-3 text-lg font-bold">Cutover date</legend>
 	{#if changing || saving || cutoverDate === null}
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<form
@@ -119,10 +113,10 @@
 			<Button variant="outline" bind:ref={changeButton} onclick={startChange}>Change</Button>
 		</div>
 	{/if}
-	<p id="{id}-error" role="alert" class={['text-sm text-destructive', error === '' && '-mt-3']}>
+	<p id="{id}-error" role="alert" class="mt-3 text-sm text-destructive empty:hidden">
 		{error}
 	</p>
-</section>
+</fieldset>
 
 <LaterCutoverDialog
 	bind:this={preview}

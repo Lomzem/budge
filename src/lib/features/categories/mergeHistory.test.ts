@@ -3,9 +3,11 @@ import { expect, test } from 'vitest';
 
 import MergeHistory from './merge-history.svelte';
 
-test('the merge preview marks only counts over 250 and confirms all history moves', () => {
+function rowsOf(destination: string | undefined) {
 	const { body } = render(MergeHistory, {
 		props: {
+			source: 'Coffee',
+			destination,
 			preview: {
 				transactions: { moreThan: 250 },
 				splitLines: 250,
@@ -14,10 +16,18 @@ test('the merge preview marks only counts over 250 and confirms all history move
 			}
 		}
 	});
-	const text = body
+	return body
 		.replaceAll(/<[^>]*>/g, ' ')
 		.replaceAll(/\s+/g, ' ')
 		.trim();
-	expect(body).toContain('aria-label="All history to merge"');
-	expect(text).toBe('Transactions 250+ Split lines 250 Months with assignments 3');
+}
+
+test('the merge preview marks only counts over 250 and names what the merge removes', () => {
+	expect(rowsOf('Groceries')).toBe(
+		'History Coffee → Groceries Transactions 250+ Split lines 250 Assignments 3 months Target Removed Coffee Deleted permanently'
+	);
+});
+
+test('the merge preview leaves its destination open until one is picked', () => {
+	expect(rowsOf(undefined)).toMatch(/^History Coffee → … Transactions/);
 });

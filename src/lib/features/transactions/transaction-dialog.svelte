@@ -13,11 +13,16 @@
 	import CategoryPicker from '$lib/shared/category-picker.svelte';
 	import { formatDate } from '$lib/shared/domain/date';
 	import { formatCents } from '$lib/shared/domain/money';
+	import type { Fact } from '$lib/shared/facts';
+	import Facts from '$lib/shared/facts.svelte';
 	import type { FocusReturn } from '$lib/shared/focusReturn';
 	import OptInChoice from '$lib/shared/opt-in-choice.svelte';
 	import SelectField from '$lib/shared/select-field.svelte';
 	import SignedInput from '$lib/shared/signed-input.svelte';
 
+	import type { Row } from './registerRows.svelte';
+	import TransactionChanges from './transaction-changes.svelte';
+	import { deletionChanges, signedCents } from './transactionChanges';
 	import { NEW_SIDE } from './transactionDraft';
 	import type {
 		Confirmation,
@@ -34,6 +39,7 @@
 	const split = $derived(editor.split);
 	const transfer = $derived(editor.transfer);
 	const locked = $derived(editor.locked);
+	const deletionTitle = $derived(transaction?.transfer ? 'Delete Transfer' : 'Delete Transaction');
 	const saving = $derived(editor.saving);
 	const startingBalance = $derived(editor.startingBalance);
 	const invalidId = $derived(editor.invalidField && idOf(editor.invalidField));
@@ -45,8 +51,23 @@
 		fallback: () => returnFocus.fallback()
 	};
 
-	function balanceChange(amount: number) {
-		return `${amount > 0 ? '+' : ''}${formatCents(amount)}`;
+	function versions(current: string, bank: string) {
+		return current === bank ? bank : `${current} → ${bank}`;
+	}
+
+	function bankFacts(current: Row, bankRow: Row['bankRows'][number]): Fact[] {
+		const text = { label: 'Bank Text', value: bankRow.bankText };
+		if (bankRow.state === 'removed')
+			return [{ label: 'Bank status', value: 'Removed', tone: 'warning' }, text];
+		return [
+			{ label: 'Bank status', value: 'Changed', tone: 'warning' },
+			{
+				label: 'Amount',
+				value: versions(formatCents(current.amount), formatCents(bankRow.amount))
+			},
+			{ label: 'Date', value: versions(formatDate(current.date), formatDate(bankRow.date)) },
+			text
+		];
 	}
 
 	function idOf(field: FocusTarget) {
@@ -124,14 +145,14 @@
 				}
 			}
 			label={offer.label}
-			hint={offer.hint}
+			current={offer.current}
 		/>
 	{/if}
 {/snippet}
 
 {#snippet splitLines()}
 	<fieldset class="flex flex-col gap-3 rounded-lg border border-border p-3">
-		<legend class="px-1 text-sm font-medium">Split lines (− reverses Direction)</legend>
+		<legend class="px-1 text-sm font-medium">Split lines</legend>
 		<ol class="flex flex-col gap-3">
 			{#each editor.lines as line, index (line.key)}
 				{@const number = index + 1}
@@ -262,13 +283,6 @@
 	</fieldset>
 {/snippet}
 
-{#snippet currentVersion(row: { readonly amount: number; readonly date: string })}
-	<p>
-		You have <strong class="tabular-nums">{formatCents(row.amount)}</strong>
-		on {formatDate(row.date)}.
-	</p>
-{/snippet}
-
 {#snippet transactionForm()}
 	<form class="flex flex-col gap-3 sm:gap-4" novalidate onsubmit={submit}>
 		<fieldset class="contents" disabled={saving}>
@@ -277,30 +291,12 @@
 				<section
 					bind:this={bankChange}
 					tabindex="-1"
-					aria-labelledby="transaction-bank-change"
+					aria-label="Bank change"
 					class="flex flex-col gap-3 rounded-lg bg-warning-tint p-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
 				>
-					<h3 id="transaction-bank-change" class="font-medium text-warning">
-						{flagged.every((row) => row.state === 'removed')
-							? 'Your bank removed this Transaction'
-							: 'Your bank changed this Transaction'}
-					</h3>
 					{#each flagged as bankRow (bankRow._id)}
 						<div class="flex flex-col gap-2">
-							{#if bankRow.state === 'changed'}
-								<div class="flex flex-col gap-0.5">
-									<p>
-										The bank now says <strong class="tabular-nums">
-											{formatCents(bankRow.amount)}
-										</strong>
-										on {formatDate(bankRow.date)}.
-									</p>
-									{@render currentVersion(yours)}
-								</div>
-							{:else if flagged.length > 1}
-								<p>The bank removed it.</p>
-							{/if}
-							<p class="text-muted-foreground">Bank Text: {bankRow.bankText}</p>
+							<Facts facts={bankFacts(yours, bankRow)} />
 							<div class="flex flex-wrap gap-2">
 								<Button
 									type="button"
@@ -312,7 +308,7 @@
 										else editor.ask({ kind: 'removeWithBank', importId: bankRow._id });
 									}}
 								>
-									{bankRow.state === 'changed' ? "Use the bank's version" : 'Delete it'}
+									{bankRow.state === 'changed' ? 'Use bank version' : 'Delete it'}
 								</Button>
 								<Button
 									type="button"
@@ -483,9 +479,7 @@
 							}
 						}
 						{...marked('transaction-category')}
-						placeholder={editor.selection.kind === 'recalling'
-							? 'Looking up the remembered Category…'
-							: 'Pick a Category'}
+						placeholder={editor.selection.kind === 'recalling' ? 'Loading…' : 'Pick a Category'}
 						choices={editor.choices}
 					/>
 					{#if !startingBalance && editor.selection.kind !== 'split'}
@@ -503,17 +497,26 @@
 				{/if}
 				{#if editor.transferSummary}
 					{@const summary = editor.transferSummary}
-					<p class="text-sm tabular-nums">
-						{summary.accountName}, {balanceChange(summary.amount)} on {formatDate(summary.date)}
-						{#if summary.balanceChange !== summary.amount}
-							<span class="block">
-								{summary.accountName} balance change: {balanceChange(summary.balanceChange)}
-							</span>
-						{/if}
-						{#if summary.replacesImport}
-							<span class="block">Replaces the import's date and memo</span>
-						{/if}
-					</p>
+					<Facts
+						label="Other side"
+						facts={[
+							{
+								label: `${summary.accountName ?? 'Account'}, ${formatDate(summary.date)}`,
+								value: signedCents(summary.amount)
+							},
+							...(summary.balanceChange === summary.amount
+								? []
+								: [
+										{
+											label: `${summary.accountName ?? 'Account'} balance`,
+											value: signedCents(summary.balanceChange)
+										}
+									]),
+							...(summary.replacesImport
+								? [{ label: 'Import date and memo', value: 'Replaced' }]
+								: [])
+						]}
+					/>
 				{/if}
 			</div>
 			{#if transfer.kind === 'failed'}
@@ -526,11 +529,11 @@
 					</Button>
 				</div>
 			{:else if transfer.kind === 'loading'}
-				<p role="status" class="text-sm text-muted-foreground">Checking for matching imports…</p>
+				<p role="status" class="text-sm text-muted-foreground">Matching…</p>
 			{:else if transfer.kind === 'loaded'}
 				<fieldset>
 					<legend class="mb-2 text-sm font-medium">
-						{transfer.link === '' ? 'Choose the other side' : 'Other side'}
+						{transfer.link === '' ? 'Other side: Required' : 'Other side'}
 					</legend>
 					<RadioGroup.Root
 						value={transfer.link}
@@ -594,8 +597,8 @@
 				</div>
 			{/if}
 			{#if transaction && transaction.bankRows.length > 0}
-				<section aria-labelledby="transaction-bank-text" class="flex flex-col gap-2">
-					<h3 id="transaction-bank-text" class="text-sm font-medium">Bank Text</h3>
+				<fieldset class="flex min-w-0 flex-col gap-2">
+					<legend class="mb-2 text-sm font-medium">Bank Text</legend>
 					<ul class="flex flex-col gap-2">
 						{#each transaction.bankRows as bankRow (bankRow._id)}
 							<li class="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -615,9 +618,9 @@
 						{/each}
 					</ul>
 					{#if transaction.moreBankRows}
-						<p class="text-sm text-muted-foreground">Only some Bank Rows are shown.</p>
+						<p class="text-sm text-muted-foreground">More Bank Rows not shown</p>
 					{/if}
-				</section>
+				</fieldset>
 			{/if}
 		</fieldset>
 		<Dialog.Footer error={editor.error} errorId="transaction-error">
@@ -699,9 +702,8 @@
 {#snippet confirmation(
 	kind: Confirmation['kind'],
 	title: string,
-	keep: string,
 	action: string,
-	description: Snippet
+	details?: Snippet
 )}
 	<AlertDialog.Root
 		open={editor.confirmation?.kind === kind}
@@ -712,10 +714,10 @@
 		<AlertDialog.Content returnFocus={confirmFocus}>
 			<AlertDialog.Header>
 				<AlertDialog.Title>{title}</AlertDialog.Title>
-				<AlertDialog.Description>{@render description()}</AlertDialog.Description>
 			</AlertDialog.Header>
+			{@render details?.()}
 			<AlertDialog.Footer>
-				<AlertDialog.Cancel>{keep}</AlertDialog.Cancel>
+				<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
 				<AlertDialog.Action
 					variant={kind === 'unlock' ? 'default' : 'destructive'}
 					disabled={saving}
@@ -730,74 +732,32 @@
 
 {#snippet replacedTransfer()}
 	{#if editor.confirmation?.kind === 'replaceTransfer'}
-		{@const other = editor.confirmation}
-		Saving {other.action} the other side of this Transfer. {other.accountName} balance change: {balanceChange(
-			other.balanceChange
-		)}.
+		<TransactionChanges changes={editor.confirmation.changes} />
 	{/if}
 {/snippet}
 {#snippet removedSplit()}
 	{#if editor.confirmation?.kind === 'removeSplit'}
-		Saving removes all {editor.confirmation.lineCount} split lines and their memos.
+		<Facts
+			facts={[{ label: 'Split lines', value: `${String(editor.confirmation.lineCount)} → 0` }]}
+		/>
 	{/if}
 {/snippet}
 {#snippet deletion()}
 	{#if transaction}
-		{#if transaction.transfer}Both sides will be deleted.{/if}
-		{transaction.accountName} balance change: {balanceChange(-transaction.amount)}.
-		{#if transaction.transfer}
-			{transaction.transfer.accountName} balance change: {balanceChange(transaction.amount)}.
-		{/if}
+		<TransactionChanges changes={deletionChanges(transaction)} />
 	{/if}
-	This can't be undone.
 {/snippet}
 {#snippet bankRemoval()}
-	{#if transaction?.transfer}
-		The bank removed it. This permanently deletes it in {transaction.transfer.accountName} too.
-	{:else}
-		The bank removed it. This permanently deletes it.
-	{/if}
+	<Facts facts={[{ label: 'Bank status', value: 'Removed' }]} />
+	{@render deletion()}
 {/snippet}
 {#snippet unlocking()}
-	Returns to Cleared immediately. Reconcile again to lock it.
-{/snippet}
-{#snippet discarding()}
-	{transaction ? 'Your edits to this Transaction' : 'This new Transaction'} won't be saved.
+	<Facts facts={[{ label: 'Status', value: 'Reconciled → Cleared' }]} />
 {/snippet}
 
-{@render confirmation(
-	'replaceTransfer',
-	'Replace this Transfer?',
-	'Keep editing',
-	editor.submitLabel,
-	replacedTransfer
-)}
-{@render confirmation(
-	'removeSplit',
-	'Remove these split lines?',
-	'Keep editing',
-	editor.submitLabel,
-	removedSplit
-)}
-{@render confirmation(
-	'delete',
-	transaction?.transfer ? 'Delete this Transfer?' : 'Delete this Transaction?',
-	'Keep it',
-	'Delete',
-	deletion
-)}
-{@render confirmation(
-	'removeWithBank',
-	transaction?.transfer ? 'Delete this Transfer too?' : 'Delete this Transaction too?',
-	'Keep it',
-	'Delete',
-	bankRemoval
-)}
-{@render confirmation(
-	'unlock',
-	'Unlock this Transaction?',
-	'Keep it locked',
-	'Unlock now',
-	unlocking
-)}
-{@render confirmation('discard', 'Discard your changes?', 'Keep editing', 'Discard', discarding)}
+{@render confirmation('replaceTransfer', 'Replace Transfer', editor.submitLabel, replacedTransfer)}
+{@render confirmation('removeSplit', 'Remove split lines', editor.submitLabel, removedSplit)}
+{@render confirmation('delete', deletionTitle, 'Delete permanently', deletion)}
+{@render confirmation('removeWithBank', deletionTitle, 'Delete permanently', bankRemoval)}
+{@render confirmation('unlock', 'Unlock Transaction', 'Unlock', unlocking)}
+{@render confirmation('discard', 'Discard changes', 'Discard')}

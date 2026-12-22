@@ -188,7 +188,7 @@ describe('server-rendered pages', () => {
 			expect(response.status).toBe(500);
 			expect(response.headers.get('cache-control')).toBe('private, no-store');
 			expect(await response.text()).toContain('Internal Error');
-			expect(String(logged.mock.calls)).toContain('PUBLIC_CONVEX_URL is not set.');
+			expect(String(logged.mock.calls)).toContain('PUBLIC_CONVEX_URL: Not set');
 			expect(String(logged.mock.calls)).not.toContain('header is already set');
 		});
 	});

@@ -15,11 +15,11 @@ async function filledInFor(page: Page, payee: string) {
 	const dialog = page.getByRole('dialog', { name: 'Add Transaction' });
 	await dialog.getByLabel('Payee').fill(payee);
 	const category = dialog.getByLabel('Category or Transfer');
-	await expect(category).not.toHaveText('Looking up the remembered Category…');
+	await expect(category).not.toHaveText('Loading…');
 	const filled = (await category.innerText()).trim();
 	await page.keyboard.press('Escape');
 	await page
-		.getByRole('alertdialog', { name: 'Discard your changes?' })
+		.getByRole('alertdialog', { name: 'Discard changes' })
 		.getByRole('button', { name: 'Discard' })
 		.click();
 	await expect(dialog).toBeHidden();
@@ -104,7 +104,7 @@ export const payees = {
 			const search = page.getByRole('combobox', { name: 'Search Categories and Transfers' });
 			const remember = (payee: string) =>
 				page.getByRole('checkbox', { name: `Remember for ${payee}’s later imports` });
-			const status = page.getByRole('status').filter({ hasText: /saved/ });
+			const status = page.getByRole('status').filter({ hasText: '→' });
 			let landlordRow = page.locator('[data-category]');
 
 			await step('a one-off Category from a row leaves the remembered Rent alone', async () => {
@@ -117,14 +117,12 @@ export const payees = {
 				landlordRow = page.getByRole('button').and(page.locator(`[data-category="${String(id)}"]`));
 				await landlordRow.click();
 				await expect(remember('Sample Landlord')).toBeChecked();
-				await expect(remember('Sample Landlord')).toHaveAccessibleDescription(
-					'Remembered now: Rent.'
-				);
+				await expect(remember('Sample Landlord')).toHaveAccessibleDescription('Current: Rent');
 				await remember('Sample Landlord').uncheck();
 				await search.fill('groc');
 				await page.keyboard.press('Enter');
 				await expect(landlordRow).toHaveAccessibleName(/^Groceries, /);
-				await expect(status).toHaveText('Groceries saved for Sample Landlord');
+				await expect(status).toHaveText('Sample Landlord → Groceries');
 				expect(await filledInFor(page, 'Sample Landlord')).toBe('Rent');
 			});
 
@@ -147,10 +145,10 @@ export const payees = {
 					await expect(search).toBeFocused();
 					await page.keyboard.press('Enter');
 					await expect(listbox).toBeHidden();
-					await expect(status).toHaveText('Groceries saved and remembered for Sample Landlord');
+					await expect(status).toHaveText('Sample Landlord → Groceries, remembered');
 					await landlordRow.click();
 					await expect(remember('Sample Landlord')).toHaveAccessibleDescription(
-						'Remembered now: Groceries.'
+						'Current: Groceries'
 					);
 					await expect(remember('Sample Landlord')).toBeChecked();
 					await page.keyboard.press('Escape');

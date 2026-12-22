@@ -11,7 +11,6 @@ export const GENERATED_UI_PATHS = [
 	'!src/lib/components/ui/progress/progress.svelte',
 	'!src/lib/components/ui/dialog/dialog-overlay.svelte',
 	'!src/lib/components/ui/dialog/dialog-title.svelte',
-	'!src/lib/components/ui/dialog/dialog-description.svelte',
 	'!src/lib/components/ui/dialog/dialog-footer.svelte',
 	'!src/lib/components/ui/alert-dialog/alert-dialog-overlay.svelte',
 	'!src/lib/components/ui/alert-dialog/alert-dialog-content.svelte',
@@ -31,7 +30,6 @@ export const GENERATED_UI_PATHS = [
 	'!src/lib/components/ui/select/select-trigger.svelte',
 	'!src/lib/components/ui/select/select-content.svelte',
 	'!src/lib/components/ui/select/select-item.svelte',
-	'!src/lib/components/ui/select/select-group-heading.svelte',
 	'!src/lib/components/ui/scroll-area/scroll-area.svelte',
 	'!src/lib/components/ui/scroll-area/scroll-area-scrollbar.svelte',
 	'!src/lib/components/ui/command/command.svelte',
@@ -45,6 +43,7 @@ export const GENERATED_UI_PATHS = [
 
 export const GUARDED_RULES = new Set([
 	'local/no-ui-prose',
+	'local/no-subheadings',
 	'local/no-redundant-title',
 	'local/no-pills',
 	'local/banned-copy',
@@ -120,3 +119,22 @@ export const BANNED_COPY = [
 
 export const EMPTY_STATE =
 	/^(?:It has no Categories|No (?:Accounts|Transactions(?: waiting)?|Categories)(?: yet)?|Nothing matches .+|Feeds no .+ yet)[.!]?$/i;
+
+const PROSE = [
+	{ regex: /[\p{L}\p{N}%)"”’'][.!?]["”’)]?(?=\s|$)/u, why: 'ends a sentence' },
+	{ regex: /\b(?:you|yours?|yourself)\b/iu, why: 'addresses the reader' },
+	{ regex: /\bBudge\b/u, why: 'narrates what the app does' },
+	{ regex: /\btry again\b/iu, why: 'gives an instruction' },
+	{ regex: /\b\p{L}*n['’]t\b/iu, why: 'explains with a contraction' },
+	{ regex: /\bsuch as\b/iu, why: 'explains by example' }
+];
+
+export function proseIn(text: string): string | undefined {
+	const run = text.trim().replace(/\s+/g, ' ');
+	if (run === 'Budge') return undefined;
+	if (EMPTY_STATE.test(run)) return `"${run}" narrates an empty state.`;
+	const found = PROSE.map(({ regex, why }) => ({ match: regex.exec(run)?.[0], why })).find(
+		({ match }) => match !== undefined
+	);
+	return found && `"${run}" ${found.why}.`;
+}

@@ -20,3 +20,8 @@ export function matchingChoices(choices: Choices, search: string): Choices {
 		return kept.length === 0 ? [] : [{ group: entry.group, choices: kept }];
 	});
 }
+
+export function separated(choices: Choices, index: number): boolean {
+	const [before, entry] = [choices[index - 1], choices[index]];
+	return before !== undefined && entry !== undefined && ('group' in before || 'group' in entry);
+}

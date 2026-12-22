@@ -19,6 +19,8 @@
 	import CategoryPicker from '$lib/shared/category-picker.svelte';
 	import { formatDate, localToday } from '$lib/shared/domain/date';
 	import { formatCents } from '$lib/shared/domain/money';
+	import Facts from '$lib/shared/facts.svelte';
+	import ReloadButton from '$lib/shared/reload-button.svelte';
 	import { clickedTheRow } from '$lib/shared/rowClick';
 
 	import { bankChangeLabel } from './domain/bankChanges';
@@ -26,6 +28,7 @@
 	import { payeeOf, RegisterController } from './register.svelte';
 	import type { Row } from './registerRows.svelte';
 	import { counted } from './selection.svelte';
+	import TransactionChanges from './transaction-changes.svelte';
 	import TransactionDialog from './transaction-dialog.svelte';
 	import { savedOptionOf } from './transactionDraft';
 	import TransactionFilters from './transaction-filters.svelte';
@@ -227,7 +230,7 @@
 				{#each row.bankRows as bankRow (bankRow._id)}
 					{#if bankRow.state !== 'linked'}
 						<span class="block text-xs font-normal break-words whitespace-normal text-warning">
-							{bankRow.state === 'removed' ? 'Bank removed this' : bankChangeLabel(row, bankRow)}
+							{bankRow.state === 'removed' ? 'Bank status: Removed' : bankChangeLabel(row, bankRow)}
 						</span>
 					{/if}
 				{/each}
@@ -237,6 +240,9 @@
 							{registerDate(row.date)}
 						</time>
 					{/if}
+					<span class={['hidden shrink-0 @lg:block', looksApproved && '@2xl:hidden']}>
+						{looksApproved ? 'Approved' : 'Unapproved'}
+					</span>
 					{@render rowCategory(row, payee, ['@4xl:hidden', categoryClass])}
 				</span>
 				{#if allAccounts}
@@ -328,6 +334,8 @@
 				>
 					{#if !row.approved}
 						{@render rowApprove(row, payee)}
+					{:else}
+						<span class="text-xs font-normal text-muted-foreground">Approved</span>
 					{/if}
 					<span class="flex h-11 w-12 shrink-0 items-center justify-center @lg:hidden">
 						{@render cleared(row, payee)}
@@ -343,6 +351,8 @@
 		<Table.Cell showFrom="2xl">
 			{#if !row.approved}
 				{@render rowApprove(row, payee)}
+			{:else}
+				<span class="text-muted-foreground">Approved</span>
 			{/if}
 		</Table.Cell>
 	</Table.Row>
@@ -369,24 +379,6 @@
 	</button>
 {/snippet}
 
-{#snippet sectionHeading(label: string)}
-	<Table.Row>
-		<Table.Cell></Table.Cell>
-		{#if !filters.byPayee}
-			<Table.Cell showFrom="2xl"></Table.Cell>
-		{/if}
-		{#if allAccounts}
-			<Table.Cell showFrom="5xl"></Table.Cell>
-		{/if}
-		<Table.Head scope="rowgroup">{label}</Table.Head>
-		<Table.Cell showFrom="4xl"></Table.Cell>
-		<Table.Cell showFrom={memoFrom}></Table.Cell>
-		<Table.Cell></Table.Cell>
-		<Table.Cell showFrom="lg"></Table.Cell>
-		<Table.Cell showFrom="2xl"></Table.Cell>
-	</Table.Row>
-{/snippet}
-
 {#snippet payeeHeading(group: PayeeGroup<Row>, section: string)}
 	{@const ids = group.rows.map((row) => row._id)}
 	{@const chosen = ids.filter((id) => register.isSelected(id)).length}
@@ -410,10 +402,10 @@
 			<Table.Cell showFrom="5xl"></Table.Cell>
 		{/if}
 		<Table.Head scope="rowgroup" variant="group" colspan={2} hideFrom="lg">
-			{@render payeeLabel(group)}
+			{@render payeeLabel(group, shown)}
 		</Table.Head>
 		<Table.Head scope="rowgroup" variant="group" showFrom="lg">
-			{@render payeeLabel(group)}
+			{@render payeeLabel(group, shown)}
 		</Table.Head>
 		<Table.Cell showFrom="4xl"></Table.Cell>
 		<Table.Cell showFrom={memoFrom}></Table.Cell>
@@ -432,9 +424,9 @@
 	</Table.Body>
 {/snippet}
 
-{#snippet payeeLabel(group: PayeeGroup<Row>)}
+{#snippet payeeLabel(group: PayeeGroup<Row>, shown: string)}
 	<span class="font-semibold break-words text-foreground">{group.label}</span>
-	<span class="ms-2 inline-block font-normal whitespace-nowrap">{group.rows.length} shown</span>
+	<span class="ms-2 inline-block font-normal whitespace-nowrap">{shown}</span>
 {/snippet}
 
 {#snippet rowCategory(row: Row, payee: string, className: ClassValue | undefined)}
@@ -562,14 +554,14 @@
 			</Button>
 		{/if}
 	</TransactionFilters>
-	<p
-		role="alert"
+	<div
 		class={register.problem === ''
 			? 'sr-only'
-			: 'fixed inset-x-4 bottom-20 z-50 mx-auto max-w-md rounded-md border border-destructive bg-popover px-4 py-3 text-sm text-destructive shadow-lg lg:bottom-6'}
+			: 'fixed inset-x-4 bottom-20 z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-md border border-destructive bg-popover px-4 py-3 text-sm text-destructive shadow-lg lg:bottom-6'}
 	>
-		{register.problem}
-	</p>
+		<p role="alert">{register.problem}</p>
+		{#if register.needsReload}<ReloadButton />{/if}
+	</div>
 	<p
 		role="status"
 		class={register.receiptShown
@@ -644,7 +636,6 @@
 							choices={register.bulkChoices}
 							optIn={{
 								label: 'Approve them too',
-								hint: '',
 								accepts: () => true
 							}}
 							onValueChange={(option: string, approveToo: boolean) =>
@@ -692,8 +683,12 @@
 				{/if}
 			</div>
 		</div>
-		{#if register.selectionNote !== ''}
-			<p class="mt-1 text-xs text-muted-foreground">{register.selectionNote}</p>
+		{#if register.selectionNotes.length > 0}
+			<ul class="mt-1 flex flex-wrap gap-x-4 text-xs text-muted-foreground">
+				{#each register.selectionNotes as note (note)}
+					<li>{note}</li>
+				{/each}
+			</ul>
 		{/if}
 	</div>
 
@@ -740,17 +735,11 @@
 			</Table.Header>
 			{#each register.sections as section (section.label)}
 				{#if filters.byPayee}
-					{#if section.label !== '' && (!compact.current || section.label === 'Approved')}
-						<Table.Body>{@render sectionHeading(section.label)}</Table.Body>
-					{/if}
 					{#each section.payees as group (group.key)}
 						{@render payeeRows(group, section.label)}
 					{/each}
 				{:else}
 					<Table.Body>
-						{#if section.label !== '' && (!compact.current || section.label === 'Approved')}
-							{@render sectionHeading(section.label)}
-						{/if}
 						{#each section.rows as row (row._id)}
 							{@render transactionRow(row)}
 						{/each}
@@ -781,26 +770,16 @@
 </div>
 
 <AlertDialog.Root
-	open={register.replacement !== null}
+	open={register.replacement !== undefined}
 	onOpenChange={(open) => {
 		if (!open) register.keepTransfer();
 	}}
 >
 	<AlertDialog.Content returnFocus={register.replacementFocus}>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Replace this Transfer?</AlertDialog.Title>
-			<AlertDialog.Description>
-				{#if register.replacement}
-					{@const { row, other } = register.replacement}
-					{row.accountName} keeps {formatCents(row.amount)}.
-					{#if other.action === 'moves'}
-						This moves {formatCents(other.expected.amount)} from {other.accountName}.
-					{:else}
-						This deletes {formatCents(other.expected.amount)} in {other.accountName}.
-					{/if}
-				{/if}
-			</AlertDialog.Description>
+			<AlertDialog.Title>Replace Transfer</AlertDialog.Title>
 		</AlertDialog.Header>
+		<TransactionChanges changes={register.replacement ?? []} />
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Keep Transfer</AlertDialog.Cancel>
 			<AlertDialog.Action
@@ -827,22 +806,16 @@
 	<AlertDialog.Content returnFocus={register.removalFocus}>
 		<AlertDialog.Header>
 			<AlertDialog.Title>
-				{register.removal?.row.transfer
-					? 'Delete this Transfer too?'
-					: 'Delete this Transaction too?'}
+				{register.removal?.row.transfer ? 'Delete Transfer' : 'Delete Transaction'}
 			</AlertDialog.Title>
-			<AlertDialog.Description>
-				{#if register.removal}
-					{@const { row } = register.removal}
-					{#if row.transfer}
-						The bank removed {payeeOf(row)}. This permanently deletes it in {row.transfer
-							.accountName} too.
-					{:else}
-						The bank removed {payeeOf(row)}. This permanently deletes it.
-					{/if}
-				{/if}
-			</AlertDialog.Description>
 		</AlertDialog.Header>
+		<Facts
+			facts={[
+				...(register.removal ? [{ label: 'Payee', value: payeeOf(register.removal.row) }] : []),
+				{ label: 'Bank status', value: 'Removed' }
+			]}
+		/>
+		<TransactionChanges changes={register.removalChanges} />
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel>Keep it</AlertDialog.Cancel>
 			<AlertDialog.Action
@@ -850,7 +823,7 @@
 				disabled={register.resolving}
 				onclick={() => register.confirmRemoval()}
 			>
-				Delete
+				Delete permanently
 			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

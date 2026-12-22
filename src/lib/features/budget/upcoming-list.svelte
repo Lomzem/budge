@@ -56,7 +56,7 @@
 
 {#if upcoming.length > 0}
 	<section aria-label="Upcoming" class="flex flex-col gap-3">
-		<h2 class="font-medium">
+		<div class="font-medium">
 			{#if compact}
 				<button
 					type="button"
@@ -73,7 +73,7 @@
 			{:else}
 				Upcoming
 			{/if}
-		</h2>
+		</div>
 		{#if !compact || expanded}
 			<div id={listId}>
 				<div class="flex items-baseline justify-between gap-3 pb-1 text-xs text-muted-foreground">

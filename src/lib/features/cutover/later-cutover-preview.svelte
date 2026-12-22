@@ -13,6 +13,7 @@
 	import { formatDate, formatMonth } from '$lib/shared/domain/date';
 	import { formatCents } from '$lib/shared/domain/money';
 	import { errorLabel, thrownErrorLabel } from '$lib/shared/errorLabel';
+	import Facts from '$lib/shared/facts.svelte';
 
 	type Preview = FunctionReturnType<typeof api.cutover.functions.previewLaterCutover>;
 	type Folding = Extract<Preview, { kind: 'blocked' | 'ready' }>;
@@ -57,65 +58,90 @@
 	);
 	let unlocked = $state(false);
 
+	const reconciledRows = $derived(
+		shown?.kind === 'ready'
+			? shown.accounts.reduce((sum, account) => sum + reconciledIn(account), 0)
+			: 0
+	);
+
 	function transactions(count: number) {
 		return `${String(count)} ${count === 1 ? 'Transaction' : 'Transactions'}`;
 	}
 
-	function balance(account: Pick<Account, 'kind'>, amount: number) {
+	function balance(account: Pick<Account, 'kind'>, amount: number | null) {
+		if (amount === null) return 'Blocked';
 		if (account.kind !== 'creditCard') return formatCents(amount);
 		return amount <= 0 ? `${formatCents(-amount)} owed` : `${formatCents(amount)} in credit`;
 	}
 
+	function reconciledIn(account: Account) {
+		const startingBalance = account.startingBalance?.cleared === 'reconciled' ? 1 : 0;
+		return (
+			startingBalance + account.transactions.filter((row) => row.cleared === 'reconciled').length
+		);
+	}
+
+	function unclearedDelta(account: Account) {
+		return account.transactions
+			.filter((row) => row.cleared === 'uncleared')
+			.reduce((sum, row) => sum + row.amount, 0);
+	}
+
+	function currentOf(account: Account) {
+		if (account.startingBalance === null) return 'None';
+		const { amount, date } = account.startingBalance;
+		return `${balance(account, amount)}, ${formatDate(date)}`;
+	}
+
 	function describe(row: Row) {
-		if (row.transferAccountName !== null) return `Transfer with ${row.transferAccountName}`;
-		return row.payeeName ?? 'No payee';
+		if (row.transferAccountName !== null) return `Transfer: ${row.transferAccountName}`;
+		return row.payeeName ?? 'No Payee';
 	}
 
 	function detailsOf(row: Row) {
 		const details: string[] = [];
 		if (row.split) details.push('Split');
 		else if (row.categoryName !== null) details.push(row.categoryName);
-		if (row.fromBank) details.push('From the bank');
+		if (row.fromBank) details.push('Bank');
 		if (row.cleared === 'reconciled') details.push('Reconciled');
 		if (row.cleared === 'uncleared') details.push('Uncleared');
 		return details.join(', ');
 	}
 
-	function basisOf(account: Account) {
-		const count = transactions(account.transactions.length);
-		if (account.startingBalance === null) return `${count} dated before ${newDate}.`;
-		const { amount, date } = account.startingBalance;
-		return `Its Starting Balance of ${balance(account, amount)} on ${formatDate(date)}, plus ${count} dated before ${newDate}.`;
+	function reasonOf(item: MustResolve) {
+		if (item.kind === 'startingBalanceLater') return `Starting Balance: ${formatDate(item.date)}`;
+		const what = `${formatCents(item.amount)}, ${formatDate(item.date)}`;
+		if (item.kind === 'bankChange')
+			return `Bank change: ${[item.payeeName, what].filter(Boolean).join(', ')}`;
+		if (item.otherDate === null) return `Transfer side missing: ${what}`;
+		return `Transfer across dates: ${what} → ${item.otherAccountName ?? 'Account'}, ${formatDate(item.otherDate)}`;
 	}
 
-	function mustResolveText(item: MustResolve) {
-		if (item.kind === 'startingBalanceLater') {
-			return `Starting Balance is dated ${formatDate(item.date)}, after ${newDate}. Move the cutover date to ${formatDate(item.date)} or later.`;
-		}
-		const what = `${formatCents(item.amount)} on ${formatDate(item.date)}`;
-		if (item.kind === 'bankChange') {
-			return `${what}${item.payeeName === null ? '' : ` (${item.payeeName})`} has a bank change waiting. Accept it or keep yours.`;
-		}
-		if (item.otherDate === null) {
-			return `${what} is a Transfer whose other side is missing.`;
-		}
-		return `${what} is a Transfer whose other side, in ${item.otherAccountName ?? 'another Account'}, is dated ${formatDate(item.otherDate)}. Both sides must fall on the same side of ${newDate}.`;
-	}
-
-	function cautionText(caution: Caution) {
-		const what = `${transactions(caution.count)} (${formatCents(caution.total)})`;
-		const one = caution.count === 1;
-		if (caution.kind === 'remapped') {
-			return `${caution.accountName}: ${what} came from a bank account that now feeds ${caution.nowAccountName}. ${one ? 'It counts' : 'They count'} in ${caution.accountName}'s Starting Balance, where ${one ? 'it is' : 'they are'} now.`;
-		}
-		if (caution.kind === 'reconciled') {
-			return `${caution.accountName}: ${what} you reconciled ${one ? 'becomes' : 'become'} part of the Starting Balance.`;
-		}
-		return `${caution.accountName}: ${what} that ${one ? "hasn't" : "haven't"} cleared ${one ? 'counts' : 'count'} in the Starting Balance as if ${one ? 'it' : 'they'} had, so the cleared balance changes by ${formatCents(caution.total)}.`;
+	function remappedFacts(cautions: readonly Caution[]) {
+		return cautions
+			.filter((caution) => caution.kind === 'remapped')
+			.map((caution) => ({
+				label: `Bank Account: ${caution.accountName} → ${caution.nowAccountName}`,
+				value: `${transactions(caution.count)} (${formatCents(caution.total)}) folded in ${caution.accountName}`
+			}));
 	}
 
 	function monthsText(months: readonly string[]) {
-		return new Intl.ListFormat('en-US').format(months.map((month) => formatMonth(month)));
+		return new Intl.ListFormat('en-US', { type: 'unit' }).format(
+			months.map((month) => formatMonth(month))
+		);
+	}
+
+	function budgetFacts({
+		month,
+		removedAssignments
+	}: Extract<Preview, { kind: 'ready' }>['budget']) {
+		const { count, total, months } = removedAssignments;
+		if (count === 0) return [{ label: 'Removed assignments', value: formatCents(0) }];
+		return [
+			{ label: 'Removed assignments', value: `${formatCents(total)} (${monthsText(months)})` },
+			{ label: `Carryover into ${formatMonth(month)}`, value: 'None' }
+		];
 	}
 </script>
 
@@ -135,7 +161,7 @@
 					aria-hidden="true"
 					class="size-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
 				/>
-				{transactions(account.transactions.length)} that fold in
+				{account.name}: {transactions(account.transactions.length)}
 			</summary>
 			<ul class="flex flex-col px-3 pb-2">
 				{#each account.transactions as row (row.transactionId)}
@@ -156,151 +182,183 @@
 	{/if}
 {/snippet}
 
+{#snippet accountRow(account: Account)}
+	<Table.Row>
+		<Table.Cell width="fill">
+			<span class="block font-bold break-words whitespace-normal">{account.name}</span>
+			<div class="mt-2 whitespace-normal @2xl:hidden">
+				<Facts
+					facts={[
+						{ label: 'Date', value: newDate },
+						{
+							label: 'Starting Balance',
+							value: `${currentOf(account)} → ${balance(account, account.proposedStartingBalance)}`
+						},
+						{ label: 'Folded', value: String(account.transactions.length) },
+						{ label: 'Uncleared delta', value: formatCents(unclearedDelta(account)) },
+						{ label: 'Reconciled', value: String(reconciledIn(account)) }
+					]}
+				/>
+			</div>
+		</Table.Cell>
+		<Table.Cell showFrom="2xl">{newDate}</Table.Cell>
+		<Table.Cell align="end" numeric showFrom="2xl">
+			{balance(account, account.proposedStartingBalance)}
+			<span class="block text-xs text-muted-foreground">Now {currentOf(account)}</span>
+		</Table.Cell>
+		<Table.Cell align="end" numeric showFrom="2xl">{account.transactions.length}</Table.Cell>
+		<Table.Cell align="end" numeric showFrom="2xl">
+			{formatCents(unclearedDelta(account))}
+		</Table.Cell>
+		<Table.Cell align="end" numeric showFrom="2xl">{reconciledIn(account)}</Table.Cell>
+	</Table.Row>
+{/snippet}
+
+{#snippet blockers(items: readonly MustResolve[])}
+	<section aria-label="Blockers" class="min-w-0 rounded-md border border-destructive/50 p-3">
+		<Table.Root>
+			<Table.Header>
+				<Table.Row>
+					<Table.Head>Account</Table.Head>
+					<Table.Head width="fill">Reason</Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				{#each items as item (item)}
+					<Table.Row>
+						<Table.Cell>
+							<a
+								href={resolve('/(app)/transactions/[accountId]', { accountId: item.accountId })}
+								class="inline-flex min-h-11 max-w-32 items-center font-bold wrap-anywhere whitespace-normal text-primary underline underline-offset-4"
+							>
+								{item.accountName}
+							</a>
+						</Table.Cell>
+						<Table.Cell width="fill">
+							<span class="block break-words whitespace-normal">{reasonOf(item)}</span>
+						</Table.Cell>
+					</Table.Row>
+				{/each}
+			</Table.Body>
+		</Table.Root>
+	</section>
+{/snippet}
+
+{#snippet folding(plan: Folding)}
+	<section aria-label="Starting Balances" class="@container flex min-w-0 flex-col gap-3">
+		<Table.Root>
+			<Table.Header>
+				<Table.Row>
+					<Table.Head width="fill">Account</Table.Head>
+					<Table.Head showFrom="2xl">Date</Table.Head>
+					<Table.Head align="end" showFrom="2xl">Starting Balance</Table.Head>
+					<Table.Head align="end" showFrom="2xl">Folded</Table.Head>
+					<Table.Head align="end" showFrom="2xl">Uncleared delta</Table.Head>
+					<Table.Head align="end" showFrom="2xl">Reconciled</Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				{#each plan.accounts as account (account.accountId)}
+					{@render accountRow(account)}
+				{/each}
+			</Table.Body>
+		</Table.Root>
+		<Facts facts={remappedFacts(plan.cautions)} />
+		{#each plan.accounts as account (account.accountId)}
+			{@render foldedTransactions(account)}
+		{/each}
+	</section>
+{/snippet}
+
+{#snippet budgetEffect(budget: Extract<Preview, { kind: 'ready' }>['budget'])}
+	<section
+		aria-label="{formatMonth(budget.month)} budget"
+		class="@container flex min-w-0 flex-col gap-3"
+	>
+		<Table.Root>
+			<Table.Header>
+				<Table.Row>
+					<Table.Head width="fill">{formatMonth(budget.month)} Available</Table.Head>
+					<Table.Head align="end" width="fit" showFrom="lg">Now</Table.Head>
+					<Table.Head align="end" width="fit">After</Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body>
+				<Table.Row>
+					<Table.Cell width="fill">
+						<span class="block font-bold break-words whitespace-normal">Ready to Assign</span>
+						{@render nowOnPhone(budget.readyToAssign.before)}
+					</Table.Cell>
+					<Table.Cell align="end" numeric showFrom="lg">
+						{formatCents(budget.readyToAssign.before)}
+					</Table.Cell>
+					<Table.Cell align="end" numeric>{formatCents(budget.readyToAssign.after)}</Table.Cell>
+				</Table.Row>
+				{#each budget.categories as category (category.categoryId)}
+					<Table.Row>
+						<Table.Cell width="fill">
+							<span class="block break-words whitespace-normal">{category.name}</span>
+							{@render nowOnPhone(category.before)}
+						</Table.Cell>
+						<Table.Cell align="end" numeric showFrom="lg">
+							{formatCents(category.before)}
+						</Table.Cell>
+						<Table.Cell align="end" numeric>{formatCents(category.after)}</Table.Cell>
+					</Table.Row>
+				{/each}
+			</Table.Body>
+		</Table.Root>
+		<Facts facts={budgetFacts(budget)} />
+	</section>
+{/snippet}
+
 <Dialog.Header>
-	<Dialog.Title>Start on {newDate}?</Dialog.Title>
-	<Dialog.Description>
-		Currently {formatDate(from)}.
-	</Dialog.Description>
+	<Dialog.Title>Start on {newDate}</Dialog.Title>
 </Dialog.Header>
+
+<Facts facts={[{ label: 'Cutover date', value: `${formatDate(from)} → ${newDate}` }]} />
 
 {#if preview.error}
 	<p role="alert" class="text-destructive">
 		{thrownErrorLabel(preview.error, 'Preview')}
 	</p>
 {:else if shown === undefined}
-	<p role="status" class="text-muted-foreground">Working it out…</p>
+	<p role="status" class="text-muted-foreground">Loading…</p>
 {:else if shown.kind === 'unsupported'}
 	<p data-testid="preview-unsupported">{errorLabel(shown.error, 'Preview')}</p>
 {:else if shown.kind === 'nothingBefore'}
-	<p>Balances and Transactions stay the same.</p>
-	{#if to > today}
-		<p>
-			{newDate} is after today. Budge skips bank transactions before it.
-		</p>
-	{/if}
+	<Facts
+		facts={[
+			{ label: 'Balances', value: 'Unchanged' },
+			{ label: 'Transactions', value: 'Unchanged' },
+			...(to > today ? [{ label: `Bank imports before ${newDate}`, value: 'Skipped' }] : [])
+		]}
+	/>
 {:else}
 	{#if shown.kind === 'blocked'}
-		<section
-			aria-labelledby="must-resolve-heading"
-			class="flex min-w-0 flex-col gap-2 rounded-md border border-destructive/50 p-3"
-		>
-			<h3 id="must-resolve-heading" class="font-bold">Resolve these first</h3>
-			<ul class="flex list-disc flex-col gap-1 pl-5">
-				{#each shown.mustResolve as item (item)}
-					<li>
-						<a
-							href={resolve('/(app)/transactions/[accountId]', { accountId: item.accountId })}
-							class="inline-flex min-h-11 max-w-full items-center font-bold break-all text-primary underline underline-offset-4"
-						>
-							{item.accountName}
-						</a>
-						{mustResolveText(item)}
-					</li>
-				{/each}
-			</ul>
-		</section>
+		{@render blockers(shown.mustResolve)}
 	{/if}
-
-	<section aria-labelledby="balances-heading" class="flex min-w-0 flex-col gap-3">
-		<h3 id="balances-heading" class="font-bold">Starting Balances on {newDate}</h3>
-		{#each shown.accounts as account (account.accountId)}
-			{@const headingId = `preview-account-${account.accountId}`}
-			<section aria-labelledby={headingId} class="flex flex-col gap-1 border-t pt-3">
-				<div class="flex flex-wrap items-baseline justify-between gap-x-4">
-					<h4 id={headingId} class="font-bold">{account.name}</h4>
-					<p class="tabular-nums" data-testid="proposed-starting-balance">
-						{account.proposedStartingBalance === null
-							? 'Not worked out until the above is resolved'
-							: balance(account, account.proposedStartingBalance)}
-					</p>
-				</div>
-				<p class="text-muted-foreground">{basisOf(account)}</p>
-				{@render foldedTransactions(account)}
-			</section>
-		{/each}
-	</section>
-
+	{@render folding(shown)}
 	{#if shown.kind === 'ready'}
-		{@const budget = shown.budget}
-		<section aria-labelledby="budget-heading" class="flex min-w-0 flex-col gap-2">
-			<h3 id="budget-heading" class="font-bold">{formatMonth(budget.month)} budget</h3>
-			<div class="@container">
-				<Table.Root>
-					<Table.Header>
-						<Table.Row>
-							<Table.Head width="fill">Available</Table.Head>
-							<Table.Head align="end" width="fit" showFrom="lg">Now</Table.Head>
-							<Table.Head align="end" width="fit">After</Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						<Table.Row>
-							<Table.Cell width="fill">
-								<span class="block font-bold break-words whitespace-normal">Ready to Assign</span>
-								{@render nowOnPhone(budget.readyToAssign.before)}
-							</Table.Cell>
-							<Table.Cell align="end" numeric showFrom="lg">
-								{formatCents(budget.readyToAssign.before)}
-							</Table.Cell>
-							<Table.Cell align="end" numeric>{formatCents(budget.readyToAssign.after)}</Table.Cell>
-						</Table.Row>
-						{#each budget.categories as category (category.categoryId)}
-							<Table.Row>
-								<Table.Cell width="fill">
-									<span class="block break-words whitespace-normal">{category.name}</span>
-									{@render nowOnPhone(category.before)}
-								</Table.Cell>
-								<Table.Cell align="end" numeric showFrom="lg">
-									{formatCents(category.before)}
-								</Table.Cell>
-								<Table.Cell align="end" numeric>{formatCents(category.after)}</Table.Cell>
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
-			</div>
-			<p class="text-muted-foreground">
-				{#if budget.removedAssignments.count === 0}
-					No Category has money assigned before {formatMonth(budget.month)}.
-				{:else}
-					Budge removes the {formatCents(budget.removedAssignments.total)} assigned in {monthsText(
-						budget.removedAssignments.months
-					)}. Nothing carries over into {formatMonth(budget.month)}.
-				{/if}
-			</p>
-		</section>
+		{@render budgetEffect(shown.budget)}
 	{/if}
-
-	{#if shown.cautions.length > 0}
-		<section aria-labelledby="cautions-heading" class="flex min-w-0 flex-col gap-2">
-			<h3 id="cautions-heading" class="font-bold">Worth checking</h3>
-			<ul class="flex list-disc flex-col gap-1 pl-5">
-				{#each shown.cautions as caution (caution)}
-					<li>{cautionText(caution)}</li>
-				{/each}
-			</ul>
-		</section>
-	{/if}
-
-	{#if shown.kind === 'ready'}
-		{#if needsUnlock}
-			<div class="flex items-start gap-3 rounded-md border p-3">
-				<div class="pt-0.5">
-					<Checkbox
-						id="unlock-reconciled"
-						aria-describedby="unlock-reconciled-detail"
-						disabled={moving}
-						bind:checked={unlocked}
-					/>
-				</div>
-				<div class="flex min-w-0 flex-col gap-1">
-					<Label for="unlock-reconciled">Unlock the Reconciled history</Label>
-					<p id="unlock-reconciled-detail" class="text-sm text-muted-foreground">
-						Reconciled rows above fold into new Starting Balances, cleared but not reconciled.
-					</p>
-				</div>
+	{#if needsUnlock}
+		<div class="flex items-start gap-3 rounded-md border p-3">
+			<div class="pt-0.5">
+				<Checkbox
+					id="unlock-reconciled"
+					aria-describedby="unlock-reconciled-count"
+					disabled={moving}
+					bind:checked={unlocked}
+				/>
 			</div>
-		{/if}
+			<div class="flex min-w-0 flex-col gap-1">
+				<Label for="unlock-reconciled">Unlock Reconciled history</Label>
+				<p id="unlock-reconciled-count" class="text-sm text-muted-foreground tabular-nums">
+					Reconciled → Cleared: {reconciledRows}
+				</p>
+			</div>
+		</div>
 	{/if}
 {/if}
 

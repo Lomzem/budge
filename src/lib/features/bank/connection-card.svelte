@@ -23,12 +23,12 @@
 	} from './bankConnections.svelte';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
-	import * as Collapsible from '$lib/components/ui/collapsible';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import { formatAgo } from './domain/freshness';
+	import { formatSynced } from './domain/freshness';
+	import Facts from '$lib/shared/facts.svelte';
 	import { mainRegion } from '$lib/shared/focusReturn';
 
-	import { labelOf, rowsOf } from './held';
+	import { labelOf, waitingRows } from './held';
 
 	let {
 		connection,
@@ -49,7 +49,6 @@
 	let running: 'Syncing…' | 'Reconnecting…' | null = $state(null);
 	let result: Report | null = $state(null);
 	let missed: string[] = $state([]);
-	let detailsOpen = $state(false);
 
 	async function run(
 		operation: string,
@@ -58,7 +57,6 @@
 	): Promise<boolean> {
 		const mine = ++generation;
 		missed = [];
-		detailsOpen = false;
 		running = shownWhileRunning;
 		result = null;
 		const report = await work();
@@ -67,7 +65,7 @@
 			result = report;
 			return true;
 		}
-		const failure = report?.failed ? `${operation} failed: ${report.text}` : null;
+		const failure = report?.failed ? `${operation} → ${report.text}` : null;
 		if (failure !== null && !missed.includes(failure)) missed.push(failure);
 		return false;
 	}
@@ -78,13 +76,7 @@
 	const problems = $derived.by((): { tone: 'warn' | 'bad'; text: string }[] => {
 		const late = missed.map((text) => ({ tone: 'bad' as const, text }));
 		if (!connection.bankLogin) {
-			return [
-				{
-					tone: 'warn',
-					text: 'A sample connection with no bank login, so it can’t sync or reconnect.'
-				},
-				...late
-			];
+			return [{ tone: 'warn', text: 'Bank login: None' }, ...late];
 		}
 		const found: { tone: 'warn' | 'bad'; text: string }[] = [];
 		const failedAt =
@@ -94,8 +86,8 @@
 				tone: 'bad',
 				text:
 					failedAt === null
-						? 'Needs you to reconnect before it can sync again.'
-						: `Needs you to reconnect before it can sync again. The bank stopped its sync at ${failedAt}.`
+						? 'Status: Reconnect required'
+						: `Status: Reconnect required, ${failedAt}`
 			});
 		} else if (connection.lastError !== null) {
 			found.push({
@@ -106,20 +98,16 @@
 		if (connection.consentEndsAt !== null) {
 			found.push({
 				tone: 'warn',
-				text: `Consent at the bank ends ${day.format(connection.consentEndsAt)}.`
+				text: `Consent ends: ${day.format(connection.consentEndsAt)}`
 			});
 		}
 		if (connection.overdue) {
-			found.push({ tone: 'warn', text: 'Sync overdue.' });
+			found.push({ tone: 'warn', text: 'Sync overdue' });
 		}
 		return [...found, ...late];
 	});
 	const feedsNeedYou = $derived(connection.feeds.some(feedNeedsYou));
-	const synced = $derived(
-		connection.lastSyncedAt === null
-			? 'Never synced.'
-			: `Last successful sync ${formatAgo(connection.lastSyncedAt, bank.now)}.`
-	);
+	const synced = $derived(formatSynced(connection.lastSyncedAt, bank.now));
 	const shown = $derived.by(() => {
 		if (running !== null || result !== null) return running;
 		if (syncing) return 'Syncing…';
@@ -180,10 +168,7 @@
 
 	async function sync() {
 		if (paused && !reconnecting) {
-			const refusal = {
-				failed: true,
-				text: 'Reconnect first. The bank paused syncing until you do.'
-			};
+			const refusal = { failed: true, text: 'Status: Reconnect required' };
 			await run('Sync now', null, () => Promise.resolve(refusal));
 			return;
 		}
@@ -211,7 +196,7 @@
 				<CircleAlertIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
 			{/if}
 			<span class="min-w-0 break-words">
-				Earlier Transactions are still in
+				Earlier Transactions:
 				<a
 					href={resolve('/(app)/transactions/[accountId]', {
 						accountId: feed.historyIn.accountId
@@ -222,14 +207,15 @@
 					]}
 				>
 					{feed.historyIn.name}
-				</a>.
+				</a>
 			</span>
 		</span>
 	{/if}
 {/snippet}
 
 <article
-	aria-labelledby="connection-{connection._id}"
+	id="connection-{connection._id}"
+	aria-label={connection.name}
 	tabindex="-1"
 	class="scroll-mt-4 rounded-lg border bg-card outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
 >
@@ -240,9 +226,7 @@
 			>
 				<LandmarkIcon aria-hidden="true" class="size-5" />
 			</span>
-			<h3 id="connection-{connection._id}" class="min-w-0 flex-1 text-lg font-bold break-words">
-				{connection.name}
-			</h3>
+			<div class="min-w-0 flex-1 text-lg font-bold break-words">{connection.name}</div>
 			<DropdownMenu.Root bind:open={menuOpen}>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
@@ -298,7 +282,7 @@
 								{#if !feed.startingBalanceConfirmed}
 									<span class="flex items-start gap-1.5 font-medium text-warning">
 										<CircleAlertIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
-										<span class="min-w-0">Starting balance not confirmed</span>
+										<span class="min-w-0">Starting balance: Unconfirmed</span>
 									</span>
 								{/if}
 								{@render earlierHistory(feed)}
@@ -340,56 +324,43 @@
 			class="flex flex-col gap-x-4 gap-y-3 sm:pl-13 xl:flex-row xl:items-start xl:justify-between"
 		>
 			<div class="min-w-0 xl:flex-1">
-				<Collapsible.Root bind:open={detailsOpen}>
-					<div class="min-h-18 min-w-0 sm:min-h-12 xl:min-h-14 xl:pt-2">
-						<p
-							class={[
-								'flex min-w-0 items-start gap-1.5 text-sm break-words',
-								shown === null && result?.failed ? 'text-destructive' : 'text-muted-foreground'
-							]}
-						>
-							{#if shown !== null}
-								<RefreshCwIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0 animate-spin" />
-								<span class="min-w-0 wrap-anywhere">{shown}</span>
-							{:else if result !== null}
-								{#if result.failed}
-									<TriangleAlertIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
-								{:else if nothingNeedsYou}
-									<CircleCheckIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0 text-funded" />
-								{:else}
-									<ClockIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
-								{/if}
-								<span class="min-w-0 wrap-anywhere">
-									<span>{result.text}</span>
-									{#if aside !== undefined}<span class="text-muted-foreground">{aside}</span>{/if}
-									{#if result.detail !== undefined}<Collapsible.Trigger>
-											{#snippet child({ props })}<Button variant="link" size="sm" {...props}>
-													Details<ChevronDownIcon
-														aria-hidden="true"
-														class={['transition-transform', detailsOpen && 'rotate-180']}
-													/>
-												</Button>{/snippet}
-										</Collapsible.Trigger>{/if}
-								</span>
+				<div class="min-h-18 min-w-0 sm:min-h-12 xl:min-h-14 xl:pt-2">
+					<p
+						class={[
+							'flex min-w-0 items-start gap-1.5 text-sm break-words',
+							shown === null && result?.failed ? 'text-destructive' : 'text-muted-foreground'
+						]}
+					>
+						{#if shown !== null}
+							<RefreshCwIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0 animate-spin" />
+							<span class="min-w-0 wrap-anywhere">{shown}</span>
+						{:else if result !== null}
+							{#if result.failed}
+								<TriangleAlertIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
+							{:else if nothingNeedsYou}
+								<CircleCheckIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0 text-funded" />
 							{:else}
-								{#if nothingNeedsYou}
-									<CircleCheckIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0 text-funded" />
-								{:else}
-									<ClockIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
-								{/if}
-								<span class="min-w-0 wrap-anywhere">{synced}</span>
+								<ClockIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
 							{/if}
-						</p>
-					</div>
-					{#if result?.detail !== undefined}
-						<Collapsible.Content>
-							<p class="pt-1 pl-5.5 text-sm break-words text-muted-foreground">{result.detail}</p>
-						</Collapsible.Content>
-					{/if}
-				</Collapsible.Root>
+							<span class="min-w-0 wrap-anywhere">
+								<span>{result.text}</span>
+								{#if aside !== undefined}
+									<span class="block text-muted-foreground">{aside}</span>
+								{/if}
+							</span>
+						{:else}
+							{#if nothingNeedsYou}
+								<CircleCheckIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0 text-funded" />
+							{:else}
+								<ClockIcon aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
+							{/if}
+							<span class="min-w-0 wrap-anywhere">{synced}</span>
+						{/if}
+					</p>
+				</div>
 			</div>
 			<span role="status" class="sr-only">
-				{[result?.text, result?.detail].filter(Boolean).join(' ')}
+				{result?.text}
 			</span>
 			<div class="flex flex-wrap gap-2">
 				{#if !reconnectInMenu}
@@ -426,20 +397,23 @@
 	</div>
 	{#if held.length > 0}
 		<section
-			aria-labelledby="held-{connection._id}"
+			aria-label="New bank Accounts"
 			class="flex flex-col gap-1 border-t px-4 pt-3 pb-4 sm:px-5"
 		>
-			<h4 id="held-{connection._id}" class="font-bold">New bank Accounts</h4>
+			<div class="flex justify-between gap-2 font-medium">
+				<span>New bank Accounts</span>
+				<span class="tabular-nums">{held.length}</span>
+			</div>
 			<ul class="flex flex-col divide-y">
 				{#each held as account (account._id)}
 					<li class="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
 						<div class="flex min-w-0 flex-1 basis-48 flex-col">
-							<span class="font-bold break-words">{account.name ?? 'An unnamed bank Account'}</span>
+							<span class="font-bold break-words">{account.name ?? 'Unnamed bank Account'}</span>
 							{#if account.mask !== null}
 								<span class="text-sm text-muted-foreground">Ending {account.mask}</span>
 							{/if}
 							<span class="text-sm text-muted-foreground">
-								{rowsOf(account)}
+								Waiting: {waitingRows(account)}
 							</span>
 						</div>
 						<div class="grid min-w-24">
@@ -461,14 +435,14 @@
 	{/if}
 	{#if connection.ignored.length > 0}
 		<section
-			aria-labelledby="ignored-{connection._id}"
+			aria-label="Ignored bank Accounts"
 			class="flex flex-col gap-1 border-t px-4 pt-3 pb-4 sm:px-5"
 		>
 			<details class="group">
 				<summary
 					class="flex min-h-11 cursor-pointer items-center justify-between gap-2 font-medium"
 				>
-					<span id="ignored-{connection._id}">Ignored bank Accounts</span>
+					<span>Ignored bank Accounts</span>
 					<span class="ml-auto tabular-nums">{connection.ignored.length}</span>
 					<ChevronDownIcon
 						aria-hidden="true"
@@ -477,7 +451,7 @@
 				</summary>
 				<ul class="flex flex-col divide-y">
 					{#each connection.ignored as ignored (ignored.connectionAccountId)}
-						{@const name = ignored.name ?? 'An unnamed bank Account'}
+						{@const name = ignored.name ?? 'Unnamed bank Account'}
 						<li class="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
 							<div class="flex min-w-0 flex-1 basis-48 flex-col">
 								<span class="font-bold break-words">{name}</span>
@@ -508,15 +482,19 @@
 <AlertDialog.Root bind:open={confirmRemove}>
 	<AlertDialog.Content returnFocus={{ continuation: () => menuButton, fallback: mainRegion }}>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Remove {connection.name}?</AlertDialog.Title>
-			<AlertDialog.Description>
-				Syncing stops and transactions waiting for setup are deleted. Imported ones stay.
-			</AlertDialog.Description>
+			<AlertDialog.Title>Remove {connection.name}</AlertDialog.Title>
 		</AlertDialog.Header>
+		<Facts
+			facts={[
+				{ label: 'Syncing', value: 'Stopped' },
+				{ label: 'Rows to set up', value: 'Deleted', tone: 'destructive' },
+				{ label: 'Imported Transactions', value: 'Kept' }
+			]}
+		/>
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel>Keep it</AlertDialog.Cancel>
+			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
 			<AlertDialog.Action variant="destructive" disabled={removing} onclick={remove}>
-				{removing ? 'Removing…' : 'Remove connection'}
+				{removing ? 'Removing…' : 'Remove permanently'}
 			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

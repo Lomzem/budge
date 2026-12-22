@@ -140,12 +140,12 @@ describe('recalling the Payee’s Remembered Category', () => {
 		{
 			failure: 'the lookup fails',
 			changes: { payeeMemory: failed },
-			message: "Budge couldn't look up this Payee's remembered Category. Pick one to save."
+			message: 'Remembered Category: Unavailable'
 		},
 		{
 			failure: 'the Categories fail to load',
 			changes: { payeeMemory: loaded(groceries), categories: failed },
-			message: "Budge couldn't load the Categories. Pick Uncategorized or a Transfer to save."
+			message: 'Categories: Unavailable'
 		}
 	] satisfies { failure: string; changes: Partial<World>; message: string }[])(
 		'asks for a pick and gives nothing to save when $failure',
@@ -278,43 +278,43 @@ describe('splitting across Categories', () => {
 		{
 			problem: 'one of two lines is left empty',
 			draft: emptySecondLine(),
-			message: 'Line 2 is empty. Pick its Category and amount.',
+			message: 'Line 2: Empty',
 			blamed: { line: 2, part: 'lineCategory' }
 		},
 		{
 			problem: 'a line that can be removed is left empty',
 			draft: addLine(filled('outflow', ['10.00', '2.50'])),
-			message: 'Line 3 is empty. Fill it in, or remove the line.',
+			message: 'Line 3: Empty',
 			blamed: { line: 3, part: 'lineCategory' }
 		},
 		{
 			problem: 'a line has no Category',
 			draft: uncategorizedSecondLine(),
-			message: 'Pick a Category for line 2.',
+			message: 'Line 2 Category: Required',
 			blamed: { line: 2, part: 'lineCategory' }
 		},
 		{
 			problem: 'a line amount is not money',
 			draft: filled('outflow', ['12.50', 'lots']),
-			message: "Enter line 2's amount, such as 12.50.",
+			message: 'Line 2: Invalid amount',
 			blamed: { line: 2, part: 'lineAmount' }
 		},
 		{
 			problem: 'a line has no amount',
 			draft: filled('outflow', ['12.50', '']),
-			message: "Enter line 2's amount.",
+			message: 'Line 2 amount: Required',
 			blamed: { line: 2, part: 'lineAmount' }
 		},
 		{
 			problem: 'the lines fall short of the amount',
 			draft: filled('outflow', ['10.00', '1.00']),
-			message: '$1.50 is still left to split.',
+			message: '$1.50 left to split',
 			blamed: { line: 2, part: 'lineAmount' }
 		},
 		{
 			problem: 'the lines go over the amount',
 			draft: filled('outflow', ['10.00', '3.00']),
-			message: 'The lines are $0.50 over the amount.',
+			message: '$0.50 over the amount',
 			blamed: { line: 2, part: 'lineAmount' }
 		}
 	] satisfies {
@@ -589,7 +589,7 @@ describe('transferring between Accounts', () => {
 
 		expect(payloadOf(movedToTheSameAccount, worldWith())).toEqual({
 			kind: 'invalid',
-			message: 'Pick another Account to transfer with.',
+			message: 'Transfer Account: Required',
 			field: { kind: 'category' }
 		});
 	});
@@ -714,25 +714,25 @@ describe('the Transaction around the Category', () => {
 		{
 			problem: 'no Account',
 			changes: { accountId: '' },
-			message: 'Pick an Account.',
+			message: 'Account: Required',
 			field: 'account'
 		},
 		{
 			problem: 'a blank date',
 			changes: { date: '' },
-			message: 'Enter a real date.',
+			message: 'Invalid date',
 			field: 'date'
 		},
 		{
 			problem: 'an impossible date',
 			changes: { date: '2026-02-29' },
-			message: 'Enter a real date.',
+			message: 'Invalid date',
 			field: 'date'
 		},
 		{
 			problem: 'an amount that is not money',
 			changes: { amount: 'twelve' },
-			message: 'Enter the amount, such as 12.50.',
+			message: 'Invalid amount',
 			field: 'amount'
 		}
 	])('refuses to save with $problem', ({ changes, message, field }) => {

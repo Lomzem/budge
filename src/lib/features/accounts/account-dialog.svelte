@@ -50,7 +50,7 @@
 		event.preventDefault();
 		const cents = balance.trim() === '' ? 0 : parseCents(balance);
 		if (cents === undefined) {
-			error = 'Enter the balance as an amount, such as 1,250.00.';
+			error = 'Invalid amount';
 			return;
 		}
 		const startingBalance = kind === 'creditCard' ? -cents : cents;
@@ -78,7 +78,7 @@
 			<Dialog.Title>Add Account</Dialog.Title>
 		</Dialog.Header>
 		{#if cutoverDate === null}
-			<CutoverDate headingLevel={3} />
+			<CutoverDate />
 		{:else if cutoverDate !== undefined}
 			<form class="flex flex-col gap-4" onsubmit={submit}>
 				<div class="flex flex-col gap-2">
@@ -97,7 +97,7 @@
 					<RadioGroup.Root bind:value={kind}>
 						<div class="flex items-center gap-2">
 							<RadioGroup.Item value="cash" id="account-kind-cash" />
-							<Label for="account-kind-cash">Cash, such as checking or savings</Label>
+							<Label for="account-kind-cash">Cash</Label>
 						</div>
 						<div class="flex items-center gap-2">
 							<RadioGroup.Item value="creditCard" id="account-kind-credit" />

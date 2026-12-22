@@ -259,7 +259,7 @@ export const optimisticBudget = {
 			await page.setViewportSize({ width: 1280, height: 800 });
 			await openBudget(page);
 			const rent = page.getByRole('textbox', { name: 'Assigned for Rent', exact: true });
-			const inspector = page.getByRole('region', { name: 'Rent', exact: true });
+			const inspector = page.getByRole('complementary', { name: 'Rent', exact: true });
 			const ready = page.getByTestId('ready-to-assign');
 			const row = page.getByRole('row').filter({ has: rent });
 			const available = row.getByRole('cell').last();

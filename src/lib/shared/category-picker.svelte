@@ -3,10 +3,11 @@
 
 	import * as Command from '$lib/components/ui/command';
 	import * as Popover from '$lib/components/ui/popover';
+	import { Separator } from '$lib/components/ui/separator';
 
 	import OptInChoice from './opt-in-choice.svelte';
 
-	import { matchingChoices, type Choice, type Choices } from './choices';
+	import { matchingChoices, separated, type Choice, type Choices } from './choices';
 
 	let {
 		value = $bindable(''),
@@ -39,7 +40,7 @@
 		optIn?:
 			| {
 					readonly label: string;
-					readonly hint: string;
+					readonly current?: string | undefined;
 					readonly accepts: (value: string) => boolean;
 					readonly defaultChecked?: boolean;
 			  }
@@ -121,7 +122,7 @@
 	}
 </script>
 
-{#snippet item(choice: Choice)}
+{#snippet item(choice: Choice, group?: string)}
 	<Command.Item
 		value={key(choice.value)}
 		disabled={choice.disabled ?? false}
@@ -130,7 +131,14 @@
 			pick(choice.value);
 		}}
 	>
-		{choice.label}
+		<span class="flex items-baseline justify-between gap-3">
+			<span class="min-w-0 break-words">{choice.label}</span>
+			{#if group !== undefined && !choice.label.startsWith(group)}
+				<span aria-hidden="true" class="max-w-2/5 shrink-0 truncate text-xs text-muted-foreground">
+					{group}
+				</span>
+			{/if}
+		</span>
 	</Command.Item>
 {/snippet}
 
@@ -181,10 +189,13 @@
 			/>
 			<Command.List bind:ref={list} aria-label="Choices">
 				{#each matches as entry, index (index)}
+					{#if separated(matches, index)}
+						<div class="my-1"><Separator decorative /></div>
+					{/if}
 					{#if 'group' in entry}
-						<Command.Group heading={entry.group}>
+						<Command.Group label={entry.group}>
 							{#each entry.choices as choice (choice.value)}
-								{@render item(choice)}
+								{@render item(choice, entry.group)}
 							{/each}
 						</Command.Group>
 					{:else}
@@ -198,7 +209,7 @@
 		</Command.Root>
 		{#if optIn}
 			<div class="shrink-0 border-t px-3 py-2">
-				<OptInChoice bind:checked={optedIn} label={optIn.label} hint={optIn.hint} />
+				<OptInChoice bind:checked={optedIn} label={optIn.label} current={optIn.current} />
 			</div>
 		{/if}
 	</Popover.Content>

@@ -22,5 +22,5 @@
 	{state === 'pending' ? 'Signing out…' : 'Sign out'}
 </Button>
 {#if state === 'failed'}
-	<p role="alert" class="text-destructive">Budge couldn't sign out. Try again.</p>
+	<p role="alert" class="text-destructive">Sign out failed</p>
 {/if}

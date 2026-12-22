@@ -48,23 +48,19 @@ export function connectionsForAccount(connections: BankConnection[], accountId: 
 }
 
 function attentionOf(connection: BankConnection): string | null {
-	if (connection.status === 'needsAttention') return 'Reconnect needed';
+	if (connection.status === 'needsAttention') return 'Reconnect required';
 	if (connection.lastError !== null) return 'Last sync failed';
 	if (connection.consentEndsAt !== null) {
 		return `Consent ends ${shortDay.format(connection.consentEndsAt)}`;
 	}
-	if (connection.overdue) return 'Missed its daily sync';
+	if (connection.overdue) return 'Sync overdue';
 	return null;
 }
 
 export interface Report {
 	text: string;
-	detail?: string;
 	failed: boolean;
 }
-
-const transactions = (count: number) =>
-	count === 1 ? '1 Transaction' : `${String(count)} Transactions`;
 
 function describeRun({
 	added,
@@ -75,43 +71,40 @@ function describeRun({
 	refresh,
 	hasMore
 }: Extract<SyncOutcome, { kind: 'synced' }>): Report {
-	const parts: string[] = [];
-	if (added > 0) parts.push(`${transactions(added)} added.`);
-	if (updated || removed)
-		parts.push(`Bank rows: ${String(updated)} updated, ${String(removed)} removed.`);
-	if (!parts.length) parts.push('No Transactions added.');
-	if (held > 0) parts.push(`${String(held)} ${held === 1 ? 'waits' : 'wait'} for setup below.`);
-	if (hasMore) parts.push('More rows available. Sync again.');
-	if (refresh === 'requested') parts.push('Bank refresh requested.');
-	if (refresh === 'failed') parts.push('Bank refresh failed. Try Sync now again.');
-	const report: Report = { text: parts.join(' '), failed: refresh === 'failed' };
-	if (matched === 0) return report;
-	const entered = matched === 1 ? 'a Transaction' : 'Transactions';
-	return { ...report, detail: `${String(matched)} matched ${entered} you entered.` };
+	const counts: [number, string][] = [
+		[matched, 'matched'],
+		[updated, 'updated'],
+		[removed, 'removed'],
+		[held, 'to set up']
+	];
+	const parts = [
+		`${added.toLocaleString()} added`,
+		...counts
+			.filter(([count]) => count > 0)
+			.map(([count, change]) => `${count.toLocaleString()} ${change}`),
+		...(hasMore ? ['more rows available'] : []),
+		...(refresh === undefined ? [] : [`bank refresh ${refresh}`])
+	];
+	return { text: parts.join(', '), failed: refresh === 'failed' };
 }
 
 function linkFailure(exit: LinkExit): Report | null {
 	if (exit === 'exit') return null;
 	return {
 		failed: true,
-		text:
-			exit === 'unavailable'
-				? "Plaid Link didn't load. Try again."
-				: "Plaid couldn't finish bank verification. Try again."
+		text: exit === 'unavailable' ? 'Plaid: Unavailable' : 'Plaid verification failed'
 	};
 }
 
 export function describeSync(outcome: SyncOutcome): Report {
-	if (outcome.kind === 'busy') return { text: 'A sync is already running.', failed: false };
-	if (outcome.kind === 'noToken') {
-		return { text: 'This Bank Connection has no bank login, so it never syncs.', failed: true };
-	}
+	if (outcome.kind === 'busy') return { text: 'Sync already running', failed: false };
+	if (outcome.kind === 'noToken') return { text: 'Bank login: None', failed: true };
 	return describeRun(outcome);
 }
 
 export function describeReconnect(outcome: SyncOutcome): Report {
 	const synced = describeSync(outcome);
-	return { ...synced, text: `Reconnected. ${synced.text}` };
+	return { ...synced, text: `Reconnected: ${synced.text}` };
 }
 
 export class BankConnections {
@@ -186,7 +179,7 @@ export class BankConnections {
 				publicToken: linked.publicToken,
 				...(linked.institutionName === undefined ? {} : { institutionName: linked.institutionName })
 			});
-			return { name: linked.institutionName ?? 'your bank' };
+			return { name: linked.institutionName ?? 'bank' };
 		});
 		this.linking = null;
 		this.tick();
@@ -194,7 +187,7 @@ export class BankConnections {
 			return errorLabel(connected.error, 'Connect');
 		}
 		if (typeof connected.value === 'string') return linkFailure(connected.value)?.text ?? null;
-		return `Connected ${connected.value.name}. Choose where each bank Account's rows go.`;
+		return `Connected ${connected.value.name}`;
 	}
 
 	async reconnect(connectionId: Id<'bankConnections'>): Promise<Report | null> {
@@ -225,7 +218,7 @@ export class BankConnections {
 			this.#client.action(api.bank.functions.remove, { connectionId })
 		);
 		return removed.ok
-			? { text: 'Removed. Its Transactions stay in your Accounts.', failed: false }
+			? { text: 'Removed', failed: false }
 			: {
 					text: errorLabel(removed.error, 'Remove'),
 					failed: true
@@ -239,7 +232,7 @@ export class BankConnections {
 		);
 		return stopped.ok
 			? {
-					text: `Stopped syncing ${labelOf({ name: feed.bankName, mask: feed.mask })}. Its Transactions stay in ${feed.name}.`,
+					text: `Stopped syncing ${labelOf({ name: feed.bankName, mask: feed.mask })}`,
 					failed: false
 				}
 			: {
@@ -254,7 +247,7 @@ export class BankConnections {
 		);
 		return restored.ok
 			? {
-					text: 'Brought back. Set it up to choose where its new transactions go.',
+					text: 'Brought back',
 					failed: false
 				}
 			: {

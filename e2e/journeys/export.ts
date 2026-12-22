@@ -51,7 +51,7 @@ export const exportJourneys = {
 		title: 'exports every table as JSON and one CSV ZIP past Chromium’s ten-file burst limit',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step, keepAsEvidence }) => {
-			const section = page.getByRole('region', { name: 'Export' });
+			const section = page.getByRole('group', { name: 'Export' });
 			const download = async (format: 'JSON' | 'CSV') => {
 				const started = page.waitForEvent('download');
 				await section.getByRole('button', { name: `Download ${format}` }).click();

@@ -19,5 +19,5 @@ test.each([
 	'http://127.0.0.1:51234@example.test',
 	'http://127.0.0.1:51234/other'
 ])('an unbound build rejects %s as a runtime deployment', (runtime) => {
-	expect(() => convexUrl('', runtime)).toThrow('PUBLIC_CONVEX_URL is not set.');
+	expect(() => convexUrl('', runtime)).toThrow('PUBLIC_CONVEX_URL: Not set');
 });

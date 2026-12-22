@@ -540,10 +540,10 @@ const Fx = E;
 {#each items as fatal (fatal.id)}<button onclick={() => fatal()}>Save</button>{/each}
 <Button>{loading ? 'Loading…' : search ? 'Search more Transactions' : 'Show more'}</Button>
 <Button>{search ? 'Search more Transactions' : 'Show more'}</Button>
-<h2>Budget</h2><p class="text-muted-foreground">Your monthly spending at a glance</p>
+<p class="text-muted-foreground">Your monthly spending at a glance</p>
 <p>Choose an account to start.</p>
-<h2>Budget</h2><p class="text-muted-foreground">Net balance {total}</p>
-<p>Choose at most {limit} accounts.</p>
+<h1>Budget</h1><p class="text-muted-foreground">Net balance {total}</p>
+<p>Limit: {limit} Accounts</p>
 <Child mutation={api.budget.functions.setAssigned} />
 <Child mutation={convexApi.budget.functions.applyPlan} />
 <Child query={api.budget.functions.month} />
@@ -572,8 +572,8 @@ const Fx = E;
 	expect(lines[9]).toMatch(/Handlers\.svelte:25:26 local\/no-try-catch /);
 	expect(lines[10]).toMatch(/Handlers\.svelte:26:11 typescript\/no-explicit-any /);
 	expect(lines[11]).toMatch(/Handlers\.svelte:27:7 typescript\/no-explicit-any /);
-	expect(lines[12]).toMatch(/Handlers\.svelte:17:16 local\/no-ui-prose /);
-	expect(lines[13]).toMatch(/Handlers\.svelte:18:1 local\/no-ui-prose /);
+	expect(lines[12]).toMatch(/Handlers\.svelte:17:34 local\/no-ui-prose /);
+	expect(lines[13]).toMatch(/Handlers\.svelte:18:4 local\/no-ui-prose /);
 });
 
 const nestedBlocks = {

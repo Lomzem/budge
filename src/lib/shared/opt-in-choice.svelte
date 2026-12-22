@@ -5,11 +5,11 @@
 	let {
 		checked = $bindable(false),
 		label,
-		hint
+		current
 	}: {
 		checked?: boolean;
 		label: string;
-		hint: string;
+		current?: string | undefined;
 	} = $props();
 
 	const id = $props.id();
@@ -20,13 +20,13 @@
 		<Checkbox
 			id="{id}-opt-in"
 			bind:checked
-			aria-describedby={hint === '' ? undefined : `${id}-opt-in-hint`}
+			aria-describedby={current === undefined ? undefined : `${id}-current`}
 		/>
 	</span>
 	<span class="flex min-w-0 flex-col gap-0.5">
 		<Label for="{id}-opt-in">{label}</Label>
-		{#if hint !== ''}
-			<span id="{id}-opt-in-hint" class="text-xs text-muted-foreground">{hint}</span>
+		{#if current !== undefined}
+			<span id="{id}-current" class="text-xs text-muted-foreground">Current: {current}</span>
 		{/if}
 	</span>
 </div>

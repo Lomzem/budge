@@ -25,40 +25,25 @@ describe('describeSync', () => {
 				removed: 2,
 				refresh: 'requested'
 			},
-			{ text: 'Bank rows: 1 updated, 2 removed. Bank refresh requested.' }
+			{ text: '0 added, 1 updated, 2 removed, bank refresh requested' }
 		],
 		[
 			{ kind: 'synced', added: 1, matched: 0, held: 0, refresh: 'failed' },
-			{ text: '1 Transaction added. Bank refresh failed. Try Sync now again.', failed: true }
+			{ text: '1 added, bank refresh failed', failed: true }
 		],
 		[
 			{ kind: 'synced', added: 0, matched: 0, held: 0, hasMore: true },
-			{ text: 'No Transactions added. More rows available. Sync again.' }
+			{ text: '0 added, more rows available' }
 		],
-		[{ kind: 'synced', added: 12, matched: 0, held: 0 }, { text: '12 Transactions added.' }],
-		[{ kind: 'synced', added: 1, matched: 0, held: 0 }, { text: '1 Transaction added.' }],
-		[{ kind: 'synced', added: 0, matched: 0, held: 0 }, { text: 'No Transactions added.' }],
-		[
-			{ kind: 'synced', added: 2, matched: 1, held: 0 },
-			{ text: '2 Transactions added.', detail: '1 matched a Transaction you entered.' }
-		],
-		[
-			{ kind: 'synced', added: 0, matched: 3, held: 0 },
-			{ text: 'No Transactions added.', detail: '3 matched Transactions you entered.' }
-		],
-		[
-			{ kind: 'synced', added: 0, matched: 0, held: 3 },
-			{ text: 'No Transactions added. 3 wait for setup below.' }
-		],
-		[
-			{ kind: 'synced', added: 2, matched: 0, held: 1 },
-			{ text: '2 Transactions added. 1 waits for setup below.' }
-		],
-		[{ kind: 'busy' }, { text: 'A sync is already running.' }],
-		[
-			{ kind: 'noToken' },
-			{ text: 'This Bank Connection has no bank login, so it never syncs.', failed: true }
-		]
+		[{ kind: 'synced', added: 12, matched: 0, held: 0 }, { text: '12 added' }],
+		[{ kind: 'synced', added: 1, matched: 0, held: 0 }, { text: '1 added' }],
+		[{ kind: 'synced', added: 0, matched: 0, held: 0 }, { text: '0 added' }],
+		[{ kind: 'synced', added: 2, matched: 1, held: 0 }, { text: '2 added, 1 matched' }],
+		[{ kind: 'synced', added: 0, matched: 3, held: 0 }, { text: '0 added, 3 matched' }],
+		[{ kind: 'synced', added: 0, matched: 0, held: 3 }, { text: '0 added, 3 to set up' }],
+		[{ kind: 'synced', added: 2, matched: 0, held: 1 }, { text: '2 added, 1 to set up' }],
+		[{ kind: 'busy' }, { text: 'Sync already running' }],
+		[{ kind: 'noToken' }, { text: 'Bank login: None', failed: true }]
 	] satisfies [SyncOutcome, Expected][])('reports %j as %j', (outcome, expected: Expected) => {
 		expect(describeSync(outcome)).toEqual({ failed: false, ...expected });
 	});
@@ -75,19 +60,19 @@ describe('describeReconnect', () => {
 	test.each([
 		[
 			{ kind: 'synced', added: 2, matched: 1, held: 0 },
-			{ text: 'Reconnected. 2 Transactions added.', detail: '1 matched a Transaction you entered.' }
+			{ text: 'Reconnected: 2 added, 1 matched' }
 		],
 		[
 			{ kind: 'synced', added: 0, matched: 0, held: 2 },
 			{
-				text: 'Reconnected. No Transactions added. 2 wait for setup below.'
+				text: 'Reconnected: 0 added, 2 to set up'
 			}
 		],
-		[{ kind: 'busy' }, { text: 'Reconnected. A sync is already running.' }],
+		[{ kind: 'busy' }, { text: 'Reconnected: Sync already running' }],
 		[
 			{ kind: 'noToken' },
 			{
-				text: 'Reconnected. This Bank Connection has no bank login, so it never syncs.',
+				text: 'Reconnected: Bank login: None',
 				failed: true
 			}
 		]
@@ -131,7 +116,7 @@ test('account warnings include each matching connection and put repairs before h
 		'Checking'
 	);
 	expect(connections).toMatchObject([
-		{ connection: { name: 'Second' }, attention: 'Reconnect needed' },
+		{ connection: { name: 'Second' }, attention: 'Reconnect required' },
 		{ connection: { name: 'Third' } },
 		{ connection: { name: 'First' }, attention: null }
 	]);

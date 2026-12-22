@@ -38,7 +38,7 @@
 	let moveError = $state('');
 	let startingBalance: { open: (account: Account) => void } | undefined = $state();
 
-	let notice: { accountId: string; message: string } | undefined = $state();
+	let notice: { accountId: string; message: string; ignored?: boolean } | undefined = $state();
 	const noticeText = $derived(notice?.accountId === accountId ? notice.message : '');
 	let actionsButton: HTMLButtonElement | null = $state(null);
 
@@ -56,7 +56,8 @@
 		else
 			notice = {
 				accountId: stoppedIn,
-				message: `${report.text} Bring it back from the Bank page.`
+				message: report.text,
+				ignored: true
 			};
 	}
 
@@ -65,8 +66,8 @@
 			accountId,
 			message:
 				adjustment === 0
-					? 'Reconciled. The balances matched.'
-					: `Reconciled, with a Reconciliation Adjustment of ${formatCents(adjustment)}.`
+					? `Reconciled ${formatCents(0)}`
+					: `Reconciled, Reconciliation Adjustment ${formatCents(adjustment)}`
 		};
 	}
 
@@ -75,7 +76,7 @@
 		moveError = '';
 		const { _id } = account;
 		const moved = await attempt(() => accounts.move(_id, direction));
-		if (!moved.ok) moveError = "Budge couldn't move the Account. Try again.";
+		if (!moved.ok) moveError = 'Move failed';
 	}
 
 	function editStartingBalance(chosen: Account) {
@@ -228,6 +229,9 @@
 			<p role="status">{noticeText}</p>
 			<p role="alert" class="text-destructive">{moveError}</p>
 		</div>
+		{#if noticeText !== '' && notice?.ignored}
+			<Button variant="outline" size="sm" href={resolve('/bank')}>Bank</Button>
+		{/if}
 		{#if noticeText !== '' || moveError !== ''}
 			<Button variant="ghost" size="sm" onclick={dismiss}>Dismiss</Button>
 		{/if}

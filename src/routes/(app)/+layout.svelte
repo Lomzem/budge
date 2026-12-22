@@ -22,7 +22,7 @@
 	<ShellFrame />
 {:else}
 	<ShellNotice>
-		<p role="alert">Your session ended.</p>
+		<p role="alert">Session: Expired</p>
 		<a
 			href={resolve('/sign-in') + signInQuery(page.url)}
 			data-sveltekit-reload

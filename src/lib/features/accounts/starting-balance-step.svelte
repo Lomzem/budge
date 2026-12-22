@@ -15,6 +15,8 @@
 	import { formatDate } from '$lib/shared/domain/date';
 	import { formatCents, parseCents } from '$lib/shared/domain/money';
 	import { errorLabel } from '$lib/shared/errorLabel';
+	import type { Fact } from '$lib/shared/facts';
+	import Facts from '$lib/shared/facts.svelte';
 	import { getShellQueries } from '$lib/features/shell';
 
 	type Evidence = FunctionReturnType<typeof api.bank.functions.startingBalanceEvidence>;
@@ -52,9 +54,7 @@
 	const confirmed = $derived(
 		bank.loaded && current.data != null && feeds.every((one) => one.startingBalanceConfirmed)
 	);
-	const asks = $derived(
-		`Enter ${owed ? 'what you owed' : 'the balance your bank showed'} on ${since ?? 'the cutover date'}.`
-	);
+	const amountName = $derived(owed ? 'Amount owed' : 'Starting balance');
 
 	const step = new DialogSession<object, 'suggest' | 'confirm'>();
 	const suggesting = $derived(step.pending('suggest'));
@@ -63,11 +63,10 @@
 	let firstConfirmed: string | undefined;
 	let field = $state<HTMLInputElement | null>(null);
 	let synced = $state(true);
-	let suggestion = $state('Asking the bank…');
 	let error = $state('');
 	let invalid = $state('');
 	let asked = $state<Extract<Suggestion, { kind: 'suggested' }> | null>(null);
-	let unasked = $state('Asking the bank…');
+	let lookup = $state<{ value: string; failed?: true }>({ value: 'Requesting…' });
 	const estimate = $derived(asked === null ? '' : typed(shown(asked.startingBalance)));
 	const kept = $derived.by(() => {
 		if (firstConfirmed === undefined && confirmed && current.data != null)
@@ -77,6 +76,38 @@
 	const balance = $derived(draft ?? kept ?? estimate);
 	const imported = $derived(asked?.imported ?? evidence.data?.imported);
 	const source = $derived(asked?.source ?? evidence.data?.source);
+	const evidenceState = $derived(evidence.error ? 'Unavailable' : 'Loading…');
+	const sourceState = $derived(source === null ? 'Unknown' : evidenceState);
+	const basis = $derived.by((): Fact[] => {
+		const range = imported === undefined ? undefined : dated(imported);
+		return [
+			{
+				label: 'Bank Account',
+				value: source ? labelOf({ name: source.bankName, mask: source.mask }) : sourceState,
+				testId: 'bank-account'
+			},
+			...(source ? [{ label: 'Bank Connection', value: source.connectionName }] : []),
+			{
+				label: owed ? 'Bank amount owed' : 'Bank balance',
+				value: asked === null ? lookup.value : formatCents(shown(asked.bankBalance)),
+				testId: 'bank-balance'
+			},
+			{ label: 'Measured', value: 'Unknown' },
+			{
+				label: `Imported since ${since ?? 'cutover date'}`,
+				value: imported === undefined ? evidenceState : transactions(imported.count),
+				testId: 'imported-since'
+			},
+			...(range === undefined ? [] : [{ label: 'Imported dates', value: range }]),
+			...(imported === undefined
+				? []
+				: [{ label: 'Imported net', value: formatCents(shown(imported.total)) }]),
+			{ label: 'Completeness', value: 'Unknown' },
+			...(asked === null
+				? []
+				: [{ label: 'Estimate', value: formatCents(shown(asked.startingBalance)) }])
+		];
+	});
 
 	onMount(() => {
 		step.open({});
@@ -99,39 +130,31 @@
 	}
 
 	function dated({ first, last }: Imported) {
-		if (first === null || last === null) return '';
-		return first === last
-			? `, dated ${formatDate(first)}`
-			: `, dated ${formatDate(first)} to ${formatDate(last)}`;
+		if (first === null || last === null) return undefined;
+		return first === last ? formatDate(first) : `${formatDate(first)} → ${formatDate(last)}`;
 	}
 
 	async function suggest() {
 		const accountId = account._id;
-		suggestion = 'Asking the bank…';
 		asked = null;
-		unasked = 'Asking the bank…';
+		lookup = { value: 'Requesting…' };
 		const answer = await step.run('suggest', () =>
 			client.action(api.bank.functions.suggestStartingBalance, { accountId })
 		);
 		if (!answer.ok) {
-			const reason = errorLabel(answer.error, 'Bank balance lookup');
-			unasked = `Unknown. ${reason}`;
-			suggestion = reason;
+			lookup = { value: errorLabel(answer.error, 'Bank balance lookup'), failed: true };
 			return;
 		}
 		const outcome = answer.value;
 		if (outcome.kind === 'suggested') {
 			asked = outcome;
 		} else if (outcome.kind === 'importing') {
-			unasked = 'Not asked yet: Budge is still bringing in rows.';
-			suggestion = 'Still importing. Suggest again in a moment.';
+			lookup = { value: 'Importing…' };
 		} else if (outcome.kind === 'noBalance') {
-			unasked = "Unknown. The bank didn't report one.";
-			suggestion = "The bank didn't report a balance.";
+			lookup = { value: 'Not reported' };
 		} else {
 			synced = false;
-			suggestion = 'No bank estimate available.';
-			unasked = 'Unknown.';
+			lookup = { value: 'Unavailable' };
 		}
 	}
 
@@ -140,7 +163,7 @@
 		const cents = parseCents(balance);
 		if (cents === undefined) {
 			error = '';
-			invalid = balance.trim() === '' ? asks : 'Enter the balance as an amount, such as 1,250.00.';
+			invalid = balance.trim() === '' ? `${amountName}: Required` : 'Invalid amount';
 			field?.focus();
 			return;
 		}
@@ -165,9 +188,7 @@
 <form class="flex flex-col gap-4" onsubmit={confirm}>
 	<div class="flex flex-col gap-2">
 		<Label for="starting-balance">
-			{owed
-				? `Amount owed on ${since ?? 'the cutover date'}`
-				: `Starting balance on ${since ?? 'the cutover date'}`}
+			{amountName} on {since ?? 'cutover date'}
 		</Label>
 		<SignedInput
 			id="starting-balance"
@@ -182,28 +203,26 @@
 		</p>
 		<p class="text-sm text-muted-foreground tabular-nums" aria-live="polite">
 			{#if current.error}
-				Saved balance unavailable
+				Current: Unavailable
 			{:else if current.data === undefined}
-				Loading saved balance…
+				Current: Loading…
 			{:else if current.data === null}
-				No saved balance
+				Current: None
 			{:else}
-				<span data-testid="current-starting-balance">
-					Now {formatCents(shown(current.data))}{owed ? ' owed' : ''}
-				</span>
+				Current:
+				<span data-testid="current-starting-balance">{formatCents(shown(current.data))}</span>
+				{owed ? 'owed' : ''}
 			{/if}
 		</p>
 	</div>
 	{#if fed}
-		<p role="status" class="min-h-12 text-sm text-muted-foreground sm:min-h-6">
-			{#if asked === null}
-				{suggestion}
-			{:else if draft !== undefined}
-				Estimate {estimate} (entry kept)
-			{:else if kept !== undefined}
-				Estimate {estimate} (confirmed balance kept)
+		<p role="status" class="min-h-6 text-sm text-muted-foreground tabular-nums">
+			{#if asked !== null}
+				Estimate: {formatCents(shown(asked.startingBalance))}
+			{:else if lookup.failed}
+				{lookup.value}
 			{:else}
-				Check the estimate before confirming
+				Bank balance: {lookup.value}
 			{/if}
 		</p>
 		<details class="group rounded-md bg-muted text-sm">
@@ -214,69 +233,9 @@
 					aria-hidden="true"
 					class="size-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
 				/>
-				What it’s based on
+				Evidence
 			</summary>
-			<div class="flex flex-col gap-3 px-3 pb-3">
-				<dl class="flex flex-col gap-2">
-					<div>
-						<dt class="text-muted-foreground">Bank Account</dt>
-						<dd data-testid="bank-account">
-							{#if source === undefined && evidence.error}
-								Unavailable.
-							{:else if source === undefined}
-								Loading…
-							{:else if source === null}
-								Unknown.
-							{:else}
-								{labelOf({ name: source.bankName, mask: source.mask })} at {source.connectionName}
-							{/if}
-						</dd>
-					</div>
-					<div>
-						<dt class="text-muted-foreground">
-							{owed ? 'Owed now, says the bank' : 'Balance now, says the bank'}
-						</dt>
-						<dd class="tabular-nums" data-testid="bank-balance">
-							{asked === null ? unasked : formatCents(shown(asked.bankBalance))}
-						</dd>
-					</div>
-					<div>
-						<dt class="text-muted-foreground">When the bank measured it</dt>
-						<dd>Unknown. Not available to Budge.</dd>
-					</div>
-					<div>
-						<dt class="text-muted-foreground">Imported since {since ?? 'the cutover date'}</dt>
-						<dd data-testid="imported-since">
-							{#if imported === undefined && evidence.error}
-								Unavailable.
-							{:else if imported === undefined}
-								Counting…
-							{:else}
-								{imported.count === 0
-									? 'None'
-									: `${transactions(imported.count)}${dated(imported)}`}
-							{/if}
-						</dd>
-					</div>
-					{#if imported !== undefined && imported.count > 0}
-						<div>
-							<dt class="text-muted-foreground">
-								{owed ? 'Their net change in what you owe' : 'Their net amount'}
-							</dt>
-							<dd class="tabular-nums">{formatCents(shown(imported.total))}</dd>
-						</div>
-					{/if}
-					<div>
-						<dt class="text-muted-foreground">
-							Every Transaction since {since ?? 'the cutover date'} arrived?
-						</dt>
-						<dd>Unknown. The bank doesn't say whether its history is complete.</dd>
-					</div>
-				</dl>
-				{#if since !== null}
-					<p>Check your bank statement for the balance at the start of {since}.</p>
-				{/if}
-			</div>
+			<div class="px-3 pb-3"><Facts facts={basis} /></div>
 		</details>
 	{/if}
 	<Dialog.Footer {error}>

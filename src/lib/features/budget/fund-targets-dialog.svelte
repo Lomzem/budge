@@ -73,9 +73,12 @@
 		{#if plan}
 			<Dialog.Header>
 				<Dialog.Title>Fund targets in {plan.name}</Dialog.Title>
-				<p>{formatMonth(plan.month)}</p>
 			</Dialog.Header>
 			<dl class="flex flex-col gap-2 tabular-nums">
+				<div class="flex justify-between gap-2 border-b pb-2">
+					<dt>Month</dt>
+					<dd>{formatMonth(plan.month)}</dd>
+				</div>
 				{#each plan.targets as target (target.categoryId)}
 					<div class="flex flex-wrap justify-between gap-x-3">
 						<dt class="min-w-0 break-words">{target.name}</dt>
@@ -96,9 +99,7 @@
 					<dd class="ml-auto">{formatCents(plan.remaining)}</dd>
 				</div>
 			</dl>
-			<Dialog.Footer
-				error={error || (plan.remaining < 0 ? 'Not enough money in Ready to Assign.' : '')}
-			>
+			<Dialog.Footer error={error || (plan.remaining < 0 ? 'Insufficient funds' : '')}>
 				<Button disabled={pending || plan.remaining < 0} onclick={fund}>
 					{pending ? 'Funding…' : 'Fund targets'}
 				</Button>

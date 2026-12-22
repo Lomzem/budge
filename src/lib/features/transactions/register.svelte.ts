@@ -33,6 +33,7 @@ import {
 	keptCategoriesNote,
 	SelectionPerScope
 } from './selection.svelte';
+import { deletionChanges, replacementChanges, type TransactionChange } from './transactionChanges';
 import {
 	optionOf,
 	rowChoiceFor,
@@ -80,18 +81,16 @@ export function payeeOf(row: Pick<Row, 'payeeName' | 'transfer'>) {
 }
 
 function approvedText(count: number) {
-	return `Approved ${String(count)} ${count === 1 ? 'Transaction' : 'Transactions'}.`;
+	return `Approved ${counted(count, 'Transaction')}`;
 }
 
 function categorizedText(count: number, label: string, approveToo: boolean) {
-	return `${counted(count, 'Transaction')} now ${label}${approveToo ? ' and approved' : ''}.`;
+	return `${counted(count, 'Transaction')} → ${label}${approveToo ? ', approved' : ''}`;
 }
 
 function keptText(label: string, kept: number, restored: number) {
 	const who = restored === 0 ? counted(kept, 'Transaction') : String(kept);
-	const why =
-		kept === 1 ? 'its earlier Category was deleted' : 'their earlier Categories were deleted';
-	return `${who} kept ${label} because ${why}.`;
+	return `${who} unchanged in ${label} (earlier Category deleted)`;
 }
 
 export class RegisterController {
@@ -228,8 +227,18 @@ export class RegisterController {
 			touchedBy(this.undoable).some((id) => this.#picked.has(id) || this.#clearing.has(id))
 	);
 
-	readonly replacement = $derived.by(() => this.#replacement);
+	readonly replacement: readonly TransactionChange[] | undefined = $derived.by(() => {
+		if (this.#replacement === null) return undefined;
+		const { row, option, other } = this.#replacement;
+		const choice = rowChoiceFor(option);
+		const movesTo =
+			choice?.kind === 'transfer' ? this.#accounts.find(choice.accountId)?.name : undefined;
+		return replacementChanges({ ...row, balanceChange: 0 }, other, movesTo);
+	});
 	readonly removal = $derived.by(() => this.#removal.current);
+	readonly removalChanges = $derived.by(() =>
+		this.removal === null ? [] : deletionChanges(this.removal.row)
+	);
 	readonly resolving = $derived.by(() => this.#resolving);
 
 	readonly canShowMore = $derived.by(() => this.#rows.canShowMore);
@@ -238,11 +247,13 @@ export class RegisterController {
 
 	readonly problem = $derived.by(() => {
 		if (this.#problem !== '') return this.#problem;
-		if (this.filters.payeeFailed)
-			return "Budge couldn't load the Payee. Reload or clear the filter.";
-		if (this.#rows.failed) return "Budge couldn't load Transactions. Try reloading the page.";
+		if (this.filters.payeeFailed) return 'Payee: Unavailable';
+		if (this.#rows.failed) return 'Transactions: Unavailable';
 		return '';
 	});
+	readonly needsReload = $derived.by(
+		() => this.#problem === '' && (this.filters.payeeFailed || this.#rows.failed)
+	);
 	readonly announcement = $derived.by(() => this.#announcement);
 	readonly receiptShown = $derived.by(
 		() => this.#receiptScope === this.filters.key && this.problem === ''
@@ -258,12 +269,10 @@ export class RegisterController {
 		const count = this.rows.length;
 		if (count === 0 && this.#incomplete !== undefined) return this.#incomplete;
 		if (this.#rows.bankChangesCut) {
-			const newest = `the newest ${String(BANK_CHANGE_LIMIT)} bank changes`;
-			const rest = 'Resolve them to see the rest.';
-			if (count === 0) return `None of ${newest} is here. ${rest}`;
-			return `${countedTransactions(count, this.filters.values)}, from ${newest}. ${rest}`;
+			const listed = countedTransactions(count, this.filters.values);
+			return `${listed}, newest ${String(BANK_CHANGE_LIMIT)} only`;
 		}
-		if (count === 0 && this.filters.args.bankChanges) return 'No bank changes.';
+		if (count === 0 && this.filters.args.bankChanges) return '0 bank changes';
 		if (count === 0 && this.filters.filtering) return '0 matches';
 		if (this.#compact.current) return `${String(count)} shown`;
 		const shown = countedTransactions(count, this.filters.values);
@@ -272,18 +281,16 @@ export class RegisterController {
 	readonly #unselectedNote = $derived.by(() => {
 		const count = this.#selection.leftTheList?.count;
 		if (count === undefined) return '';
-		return `${counted(count, 'selected Transaction')} left the list and ${count === 1 ? 'was' : 'were'} unselected.`;
+		return `Unselected: ${counted(count, 'Transaction')} not shown`;
 	});
-	readonly selectionNote = $derived.by(() =>
+	readonly selectionNotes: readonly string[] = $derived.by(() =>
 		[
 			this.#unselectedNote,
 			keptCategoriesNote(this.selected),
 			this.categorizable.length > BULK_CATEGORIZE_LIMIT
-				? `Categorize at most ${String(BULK_CATEGORIZE_LIMIT)} at once.`
+				? `Categorize limit: ${String(BULK_CATEGORIZE_LIMIT)}`
 				: ''
-		]
-			.filter((note) => note !== '')
-			.join(' ')
+		].filter((note) => note !== '')
 	);
 
 	readonly editorFocus: FocusReturn = {
@@ -614,10 +621,8 @@ export class RegisterController {
 		}
 		const payee = payeeOf(row);
 		const label = labelOf(this.choicesFor(row), option) ?? 'Category';
-		const kept = remembers ? ' and remembered' : '';
-		this.#receipt(
-			approves ? `Approved ${payee} as ${label}${kept}` : `${label} saved${kept} for ${payee}`
-		);
+		const kept = remembers ? ', remembered' : '';
+		this.#receipt(`${approves ? 'Approved ' : ''}${payee} → ${label}${kept}`);
 		await tick();
 		this.focus.afterPick(row, at, waiting, approves);
 	}
@@ -650,7 +655,7 @@ export class RegisterController {
 		this.#approving.delete(row._id);
 		if (!approved.ok) {
 			this.#withdraw(announced);
-			if (operation.inView()) this.#problem = `Budge couldn't approve ${payee}. Try again.`;
+			if (operation.inView()) this.#problem = `Approve failed: ${payee}`;
 			return;
 		}
 		operation.retireOverlapping([row._id]);
@@ -658,7 +663,7 @@ export class RegisterController {
 			!operation.claimUndo({
 				kind: 'approved',
 				transactionIds: [row._id],
-				text: `Approved ${payee}.`
+				text: `Approved ${payee}`
 			})
 		) {
 			if (operation.inView()) this.#receipt(`Approved ${payee}`);
@@ -695,7 +700,7 @@ export class RegisterController {
 		);
 		this.#bulkApproval = null;
 		if (!approved.ok) {
-			if (operation.inView()) this.#problem = "Budge couldn't approve the Transactions. Try again.";
+			if (operation.inView()) this.#problem = 'Approve failed';
 			return;
 		}
 		operation.retireOverlapping(approved.value);
@@ -721,7 +726,7 @@ export class RegisterController {
 		this.#bulkCategorization = new Map(
 			changing.map((row) => [row._id, { accountId: row.accountId, approved: row.approved }])
 		);
-		const label = labelOf(this.bulkChoices, option) ?? 'their Category';
+		const label = labelOf(this.bulkChoices, option) ?? 'Category';
 		const saved = await attempt(() =>
 			this.#categorizeMany({
 				transactionIds: changing.map((row) => row._id),
@@ -762,20 +767,16 @@ export class RegisterController {
 		const restored = await attempt(async () => {
 			if (entry.kind === 'approved') {
 				const count = await this.#unapprove({ transactionIds: entry.transactionIds });
-				return `${String(count)} back to Unapproved.`;
+				return `${counted(count, 'Transaction')} → Unapproved`;
 			}
 			const { restored: back, kept } = await this.#undoCategorizeMany(entry.record);
-			const putBack = back > 0 || kept === 0 ? [`${counted(back, 'Transaction')} put back.`] : [];
-			return [...putBack, ...(kept > 0 ? [keptText(entry.label, kept, back)] : [])].join(' ');
+			const putBack = back > 0 || kept === 0 ? [`${counted(back, 'Transaction')} restored`] : [];
+			return [...putBack, ...(kept > 0 ? [keptText(entry.label, kept, back)] : [])].join(', ');
 		});
 		if (!restored.ok) {
 			const outcome = taken.putBack();
 			if (outcome === 'retired' || !operation.inView()) return;
-			const action = entry.kind === 'approved' ? 'undo the approvals' : 'put the Categories back';
-			this.#problem =
-				outcome === 'restored'
-					? `Budge couldn't ${action}. Try again.`
-					: `Budge couldn't ${action}.`;
+			this.#problem = 'Undo failed';
 			return;
 		}
 		if (!operation.claimUndo({ kind: 'undone', text: restored.value })) return;
@@ -805,7 +806,7 @@ export class RegisterController {
 		}
 		retire([row._id]);
 		const payee = payeeOf(row);
-		this.#announce(keep === 'bank' ? `Took the bank's version of ${payee}` : `Kept your ${payee}`);
+		this.#announce(`${payee} → ${keep === 'bank' ? 'Bank version' : 'Unchanged'}`);
 		await tick();
 		return this.focus.afterResolve(row, at);
 	}

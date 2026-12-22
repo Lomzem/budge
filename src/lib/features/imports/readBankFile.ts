@@ -8,7 +8,7 @@ export type ReadBankFile = { ok: true; file: BankFile } | { ok: false; message: 
 
 export async function readBankFile(file: File, cutoverDate: string): Promise<ReadBankFile> {
 	if (file.size > MAX_FILE_BYTES) {
-		return { ok: false, message: 'This file is too large to be a bank export.' };
+		return { ok: false, message: 'File: over 5 MB' };
 	}
 	const text = await file.text();
 	return await Effect.runPromise(

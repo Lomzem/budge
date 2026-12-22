@@ -10,14 +10,19 @@ export async function choose(field: Locator, option: string | RegExp) {
 	await expect(listbox).toBeHidden();
 }
 
+export async function optionLabels(listbox: Locator) {
+	const texts = await listbox.getByRole('option').allInnerTexts();
+	return texts.map((text) => text.split('\n')[0]?.trim() ?? '');
+}
+
 export async function choicesOf(field: Locator) {
 	await field.click();
 	const listbox = field.page().getByRole('listbox');
 	await expect(listbox).toBeVisible();
-	const names = await listbox.getByRole('option').allInnerTexts();
+	const names = await optionLabels(listbox);
 	await field.press('Escape');
 	await expect(listbox).toBeHidden();
-	return names.map((name) => name.trim());
+	return names;
 }
 
 export interface JourneyContext {
@@ -47,7 +52,7 @@ export function typed(amountInCents: number) {
 
 export async function openAccount(page: Page, name: string) {
 	await page
-		.getByRole('navigation', { name: 'Sections and Accounts' })
+		.getByRole('navigation', { name: 'Accounts', exact: true })
 		.getByRole('link', { name: new RegExp(`^${name}`) })
 		.click();
 	await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();

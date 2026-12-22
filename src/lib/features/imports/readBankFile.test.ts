@@ -33,7 +33,7 @@ describe('reading a bank file by size', () => {
 
 		expect(await readBankFile(file, CUTOVER_DATE)).toEqual({
 			ok: false,
-			message: 'This file is too large to be a bank export.'
+			message: 'File: over 5 MB'
 		});
 	});
 });

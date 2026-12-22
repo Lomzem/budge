@@ -65,11 +65,6 @@
 	];
 
 	const scope = $derived(selectedIds.length > 0 ? selectedIds : undefined);
-	const scopeLabel = $derived.by(() => {
-		if (selectedIds.length === 0) return 'All categories';
-		if (selectedIds.length === 1) return '1 selected category';
-		return `${String(selectedIds.length)} selected categories`;
-	});
 	const triggerLabel = $derived(
 		selectedIds.length > 0 ? `Auto-Assign (${String(selectedIds.length)} selected)` : 'Auto-Assign'
 	);
@@ -113,12 +108,12 @@
 				<span>{item.label}</span>
 				{#if item.plan.exceedsLimit}
 					<span class="text-xs text-muted-foreground">
-						Select up to {MAX_PLAN_CHANGES} categories
+						Limit: {MAX_PLAN_CHANGES} Categories
 					</span>
 				{:else if item.plan.affectedCount > 0}
 					<span class="text-xs text-muted-foreground">
 						{item.plan.affectedCount}
-						{item.plan.affectedCount === 1 ? 'category' : 'categories'}
+						{item.plan.affectedCount === 1 ? 'Category' : 'Categories'}
 					</span>
 				{/if}
 			</span>
@@ -139,8 +134,6 @@
 		{/snippet}
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content align="start">
-		<DropdownMenu.Label>{scopeLabel}</DropdownMenu.Label>
-		<DropdownMenu.Separator />
 		{#each primaryPlans as item (item.mode)}
 			{@render planRow(item)}
 		{/each}

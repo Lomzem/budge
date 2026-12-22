@@ -14,8 +14,9 @@
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import type { FocusReturn } from '$lib/shared/focusReturn';
 	import { errorLabel } from '$lib/shared/errorLabel';
+	import Facts from '$lib/shared/facts.svelte';
 
-	import { labelOf, rowsOf } from './held';
+	import { labelOf, waitingRows } from './held';
 
 	type AccountKind = 'cash' | 'creditCard';
 	interface MappedAccount {
@@ -48,8 +49,7 @@
 			)
 		)
 	);
-	const kindName = (kind: AccountKind) =>
-		kind === 'creditCard' ? 'a credit card' : 'a cash Account';
+	const kindName = (kind: AccountKind) => (kind === 'creditCard' ? 'Credit card' : 'Cash');
 	const dialog = new DialogSession<{
 		bankAccount: {
 			_id: Id<'connectionAccounts'>;
@@ -83,7 +83,7 @@
 			bankAccount: {
 				_id: account._id,
 				label: labelOf(account),
-				waiting: rowsOf(account),
+				waiting: waitingRows(account),
 				kind: account.kind
 			},
 			choice: (account.kind === null ? undefined : sameName(account)?._id) ?? 'new',
@@ -130,11 +130,11 @@
 		const session = dialog.current;
 		if (session === null) return;
 		if (session.choice === '') {
-			session.error = 'Choose where these transactions go.';
+			session.error = 'Destination: Required';
 			return;
 		}
 		if (session.choice === 'new' && session.kind === '') {
-			session.error = "Choose this Account's type: cash or credit card.";
+			session.error = 'Type: Required';
 			document.getElementById('held-new-cash')?.focus();
 			return;
 		}
@@ -155,7 +155,7 @@
 			return;
 		}
 		if (saved.value === null) {
-			session.error = 'That Account is gone. Choose another Account.';
+			session.error = 'Account: Not found';
 			return;
 		}
 		session.mapped = saved.value;
@@ -166,8 +166,9 @@
 	{@const target = accounts.find(session.choice)}
 	{@const untyped = session.error !== '' && session.choice === 'new' && session.kind === ''}
 	<form class="flex flex-col gap-5" onsubmit={decide}>
+		<Facts facts={[{ label: 'Rows to set up', value: session.bankAccount.waiting }]} />
 		<fieldset class="flex flex-col gap-3">
-			<legend class="mb-3 font-bold">Where its transactions go</legend>
+			<legend class="mb-3 font-bold">Destination</legend>
 			<RadioGroup.Root bind:value={session.choice} onValueChange={() => void showDetails()}>
 				<div class="flex min-h-9 items-center gap-2.5">
 					<RadioGroup.Item value="new" id="held-to-new" />
@@ -185,7 +186,7 @@
 							<Label for="held-to-{account._id}">Into {account.name}</Label>
 							{#if feeder !== undefined}
 								<span id="held-fed-{account._id}" class="text-sm text-muted-foreground">
-									Already fed by {feeder}
+									Bank Connection: {feeder}
 								</span>
 							{/if}
 						</div>
@@ -193,7 +194,7 @@
 				{/each}
 				<div class="flex min-h-9 items-center gap-2.5">
 					<RadioGroup.Item value="ignore" id="held-ignore" />
-					<Label for="held-ignore">Nowhere: ignore this bank Account</Label>
+					<Label for="held-ignore">Ignore this bank Account</Label>
 				</div>
 			</RadioGroup.Root>
 		</fieldset>
@@ -215,7 +216,7 @@
 					>
 						<div class="flex min-h-9 items-center gap-2.5">
 							<RadioGroup.Item value="cash" id="held-new-cash" />
-							<Label for="held-new-cash">Cash, such as checking or savings</Label>
+							<Label for="held-new-cash">Cash</Label>
 						</div>
 						<div class="flex min-h-9 items-center gap-2.5">
 							<RadioGroup.Item value="creditCard" id="held-new-credit" />
@@ -225,18 +226,23 @@
 				</fieldset>
 			</fieldset>
 		{:else if target !== undefined && session.bankAccount.kind === null}
-			<p bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
-				The bank didn't say its kind. Make sure it's {kindName(target.kind)}.
-			</p>
+			<div bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
+				<Facts
+					facts={[
+						{ label: 'Bank Account type', value: 'Unknown' },
+						{ label: `${target.name} type`, value: kindName(target.kind) }
+					]}
+				/>
+			</div>
 		{:else if session.choice === 'ignore'}
-			<p bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
-				Its waiting transactions are deleted. Bring it back from its Bank card.
-			</p>
+			<div bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
+				<Facts facts={[{ label: 'Rows to set up', value: 'Deleted', tone: 'destructive' }]} />
+			</div>
 		{/if}
 		<Dialog.Footer error={session.error} errorId="held-error">
 			<div class="grid min-w-40">
 				<Button type="submit" disabled={dialog.pending('save')}>
-					{session.choice === 'ignore' ? 'Ignore' : 'Import its transactions'}
+					{session.choice === 'ignore' ? 'Ignore' : 'Import transactions'}
 				</Button>
 			</div>
 		</Dialog.Footer>
@@ -266,9 +272,6 @@
 				{:else}
 					<Dialog.Header>
 						<Dialog.Title>{session.bankAccount.label}</Dialog.Title>
-						<Dialog.Description>
-							{session.bankAccount.waiting}
-						</Dialog.Description>
 					</Dialog.Header>
 					{@render choiceForm(session)}
 				{/if}

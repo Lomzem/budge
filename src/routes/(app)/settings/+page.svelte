@@ -26,30 +26,34 @@
 		<div class="p-5 sm:p-6">
 			<CutoverDate />
 		</div>
-		<section aria-labelledby="theme-heading" class="flex flex-col gap-3 p-5 sm:p-6">
-			<h2 id="theme-heading" class="text-lg font-bold">Theme</h2>
-			<RadioGroup.Root
-				aria-labelledby="theme-heading"
-				value={theme.choice}
-				onValueChange={(value) => {
-					const choice = THEME_CHOICES.find((c) => c === value);
-					if (choice) theme.choose(choice);
-				}}
-			>
-				{#each THEME_CHOICES as choice (choice)}
-					<Label for="theme-{choice}">
-						<RadioGroup.Item value={choice} id="theme-{choice}" />
-						<span class="flex min-h-11 flex-1 cursor-pointer items-center">
-							{themeLabels[choice]}
-						</span>
-					</Label>
-				{/each}
-			</RadioGroup.Root>
-		</section>
-		<section aria-labelledby="export-heading" class="flex flex-col gap-3 p-5 sm:p-6">
-			<h2 id="export-heading" class="text-lg font-bold">Export</h2>
-			<ExportButtons />
-		</section>
+		<div class="p-5 sm:p-6">
+			<fieldset class="min-w-0">
+				<legend id="theme-legend" class="mb-3 text-lg font-bold">Theme</legend>
+				<RadioGroup.Root
+					aria-labelledby="theme-legend"
+					value={theme.choice}
+					onValueChange={(value) => {
+						const choice = THEME_CHOICES.find((c) => c === value);
+						if (choice) theme.choose(choice);
+					}}
+				>
+					{#each THEME_CHOICES as choice (choice)}
+						<Label for="theme-{choice}">
+							<RadioGroup.Item value={choice} id="theme-{choice}" />
+							<span class="flex min-h-11 flex-1 cursor-pointer items-center">
+								{themeLabels[choice]}
+							</span>
+						</Label>
+					{/each}
+				</RadioGroup.Root>
+			</fieldset>
+		</div>
+		<div class="p-5 sm:p-6">
+			<fieldset class="min-w-0">
+				<legend class="mb-3 text-lg font-bold">Export</legend>
+				<ExportButtons />
+			</fieldset>
+		</div>
 		<div class="p-5 sm:p-6">
 			<SignOutButton />
 		</div>

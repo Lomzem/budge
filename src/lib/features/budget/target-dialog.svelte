@@ -56,16 +56,16 @@
 
 	function read(): TargetDefinition | string {
 		const cents = parseCents(amount);
-		if (cents === undefined || cents <= 0) return 'Enter an amount above zero, such as 50.00.';
+		if (cents === undefined || cents <= 0) return 'Invalid amount: above $0.00';
 		if (kind === 'monthly') {
 			return dueDay === ''
 				? { kind, amount: cents, mode }
 				: { kind, amount: cents, mode, dueDay: Number(dueDay) };
 		}
-		if (!isIsoDate(date)) return 'Pick a date.';
+		if (!isIsoDate(date)) return 'Date: Required';
 		if (!repeats) return { kind, amount: cents, firstDate: date };
 		const every = Number(everyMonths);
-		if (!isRepeatInterval(every)) return `Repeat every 1 to ${String(MAX_REPEAT_MONTHS)} months.`;
+		if (!isRepeatInterval(every)) return `Repeat months: 1–${String(MAX_REPEAT_MONTHS)}`;
 		return { kind, amount: cents, firstDate: date, everyMonths: every };
 	}
 

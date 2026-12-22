@@ -376,7 +376,7 @@ function selectionOf(draft: Draft, world: World): Selection {
 	if (memory.kind === 'failed') {
 		return {
 			kind: 'recallFailed',
-			message: "Budge couldn't look up this Payee's remembered Category. Pick one to save."
+			message: 'Remembered Category: Unavailable'
 		};
 	}
 	if (memory.data === null) return { kind: 'uncategorized' };
@@ -384,7 +384,7 @@ function selectionOf(draft: Draft, world: World): Selection {
 	if (world.categories.kind === 'failed') {
 		return {
 			kind: 'recallFailed',
-			message: "Budge couldn't load the Categories. Pick Uncategorized or a Transfer to save."
+			message: 'Categories: Unavailable'
 		};
 	}
 	const remembered = categoryIn(world, memory.data);
@@ -579,25 +579,21 @@ function invalid(message: string, field: Field): Payload {
 function lineProblem(
 	line: Draft['lines'][number],
 	number: string,
-	removable: boolean,
 	world: World
 ): Payload | undefined {
 	const categoryId = categoryIn(world, line.categoryId);
 	const blank = line.amount.trim() === '';
 	if (categoryId === undefined && line.categoryId === '' && blank) {
-		const fix = removable ? 'Fill it in, or remove the line.' : 'Pick its Category and amount.';
-		return invalid(`Line ${number} is empty. ${fix}`, { kind: 'lineCategory', key: line.key });
+		return invalid(`Line ${number}: Empty`, { kind: 'lineCategory', key: line.key });
 	}
 	if (categoryId === undefined) {
-		return invalid(`Pick a Category for line ${number}.`, { kind: 'lineCategory', key: line.key });
+		return invalid(`Line ${number} Category: Required`, { kind: 'lineCategory', key: line.key });
 	}
 	if (parseCents(line.amount) !== undefined) return undefined;
-	return invalid(
-		blank
-			? `Enter line ${number}'s amount${removable ? ', or remove the line' : ''}.`
-			: `Enter line ${number}'s amount, such as 12.50.`,
-		{ kind: 'lineAmount', key: line.key }
-	);
+	return invalid(blank ? `Line ${number} amount: Required` : `Line ${number}: Invalid amount`, {
+		kind: 'lineAmount',
+		key: line.key
+	});
 }
 
 function withLastBlankFilled(draft: Draft, world: World): Draft {
@@ -611,9 +607,8 @@ function withLastBlankFilled(draft: Draft, world: World): Draft {
 function splitsOf(typed: Draft, world: World) {
 	const draft = withLastBlankFilled(typed, world);
 	const splits = [];
-	const removable = draft.lines.length > 2;
 	for (const [index, line] of draft.lines.entries()) {
-		const problem = lineProblem(line, String(index + 1), removable, world);
+		const problem = lineProblem(line, String(index + 1), world);
 		if (problem !== undefined) return problem;
 		const categoryId = categoryIn(world, line.categoryId);
 		const cents = parseCents(line.amount);
@@ -624,12 +619,11 @@ function splitsOf(typed: Draft, world: World) {
 	const last = draft.lines.at(-1);
 	const lastAmount: Field =
 		last === undefined ? { kind: 'category' } : { kind: 'lineAmount', key: last.key };
-	if (splits.length < 2) return invalid('A split needs two or more lines.', lastAmount);
+	if (splits.length < 2) return invalid('Split lines: 2 required', lastAmount);
 	const remainder = remainderOf(draft) ?? 0;
-	if (remainder > 0)
-		return invalid(`${formatCents(remainder)} is still left to split.`, lastAmount);
+	if (remainder > 0) return invalid(`${formatCents(remainder)} left to split`, lastAmount);
 	if (remainder < 0) {
-		return invalid(`The lines are ${formatCents(-remainder)} over the amount.`, lastAmount);
+		return invalid(`${formatCents(-remainder)} over the amount`, lastAmount);
 	}
 	return splits;
 }
@@ -654,9 +648,9 @@ function payloadOf(
 ): Payload {
 	const account = world.accounts.find((a) => a._id === draft.accountId);
 	const amount = signedAmount(draft);
-	if (!account) return invalid('Pick an Account.', { kind: 'account' });
+	if (!account) return invalid('Account: Required', { kind: 'account' });
 	if (amount === undefined) {
-		return invalid('Enter the amount, such as 12.50.', { kind: 'amount' });
+		return invalid('Invalid amount', { kind: 'amount' });
 	}
 	const shared = { accountId: account._id, date: draft.date, amount, memo: draft.memo };
 	switch (choice.kind) {
@@ -679,7 +673,7 @@ function payloadOf(
 		}
 		case 'transfer': {
 			const other = transferAccounts.find((a) => a._id === choice.accountId);
-			if (!other) return invalid('Pick another Account to transfer with.', { kind: 'category' });
+			if (!other) return invalid('Transfer Account: Required', { kind: 'category' });
 			const noPayeeOrCategory = { payee: '' };
 			return {
 				kind: 'ready',
@@ -737,7 +731,7 @@ export function view<Candidate extends TransferCandidate>(
 			? transfer.candidates.find((candidate) => candidate._id === transfer.link)
 			: undefined;
 	let payload: Payload;
-	if (!isIsoDate(draft.date)) payload = invalid('Enter a real date.', { kind: 'date' });
+	if (!isIsoDate(draft.date)) payload = invalid('Invalid date', { kind: 'date' });
 	else if (choice === undefined || waiting) payload = { kind: 'waiting' };
 	else payload = payloadOf(draft, world, choice, transferAccounts, linked, remembering);
 	return {

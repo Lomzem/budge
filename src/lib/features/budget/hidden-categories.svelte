@@ -113,8 +113,11 @@
 {/snippet}
 
 {#if rows.length > 0}
-	<section aria-labelledby="hidden-heading" class="flex max-w-md flex-col gap-2">
-		<h2 id="hidden-heading" class="text-sm font-semibold text-muted-foreground">Hidden</h2>
+	<section aria-label="Hidden" class="flex max-w-md flex-col gap-2">
+		<div class="flex justify-between gap-4 text-sm font-semibold text-muted-foreground">
+			<span>Hidden</span>
+			<span class="tabular-nums">{rows.length}</span>
+		</div>
 		<ul class="flex flex-col divide-y rounded-lg border bg-card">
 			{#each rows as row (row.id)}
 				<li class="flex min-h-11 flex-wrap items-center gap-x-4 px-4 py-1.5">

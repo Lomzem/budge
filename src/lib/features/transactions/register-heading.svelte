@@ -39,11 +39,11 @@
 							All Accounts <span>{formatCents(sum(accounts.all))}</span>
 						</a>
 						{#each accounts.groups as group (group.label)}
-							<h2
+							<div
 								class="flex justify-between gap-2 border-t px-2 pt-2 font-bold text-muted-foreground"
 							>
 								{group.label}<span>{formatCents(sum(group.accounts))}</span>
-							</h2>
+							</div>
 							{#each group.accounts as item (item._id)}
 								<a
 									class="flex min-h-11 items-center justify-between gap-2 rounded-md px-2 hover:bg-accent active:bg-pressed aria-current:bg-muted"

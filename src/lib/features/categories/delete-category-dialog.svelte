@@ -9,7 +9,8 @@
 	import SelectField from '$lib/shared/select-field.svelte';
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import type { FocusDestination, FocusReturn } from '$lib/shared/focusReturn';
-	import { errorLabel } from '$lib/shared/errorLabel';
+	import { errorLabel, thrownErrorLabel } from '$lib/shared/errorLabel';
+	import ReloadButton from '$lib/shared/reload-button.svelte';
 
 	import MergeHistory from './merge-history.svelte';
 	import type { ManagedGroup } from './categoryActions.svelte';
@@ -47,6 +48,10 @@
 			.filter((group) => group.categories.length > 0)
 	);
 
+	const destination = $derived(
+		choices.flatMap((group) => group.categories).find((choice) => choice._id === destinationId)
+	);
+
 	export function reset() {
 		dialog.open({});
 		destinationId = '';
@@ -56,14 +61,7 @@
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (!preview.data || dialog.pending('save')) return;
-		const destination = choices
-			.flatMap((group) => group.categories)
-			.find((c) => c._id === destinationId);
-		if (!category || !destination) {
-			error = 'Pick a Category to move its history to.';
-			return;
-		}
+		if (!preview.data || dialog.pending('save') || !category || !destination) return;
 		const { id } = category;
 		const removed = await dialog.run('save', () =>
 			remove({ categoryId: id, destinationId: destination._id })
@@ -93,28 +91,30 @@
 	<Dialog.Content returnFocus={afterDelete} showCloseButton={!dialog.pending('save')}>
 		<Dialog.Header>
 			<Dialog.Title>Merge {category?.name ?? 'Category'}</Dialog.Title>
-			<p class="break-words text-destructive">
-				Permanently deletes {category?.name}{preview.data?.removesTarget ? ' and its Target' : ''}.
-			</p>
 		</Dialog.Header>
 		{#if preview.error}
-			<p role="alert" class="text-destructive">Couldn't load history. Reopen Merge to retry.</p>
+			<p role="alert" class="text-destructive">{thrownErrorLabel(preview.error, 'History')}</p>
+			<Dialog.Footer>
+				<ReloadButton />
+			</Dialog.Footer>
 		{:else if !preview.data}
 			<p role="status">Loading history…</p>
-		{:else if choices.length === 0}
-			<p role="alert">Add another Category first.</p>
 		{:else}
 			<form class="flex flex-col gap-4" onsubmit={submit}>
-				<MergeHistory preview={preview.data} />
+				<MergeHistory
+					preview={preview.data}
+					source={category?.name ?? 'Category'}
+					destination={destination?.name}
+				/>
 				<div class="flex flex-col gap-2">
-					<Label for="delete-category-destination">Merge history into</Label>
+					<Label for="delete-category-destination">Destination</Label>
 					<SelectField
 						id="delete-category-destination"
 						required
 						wrap
-						disabled={dialog.pending('save')}
+						disabled={dialog.pending('save') || choices.length === 0}
 						bind:value={destinationId}
-						placeholder="Pick a Category"
+						placeholder={choices.length === 0 ? 'No other Category' : 'Pick a Category'}
 						choices={choices.map((group) => ({
 							group: group.name,
 							choices: group.categories.map((choice) => ({ value: choice._id, label: choice.name }))
@@ -122,8 +122,12 @@
 					/>
 				</div>
 				<Dialog.Footer {error}>
-					<Button type="submit" variant="destructive" disabled={dialog.pending('save')}>
-						Merge Categories
+					<Button
+						type="submit"
+						variant="destructive"
+						disabled={destination === undefined || dialog.pending('save')}
+					>
+						Merge
 					</Button>
 				</Dialog.Footer>
 			</form>

@@ -34,7 +34,7 @@ describe('the register count names the filter that narrowed it', () => {
 			shown: 'bank changes',
 			count: 1,
 			values: { status: BANK_CHANGES },
-			line: '1 Transaction the bank changed'
+			line: '1 Transaction with bank changes'
 		},
 		{
 			shown: 'a search on Unapproved',

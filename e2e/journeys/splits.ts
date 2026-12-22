@@ -80,7 +80,7 @@ export const splits = {
 					await expect(dialog.getByLabel('Memo', { exact: true })).toBeFocused();
 					await dialog.getByLabel('Memo', { exact: true }).fill(memo);
 					const category = dialog.getByLabel('Category or Transfer');
-					await expect(category).toHaveText('Looking up the remembered Category…');
+					await expect(category).toHaveText('Loading…');
 					await category.click();
 					const split = page.getByRole('option', { name: 'Split across Categories', exact: true });
 					const box = await split.boundingBox();
@@ -100,22 +100,16 @@ export const splits = {
 					await expect(dialog.getByLabel('Line 1 amount')).toHaveValue('');
 					await expect(remainder).toHaveText('$50.00 left to split');
 					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-					await expect(dialog.getByRole('alert')).toHaveText(
-						'Line 1 is empty. Pick its Category and amount.'
-					);
+					await expect(dialog.getByRole('alert')).toHaveText('Line 1: Empty');
 					const lineOneCategory = dialog.getByLabel('Line 1 Category');
 					await expect(lineOneCategory).toBeFocused();
 					await expect(lineOneCategory).toHaveAttribute('aria-invalid', 'true');
-					await expect(lineOneCategory).toHaveAccessibleDescription(
-						'Line 1 is empty. Pick its Category and amount.'
-					);
+					await expect(lineOneCategory).toHaveAccessibleDescription('Line 1: Empty');
 					await choose(lineOneCategory, 'Groceries');
-					await expect(dialog.getByRole('alert')).toHaveText("Enter line 1's amount.");
+					await expect(dialog.getByRole('alert')).toHaveText('Line 1 amount: Required');
 					await expect(lineOneCategory).not.toHaveAttribute('aria-invalid');
 					await dialog.getByLabel('Line 1 amount').fill('30.00');
-					await expect(dialog.getByRole('alert')).toHaveText(
-						'Line 2 is empty. Pick its Category and amount.'
-					);
+					await expect(dialog.getByRole('alert')).toHaveText('Line 2: Empty');
 					await expect(remainder).toHaveText('$20.00 left to split');
 				}
 			);
@@ -134,9 +128,7 @@ export const splits = {
 					await dialog.getByLabel('Line 3 amount').fill('9.00');
 					await expect(remainder).toHaveText('$1.00 over the amount');
 					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-					await expect(dialog.getByRole('alert')).toHaveText(
-						'The lines are $1.00 over the amount.'
-					);
+					await expect(dialog.getByRole('alert')).toHaveText('$1.00 over the amount');
 					await expect(dialog.getByLabel('Line 3 amount')).toBeFocused();
 					await dialog.getByLabel('Line 3 amount').fill('8.00');
 					await expect(remainder).toHaveText('Fully split');
@@ -261,7 +253,7 @@ export const splits = {
 				async () => {
 					await page.keyboard.press('Escape');
 					await page
-						.getByRole('alertdialog', { name: 'Discard your changes?' })
+						.getByRole('alertdialog', { name: 'Discard changes' })
 						.getByRole('button', { name: 'Discard' })
 						.click();
 					await expect(dialog).toBeHidden();
@@ -273,9 +265,9 @@ export const splits = {
 					const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
 					await choose(editing.getByLabel('Category or Transfer'), 'Groceries');
 					await editing.getByRole('button', { name: /^Save/ }).click();
-					const remove = page.getByRole('alertdialog', { name: 'Remove these split lines?' });
-					await expect(remove).toContainText('2 split lines and their memos');
-					await remove.getByRole('button', { name: 'Keep editing' }).click();
+					const remove = page.getByRole('alertdialog', { name: 'Remove split lines' });
+					await expect(remove).toContainText('Split lines 2 → 0');
+					await remove.getByRole('button', { name: 'Cancel' }).click();
 					await editing.getByRole('button', { name: 'Split', exact: true }).click();
 					await expect(editing.getByLabel('Line 1 memo')).toHaveValue('Pantry restock');
 					await expect(editing.getByLabel('Line 2 memo')).toHaveValue('Birthday present');
@@ -297,8 +289,8 @@ export const splits = {
 					await editing.getByRole('button', { name: 'Remove line 3' }).click();
 					await choose(category, 'Groceries');
 					await save.click();
-					const remove = page.getByRole('alertdialog', { name: 'Remove these split lines?' });
-					await expect(remove).toContainText('2 split lines and their memos');
+					const remove = page.getByRole('alertdialog', { name: 'Remove split lines' });
+					await expect(remove).toContainText('Split lines 2 → 0');
 
 					const other = await page.context().newPage();
 					await withCleanup(
@@ -323,12 +315,12 @@ export const splits = {
 					);
 
 					const confirm = remove.getByRole('button', { name: 'Save' });
-					await expect(remove).toContainText('2 split lines and their memos');
+					await expect(remove).toContainText('Split lines 2 → 0');
 					await confirm.click();
 					await expect(editing.getByRole('alert')).toHaveText('Transaction: Changed elsewhere');
 					await save.click();
-					await expect(remove).toContainText('2 split lines and their memos');
-					await remove.getByRole('button', { name: 'Keep editing' }).click();
+					await expect(remove).toContainText('Split lines 2 → 0');
+					await remove.getByRole('button', { name: 'Cancel' }).click();
 					await page.keyboard.press('Escape');
 					await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
 					await expect(editing).toBeHidden();
@@ -343,7 +335,7 @@ export const splits = {
 					await expect(editing.getByLabel('Line 3 memo')).toHaveValue('Espresso');
 					await choose(category, 'Groceries');
 					await save.click();
-					await expect(remove).toContainText('3 split lines and their memos');
+					await expect(remove).toContainText('Split lines 3 → 0');
 					await confirm.click();
 					await expect(editing).toBeHidden();
 					await warehouse.click();

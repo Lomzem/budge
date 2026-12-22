@@ -71,9 +71,8 @@
 			</button>
 		{/snippet}
 	</Popover.Trigger>
-	<Popover.Content align="end">
+	<Popover.Content align="end" aria-label="Ready to Assign">
 		<div class="flex flex-col gap-3 p-3">
-			<p class="font-semibold">Ready to Assign</p>
 			<dl class="flex flex-col gap-1.5 text-sm tabular-nums">
 				<div class="flex justify-between gap-4">
 					<dt class="text-muted-foreground">Income</dt>
@@ -131,7 +130,7 @@
 					</Button>
 					{#if underfunded.exceedsLimit}
 						<p class="text-xs text-muted-foreground">
-							Select up to {MAX_PLAN_CHANGES} categories
+							Limit: {MAX_PLAN_CHANGES} Categories
 						</p>
 					{/if}
 				</div>

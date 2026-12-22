@@ -178,9 +178,9 @@
 		moving = false;
 		if (ok) {
 			if (amount === sentAmount) amount = '';
-			done = `Moved ${formatCents(sentCents)} from ${category.name} to Ready to Assign.`;
+			done = `${category.name} → Ready to Assign ${formatCents(sentCents)}`;
 		} else {
-			moveError = budget.actionError || "Budge couldn't move the money. Try again.";
+			moveError = budget.actionError || 'Move failed';
 		}
 	}
 
@@ -207,7 +207,7 @@
 				focusAfterSave();
 			}
 		}
-		done = `Moved ${formatCents(sentCents)} from ${from.name} to ${to.name}.`;
+		done = `${from.name} → ${to.name} ${formatCents(sentCents)}`;
 	}
 
 	async function move(event: SubmitEvent) {
@@ -217,11 +217,11 @@
 		done = '';
 		if (moving || covering) return;
 		if (!toReadyToAssign && other === undefined) {
-			refuseMove('move-category', 'Pick a Category.');
+			refuseMove('move-category', 'Category: Required');
 			return;
 		}
 		if (cents === undefined || cents <= 0) {
-			refuseMove('move-amount', 'Enter an amount above zero, such as 25.00.');
+			refuseMove('move-amount', 'Invalid amount: above $0.00');
 			return;
 		}
 		if (toReadyToAssign) await moveBackToReadyToAssign(cents, amount);
@@ -234,7 +234,7 @@
 	}
 
 	function announceAssigned(cents: number) {
-		done = `Assigned ${formatCents(cents)} to ${category.name} from Ready to Assign.`;
+		done = `Ready to Assign → ${category.name} ${formatCents(cents)}`;
 		focusAfterSave();
 	}
 
@@ -249,7 +249,7 @@
 			coverError = errorLabel(covered.error, 'Cover');
 			return;
 		}
-		done = `Covered ${formatCents(covered.value)} for ${name} from Ready to Assign.`;
+		done = `Ready to Assign → ${name} ${formatCents(covered.value)}`;
 		focusAfterSave();
 	}
 
@@ -311,7 +311,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section
+<aside
 	bind:this={section}
 	id="category-inspector"
 	aria-label={category.name}
@@ -336,12 +336,7 @@
 			}}
 		>
 			{#snippet children(name: string)}
-				<h2 class="min-w-0 flex-1 text-lg font-semibold break-words">
-					{name}
-					{#if hidden}<span class="block text-xs font-normal text-muted-foreground">
-							Hidden
-						</span>{/if}
-				</h2>
+				<div class="min-w-0 flex-1 text-lg font-semibold break-words">{name}</div>
 			{/snippet}
 		</InlineName>
 		<div class="flex shrink-0 items-center">
@@ -404,6 +399,12 @@
 	{/if}
 
 	<dl class="flex flex-col gap-2 text-sm">
+		{#if hidden}
+			<div class="flex items-center justify-between gap-4">
+				<dt class="text-muted-foreground">Status</dt>
+				<dd>Hidden</dd>
+			</div>
+		{/if}
 		{#each breakdown as row (row.label)}
 			{#if editAssigned && row.assigned}
 				<div class="flex items-center justify-between gap-4">
@@ -481,55 +482,62 @@
 
 	{#if category.payment}
 		{#if category.payment.waitingOn.length > 0 || category.payment.uncovered > 0}
-			<section aria-labelledby="payment-heading" class="flex flex-col gap-2">
-				<h3 id="payment-heading" class="text-sm font-medium">Card payment</h3>
-				{#each category.payment.waitingOn as item (item.id)}
-					<button
-						type="button"
-						class="flex min-h-9 items-center justify-between gap-2 rounded-sm text-left text-sm text-warning active:bg-pressed pointer-coarse:min-h-11"
-						onclick={() => {
-							onwaiting(item.id);
-						}}
-					>
-						<span class="min-w-0 break-words underline underline-offset-4">
-							Waiting on {item.name}
-						</span>
-						<span class="tabular-nums">{formatCents(item.amount)}</span>
-					</button>
-				{/each}
-				{#if category.payment.uncovered > 0}
-					<p class="text-sm text-warning">Unfunded debt</p>
-					<AssignNeededButton
-						categoryId={openedForId}
-						needed={category.payment.uncovered}
-						variant={category.available < 0 ? 'outline' : 'default'}
-						onassigned={announceAssigned}
-					/>
-				{/if}
-			</section>
+			<div class="border-t pt-4">
+				<fieldset class="flex min-w-0 flex-col gap-2">
+					<legend class="mb-2 text-sm font-medium">Card payment</legend>
+					{#each category.payment.waitingOn as item (item.id)}
+						<button
+							type="button"
+							class="flex min-h-9 items-center justify-between gap-2 rounded-sm text-left text-sm text-warning active:bg-pressed pointer-coarse:min-h-11"
+							onclick={() => {
+								onwaiting(item.id);
+							}}
+						>
+							<span class="min-w-0 break-words underline underline-offset-4">
+								Waiting on {item.name}
+							</span>
+							<span class="tabular-nums">{formatCents(item.amount)}</span>
+						</button>
+					{/each}
+					{#if category.payment.uncovered > 0}
+						<dl class="flex justify-between gap-2 text-sm text-warning">
+							<dt>Unfunded debt</dt>
+							<dd class="tabular-nums">{formatCents(category.payment.uncovered)}</dd>
+						</dl>
+						<AssignNeededButton
+							categoryId={openedForId}
+							needed={category.payment.uncovered}
+							variant={category.available < 0 ? 'outline' : 'default'}
+							onassigned={announceAssigned}
+						/>
+					{/if}
+				</fieldset>
+			</div>
 		{/if}
 	{:else}
-		<section aria-labelledby="target-heading" class="flex flex-col gap-2">
-			<h3 id="target-heading" class="text-sm font-medium">Target</h3>
-			{#if category.target}
-				<p class="text-sm">{describeTarget(category.target)}</p>
-				<TargetBar target={category.target} name={category.name} />
-				{#if status?.text}
-					<p class={['text-sm', status.class]}>{status.text}</p>
+		<div class="border-t pt-4">
+			<fieldset class="flex min-w-0 flex-col gap-2">
+				<legend class="mb-2 text-sm font-medium">Target</legend>
+				{#if category.target}
+					<p class="text-sm">{describeTarget(category.target)}</p>
+					<TargetBar target={category.target} name={category.name} />
+					{#if status?.text}
+						<p class={['text-sm', status.class]}>{status.text}</p>
+					{/if}
+					{#if category.target.needed > 0}
+						<AssignNeededButton
+							categoryId={openedForId}
+							needed={category.target.needed}
+							variant={category.available < 0 ? 'outline' : 'default'}
+							onassigned={announceAssigned}
+						/>
+					{/if}
 				{/if}
-				{#if category.target.needed > 0}
-					<AssignNeededButton
-						categoryId={openedForId}
-						needed={category.target.needed}
-						variant={category.available < 0 ? 'outline' : 'default'}
-						onassigned={announceAssigned}
-					/>
-				{/if}
-			{/if}
-			<Button variant="outline" size="sm" onclick={editTarget}>
-				{category.target ? 'Edit Target' : 'Add Target'}
-			</Button>
-		</section>
+				<Button variant="outline" size="sm" onclick={editTarget}>
+					{category.target ? 'Edit Target' : 'Add Target'}
+				</Button>
+			</fieldset>
+		</div>
 	{/if}
 
 	<p role="status" class="text-sm font-medium break-words empty:hidden">{done}</p>
@@ -673,7 +681,7 @@
 				</p>{/if}
 		</form>
 	{/if}
-</section>
+</aside>
 
 <DeleteCategoryDialog
 	bind:this={deleteDialog}

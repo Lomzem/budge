@@ -6,11 +6,11 @@
 		ref = $bindable(null),
 		class: className,
 		children,
-		heading,
+		label,
 		value,
 		...restProps
 	}: CommandPrimitive.GroupProps & {
-		heading?: string;
+		label?: string;
 	} = $props();
 </script>
 
@@ -18,13 +18,10 @@
 	bind:ref
 	data-slot="command-group"
 	class={cn('text-foreground', className)}
-	value={value ?? heading ?? `----${useId()}`}
+	value={value ?? label ?? `----${useId()}`}
 	{...restProps}
 >
-	{#if heading}
-		<CommandPrimitive.GroupHeading class="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-			{heading}
-		</CommandPrimitive.GroupHeading>
-	{/if}
-	<CommandPrimitive.GroupItems>{@render children?.()}</CommandPrimitive.GroupItems>
+	<CommandPrimitive.GroupItems aria-label={label}>
+		{@render children?.()}
+	</CommandPrimitive.GroupItems>
 </CommandPrimitive.Group>

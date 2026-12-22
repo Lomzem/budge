@@ -15,9 +15,9 @@
 	const total = (list: Account[]) => list.reduce((sum, account) => sum + account.balance, 0);
 </script>
 
-<div class="flex flex-col gap-3">
+<nav aria-label="Accounts" class="flex flex-col gap-3">
 	<div class="flex items-center justify-between gap-2 pl-2.5">
-		<h2 class="text-xs font-semibold text-muted-foreground">Accounts</h2>
+		<span aria-hidden="true" class="text-xs font-semibold text-muted-foreground">Accounts</span>
 		<Button
 			variant="ghost"
 			size="icon-sm"
@@ -28,14 +28,13 @@
 		</Button>
 	</div>
 	{#each accounts.groups as group (group.label)}
-		<section aria-labelledby="sidebar-{group.label}" class="flex flex-col gap-0.5">
-			<h3
-				id="sidebar-{group.label}"
+		<section aria-label={group.label} class="flex flex-col gap-0.5">
+			<div
 				class="flex items-baseline justify-between gap-2 px-2.5 pb-1 text-xs text-muted-foreground"
 			>
-				{group.label}
+				<span aria-hidden="true">{group.label}</span>
 				<span>{formatCents(total(group.accounts))}</span>
-			</h3>
+			</div>
 			<ul class="flex flex-col gap-0.5">
 				{#each group.accounts as account (account._id)}
 					{@const href = resolve('/(app)/transactions/[accountId]', {
@@ -62,6 +61,6 @@
 			</ul>
 		</section>
 	{/each}
-</div>
+</nav>
 
 <AccountDialog bind:this={accountDialog} />

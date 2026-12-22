@@ -18,12 +18,12 @@ interface BankFields {
 
 export function bankChangeLabel(row: BankFields, bank: BankFields) {
 	const changes = [];
-	if (bank.date !== row.date) changes.push(`date to ${formatDate(bank.date)}`);
+	if (bank.date !== row.date) changes.push(`Bank date: ${formatDate(bank.date)}`);
 	const delta = bank.amount - row.amount;
 	if (delta !== 0) {
 		changes.push(
-			`amount to ${formatCents(bank.amount)} (${delta > 0 ? '+' : ''}${formatCents(delta)})`
+			`Bank amount: ${formatCents(bank.amount)} (${delta > 0 ? '+' : ''}${formatCents(delta)})`
 		);
 	}
-	return changes.length ? `Bank changed this ${changes.join(', ')}` : 'Bank changed this';
+	return changes.length === 0 ? 'Bank status: Changed' : changes.join(', ');
 }

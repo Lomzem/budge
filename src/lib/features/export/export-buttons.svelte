@@ -19,7 +19,7 @@
 		outcome =
 			exported.ok && exported.value
 				? { ok: true, text: 'Download started' }
-				: { ok: false, text: "Budge couldn't export. Try again." };
+				: { ok: false, text: 'Export failed' };
 	}
 </script>
 

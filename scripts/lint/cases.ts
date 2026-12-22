@@ -605,10 +605,10 @@ export const cases: [string, string, string, number][] = [
 	[
 		'no-ui-prose',
 		'src/case173.svelte',
-		'<h2>Export</h2><div><button>Download CSV</button></div>',
+		'<h1>Export</h1><div><button>Download CSV</button></div>',
 		0
 	],
-	['no-ui-prose', 'src/case174.svelte', '<h2>Export</h2><ul><li>CSV</li></ul>', 0],
+	['no-ui-prose', 'src/case174.svelte', '<h1>Export</h1><ul><li>CSV</li></ul>', 0],
 	[
 		'no-ui-prose',
 		'src/case175.svelte',
@@ -618,13 +618,13 @@ export const cases: [string, string, string, number][] = [
 	[
 		'no-ui-prose',
 		'src/case176.svelte',
-		'<h2>Export</h2><div></div><p class="text-muted-foreground">Download CSV or JSON.</p>',
+		'<h1>Export</h1><div></div><p class="text-muted-foreground">Download CSV or JSON.</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case177.svelte',
-		'<div><h2>Export</h2></div><p class="text-muted-foreground">Download CSV or JSON.</p>',
+		'<div><h1>Export</h1></div><p class="text-muted-foreground">Download CSV or JSON.</p>',
 		1
 	],
 	[
@@ -642,20 +642,20 @@ export const cases: [string, string, string, number][] = [
 	[
 		'no-ui-prose',
 		'src/case180.svelte',
-		'<h2>Warning</h2><p class="text-destructive">Its Transactions move, permanently.</p>',
-		0
+		'<h1>Warning</h1><p class="text-destructive">Its Transactions move, permanently.</p>',
+		1
 	],
 	[
 		'no-ui-prose',
 		'src/case181.svelte',
-		'<h4>Remove</h4><p class="text-muted-foreground">Imported ones stay.</p>',
+		'<h1>Remove</h1><p class="text-muted-foreground">Imported ones stay.</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case182.svelte',
 		"<AlertDialog.Title>Delete Groceries?</AlertDialog.Title><AlertDialog.Description>This can't be undone.</AlertDialog.Description>",
-		0
+		2
 	],
 	[
 		'no-ui-prose',
@@ -666,43 +666,57 @@ export const cases: [string, string, string, number][] = [
 	[
 		'no-ui-prose',
 		'src/case184.svelte',
-		'<h2>Your data</h2>\n<p class="text-sm text-muted-foreground">Download CSV or JSON.</p>',
-		1
+		'<h1>Your data</h1>\n<p class="text-sm text-muted-foreground">Download CSV or JSON.</p>',
+		2
 	],
 	[
 		'no-ui-prose',
 		'src/case185.svelte',
-		'<h3>Start date</h3>\n<!-- help -->\n<p class="text-muted-foreground">Budge tracks money from <time>{date}</time>.</p>',
+		'<h1>Start date</h1>\n<!-- help -->\n<p class="text-muted-foreground">Budge tracks money from <time>{date}</time>.</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case186.svelte',
-		'<h2>Bills</h2><p class="text-muted-foreground">{#if bills}{:else}Nothing needs you right now.{/if}</p>',
+		'<h1>Bills</h1><p class="text-muted-foreground">{#if bills}{:else}Nothing needs you right now.{/if}</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case187.svelte',
-		"<h2>Export</h2><p class=\"text-muted-foreground\">{busy ? 'Saving' : 'Download CSV or JSON.'}</p>",
+		"<h1>Export</h1><p class=\"text-muted-foreground\">{busy ? 'Saving' : 'Download CSV or JSON.'}</p>",
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case188.svelte',
-		'<h2>Balance</h2><p class="text-muted-foreground">Your balance expires on day 1.</p>',
+		'<h1>Balance</h1><p class="text-muted-foreground">Your balance expires on day 1.</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case189.svelte',
-		'<h2>Bills</h2><p class="text-muted-foreground">{\'Budge pays bills for you.\'}</p>',
+		'<h1>Bills</h1><p class="text-muted-foreground">{\'Budge pays bills for you.\'}</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case190.svelte',
-		'<h2>Bills</h2><p class:text-muted-foreground={quiet}>Budge pays bills for you.</p>',
+		'<h1>Bills</h1><p class:text-muted-foreground={quiet}>Budge pays bills for you.</p>',
 		1
+	],
+	['no-ui-prose', 'src/case191.svelte.ts', "export const error = 'Enter a name.';", 1],
+	[
+		'no-ui-prose',
+		'src/case192.svelte.ts',
+		'export const kept = (payee: string) => `Kept your ${payee}`;',
+		1
+	],
+	['no-ui-prose', 'src/case193.svelte.ts', "export const error = 'Name: Required';", 0],
+	[
+		'no-ui-prose',
+		'src/case194.ts',
+		"export const date = (row: { 'Trans. Date': string }) => row['Trans. Date'];",
+		0
 	]
 ];

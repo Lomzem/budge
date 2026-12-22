@@ -13,6 +13,7 @@ import {
 	touchscreen,
 	typed,
 	useATouchScreen,
+	waitUntilSaved,
 	type Journey
 } from './journey';
 
@@ -187,7 +188,7 @@ export const categories = {
 			);
 
 			await step(
-				'a right-click on a row opens its menu; Rename edits in place, refuses an empty name, and Escape keeps the old one; Delete of a one-Category group speaks of one Category',
+				'a right-click on a row opens its menu; Rename edits in place, refuses an empty name, and Escape keeps the old one; Delete of a one-Category group counts it and waits for a destination',
 				async () => {
 					await fromRowMenu(page, rowOf(page, 'Smoke Test Category'), 'Rename');
 					const field = page.getByRole('textbox', { name: 'Category name' });
@@ -195,7 +196,7 @@ export const categories = {
 					await expect(field).toHaveValue('Smoke Test Category');
 					await field.fill('  ');
 					await field.press('Enter');
-					await expect(page.getByRole('alert').filter({ hasText: 'Enter a name.' })).toBeVisible();
+					await expect(page.getByRole('alert').filter({ hasText: 'Name: Required' })).toBeVisible();
 					await field.press('Escape');
 					await expect(
 						page.getByRole('button', { name: 'Smoke Test Category', exact: true })
@@ -224,10 +225,14 @@ export const categories = {
 						.toEqual(['Smoke Test Renamed']);
 					await fromGroupMenu(page, 'Smoke Test Shelf', 'Delete…');
 					const oneCategoryGroup = page.getByRole('dialog', { name: 'Delete Smoke Test Shelf' });
-					await expect(oneCategoryGroup.getByText(/group you pick/)).toHaveText(
-						'Its Category moves to the group you pick, with its history.'
-					);
-					await expect(oneCategoryGroup.getByLabel('Move its Category to')).toBeVisible();
+					await expect(oneCategoryGroup.getByRole('definition')).toHaveText([
+						'1',
+						'Smoke Test Shelf → …'
+					]);
+					await expect(oneCategoryGroup.getByLabel('Destination')).toBeVisible();
+					await expect(
+						oneCategoryGroup.getByRole('button', { name: 'Delete permanently' })
+					).toBeDisabled();
 					await page.keyboard.press('Escape');
 					await expect(oneCategoryGroup).toBeHidden();
 				}
@@ -311,6 +316,7 @@ export const categories = {
 					await fromGroupMenu(page, 'Smoke Test Shelf', 'Move up');
 					await expect.poll(() => groupOrder(page)).toEqual(raised);
 
+					await waitUntilSaved(page);
 					await fromKeyboardMenu(page, 'Smoke Test Renamed', 'Move to group');
 					await page.keyboard.press('ArrowRight');
 					await page.getByRole('menuitem', { name: 'Everyday', exact: true }).focus();
@@ -339,7 +345,10 @@ export const categories = {
 					await expect(page.getByRole('button', { name: neighbour, exact: true })).toBeFocused();
 					const inspect = hidden.getByRole('button', { name: 'Inspect Smoke Test Renamed' });
 					await inspect.click();
-					const inspector = page.getByRole('region', { name: 'Smoke Test Renamed', exact: true });
+					const inspector = page.getByRole('complementary', {
+						name: 'Smoke Test Renamed',
+						exact: true
+					});
 					await expect(inspector).toBeFocused();
 					await expect(inspector.getByText('Hidden', { exact: true })).toBeVisible();
 					await expect(restored).toHaveCount(0);
@@ -378,9 +387,19 @@ export const categories = {
 					await page.getByRole('button', { name: 'Row actions for Smoke Test Renamed' }).click();
 					await page.getByRole('menuitem', { name: 'Merge into…' }).click();
 					const deleteCategory = page.getByRole('dialog', { name: 'Merge Smoke Test Renamed' });
-					await expect(deleteCategory.getByRole('definition')).toHaveText(['0', '0', '0']);
-					await choose(deleteCategory.getByLabel('Merge history into'), 'Groceries');
-					await deleteCategory.getByRole('button', { name: 'Merge Categories' }).click();
+					const history = deleteCategory.getByRole('definition');
+					const merge = deleteCategory.getByRole('button', { name: 'Merge', exact: true });
+					await expect(history).toHaveText([
+						'Smoke Test Renamed → …',
+						'0',
+						'0',
+						'0 months',
+						'Deleted permanently'
+					]);
+					await expect(merge).toBeDisabled();
+					await choose(deleteCategory.getByLabel('Destination'), 'Groceries');
+					await expect(history.first()).toHaveText('Smoke Test Renamed → Groceries');
+					await merge.click();
 					await expect(deleteCategory).toBeHidden();
 					await expect(page.getByRole('button', { name: 'Transit', exact: true })).toBeFocused();
 					await expect(page.getByRole('button', { name: /^Smoke Test Renamed/ })).toHaveCount(0);
@@ -395,7 +414,7 @@ export const categories = {
 
 					await fromGroupMenu(page, 'Smoke Test Shelf', 'Delete…');
 					const deleteGroup = page.getByRole('dialog', { name: 'Delete Smoke Test Shelf' });
-					await deleteGroup.getByRole('button', { name: 'Delete group' }).click();
+					await deleteGroup.getByRole('button', { name: 'Delete permanently' }).click();
 					await expect(deleteGroup).toBeHidden();
 					await expect(
 						page.locator('[data-group-id]', { hasText: 'Smoke Test Shelf' })
@@ -503,7 +522,7 @@ export const categories = {
 					await clickTheSpotOf(page, page.getByRole('button', { name: 'Coffee', exact: true }));
 					await expect(page.getByRole('menu')).toHaveCount(0);
 					await expect(rowOf(page, 'Coffee')).not.toHaveAttribute('data-state', 'selected');
-					await expect(page.getByRole('region', { name: 'Coffee' })).toHaveCount(0);
+					await expect(page.getByRole('complementary', { name: 'Coffee' })).toHaveCount(0);
 					const bills = page.getByRole('button', { name: 'Bills actions' });
 					await expect(bills).toBeFocused();
 					await bills.click();
@@ -521,19 +540,19 @@ export const categories = {
 					await expect(page.getByRole('menu')).toHaveCount(0);
 					await expect(bills).toBeFocused();
 					await clickTheSpotOf(page, page.getByRole('button', { name: 'Coffee', exact: true }));
-					await expect(page.getByRole('region', { name: 'Coffee' })).toBeVisible();
+					await expect(page.getByRole('complementary', { name: 'Coffee' })).toBeVisible();
 				}
 			);
 		}
 	},
 	'only-group': {
 		title:
-			'with no other Category Group to take over its Category, Delete group asks for one in a single line and offers no Delete',
+			'with no other Category Group to take over its Category, Delete group has no destination to pick and its Delete stays disabled',
 		fixture: 'empty-budget',
 		run: async (page, { step }) => {
 			await step('set the cutover date and add one Category in a new group', async () => {
 				await openBudget(page);
-				const cutover = page.getByRole('region', { name: 'Cutover date', exact: true });
+				const cutover = page.getByRole('group', { name: 'Cutover date', exact: true });
 				await cutover.getByRole('button', { name: 'Save' }).click();
 				await expect(cutover.getByRole('button', { name: 'Change' })).toBeVisible();
 				await page.getByRole('button', { name: 'Add Category', exact: true }).click();
@@ -549,15 +568,15 @@ export const categories = {
 			});
 
 			await step(
-				'Delete group says only that another group must take over the Category',
+				'Delete group counts the Category, names no destination, and cannot delete',
 				async () => {
 					await fromGroupMenu(page, 'Smoke Test Group', 'Delete…');
 					const dialog = page.getByRole('dialog', { name: 'Delete Smoke Test Group' });
-					await expect(dialog).toHaveAccessibleDescription(
-						'Add another Category Group to take over this Category and its history.'
-					);
-					await expect(dialog).not.toContainText('group you pick');
-					await expect(dialog.getByRole('button', { name: 'Delete group' })).toHaveCount(0);
+					await expect(dialog.getByRole('definition').first()).toHaveText('1');
+					const destination = dialog.getByLabel('Destination');
+					await expect(destination).toHaveText('No other Category Group');
+					await expect(destination).toBeDisabled();
+					await expect(dialog.getByRole('button', { name: 'Delete permanently' })).toBeDisabled();
 					await page.keyboard.press('Escape');
 					await expect(dialog).toBeHidden();
 				}
