@@ -11,6 +11,7 @@ const itemsOf = (sequence) => Object.values(sequence);
 
 function activity(v) {
 	if (v.facts.wrongBase) return 'An edit was worked out from an outdated amount';
+	if (v.facts.rebased) return 'A relative edit was added to the amount before a refused save';
 	if (v.destroyed) return 'Page closed';
 	if (some(v.queued, present)) {
 		if (itemsOf(v.timers).length > 0) return 'Edit queued, reading the month again soon';
@@ -36,9 +37,9 @@ export const colors = { Queued: 'orange', Working: 'blue', 'At rest': 'teal' };
 function typed(from, to) {
 	const queued = keys.map((key) => to.queued[key]).find(present);
 	if (queued === undefined) return 'you type an amount';
-	const before = keys.map((key) => from.queued[key]).find(present);
-	const relative = queued.kind === 'delta' && queued !== before;
-	return relative ? 'you type a relative edit such as +2' : 'you type an amount to queue';
+	return queued.amount % 1000 !== 0
+		? 'you type a relative edit such as +2'
+		: 'you type an amount to queue';
 }
 
 const nextCall = (v) => itemsOf(v.calls).find((call) => call.status === 'sent');

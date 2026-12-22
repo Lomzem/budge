@@ -73,6 +73,9 @@ const CONTROLS: readonly Control[] = [
 	{ scope: 'BudgetQueue', rule: 'NoStrandedEdit', variant: 'NoFlushAfterSave' },
 	{ scope: 'BudgetQueue', rule: 'ConfirmedBase', variant: 'FlushDuringSave' },
 	{ scope: 'BudgetQueueReads', rule: 'ConfirmedBase', variant: 'TrustReopenedMonth' },
+	{ scope: 'BudgetQueue', rule: 'NoSilentRebase', variant: 'FlushDeltaAfterRefusal' },
+	{ scope: 'BudgetQueue', rule: 'NoSilentRebase', variant: 'QueueDeltaOnRefusal' },
+	{ scope: 'BudgetQueue', rule: 'NoLostEdit', variant: 'DropDeltaOnRefusal' },
 	{ scope: 'BudgetQueueRows', rule: DEADLOCK, variant: 'FlushBeforeDecrement' }
 ];
 

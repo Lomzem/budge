@@ -156,10 +156,12 @@ function rowStep(before: ModelState, after: ModelState, spent: Spent): Step | un
 	if (spent('restores')) return { do: 'escape', category };
 	if (spent('retries')) return { do: 'retry', category };
 	const edit = after.number('budgets', 'edits');
-	const queuedAmount = (state: ModelState) =>
-		state.number('queued', `${month}/${category}`, 'amount');
-	const kind = queuedAmount(after) - queuedAmount(before) === edit ? 'delta' : 'set';
-	return { do: 'type', category, kind, amount: kind === 'delta' ? edit : 1000 * edit };
+	const key = `${month}/${category}`;
+	const result = after.at('queued', key, 'amount') ?? after.at('edits', key, 'amount');
+	const typed = 1000 * edit;
+	return result === typed
+		? { do: 'type', category, kind: 'set', amount: typed }
+		: { do: 'type', category, kind: 'delta', amount: edit };
 }
 
 function pageStep(before: ModelState, after: ModelState, spent: Spent): Step | undefined {
