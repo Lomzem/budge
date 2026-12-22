@@ -629,9 +629,10 @@ export const transactions = {
 				'every row says Unapproved or Approved, with the Unapproved ones first',
 				async () => {
 					await page.goto('/transactions');
-					await expect(waitingRows.first()).toBeVisible();
+					await expect
+						.poll(async () => new Set(await rowStatuses()))
+						.toEqual(new Set(['Unapproved', 'Approved']));
 					const statuses = await rowStatuses();
-					expect(new Set(statuses)).toEqual(new Set(['Unapproved', 'Approved']));
 					expect(statuses).toEqual(statuses.toSorted().toReversed());
 					return approveAll.textContent();
 				}
