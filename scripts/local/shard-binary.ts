@@ -1,18 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import {
-	chmodSync,
-	closeSync,
-	constants,
-	fstatSync,
-	openSync,
-	readSync,
-	statSync,
-	writeFileSync
-} from 'node:fs';
+import { chmodSync, closeSync, constants, openSync, statSync, writeFileSync } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { TestRuntime } from './backend';
+import { withCleanup } from './cleanup';
 import release from './convex-release.json';
 import { exitCode, sleep } from './processes';
 
@@ -66,41 +59,45 @@ async function downloadOnce(url: string, size: number) {
 	return new Uint8Array(await response.arrayBuffer().catch(transientDownloadFailed));
 }
 
-async function download(name: string, size: number) {
+function download(name: string, size: number) {
 	const url =
 		'https://github.com/convex/convex-backend/releases/download/' + release.version + '/' + name;
-	try {
-		return await downloadOnce(url, size);
-	} catch (error) {
+	return downloadOnce(url, size).catch(async (error: unknown) => {
 		if (!(error instanceof TransientDownloadError)) throw error;
 		await sleep(500);
-		return await downloadOnce(url, size);
-	}
+		return downloadOnce(url, size);
+	});
 }
 
-function readArchive(path: string, size: number) {
+async function readWhole(file: FileHandle, size: number) {
+	const stats = await file.stat();
+	if (!stats.isFile() || stats.size !== size) return undefined;
+	const bytes = new Uint8Array(size);
+	const { bytesRead } = await file.read(bytes);
+	return bytesRead === size ? bytes : undefined;
+}
+
+async function readArchive(path: string, size: number) {
 	if (!isAbsolute(path)) throw new Error('Expected an absolute backend archive path.');
-	let fd: number | undefined;
-	try {
-		fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-		const file = fstatSync(fd);
-		if (file.isFile() && file.size === size) {
-			const bytes = new Uint8Array(size);
-			if (readSync(fd, bytes) === size) return bytes;
-		}
-	} catch {
-		throw new Error('Invalid backend archive.');
-	} finally {
-		if (fd !== undefined) closeSync(fd);
-	}
-	throw new Error('Invalid backend archive.');
+	const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+	const bytes = await open(path, flags)
+		.then((file) =>
+			withCleanup(
+				() => readWhole(file, size),
+				() => file.close()
+			)
+		)
+		.catch(() => undefined);
+	if (bytes === undefined) throw new Error('Invalid backend archive.');
+	return bytes;
 }
 
 async function verifiedArchive(path?: string) {
 	const asset = assets[process.platform + '-' + process.arch];
 	if (!asset) throw new Error('Unsupported shard platform.');
-	const bytes =
-		path === undefined ? await download(asset.name, asset.size) : readArchive(path, asset.size);
+	const bytes = await (path === undefined
+		? download(asset.name, asset.size)
+		: readArchive(path, asset.size));
 	if (createHash('sha256').update(bytes).digest('hex') !== asset.sha256)
 		throw new Error('Backend archive failed integrity check.');
 	return bytes;
@@ -119,21 +116,24 @@ export async function installShardBinary(dir: string, test: TestRuntime) {
 	writeFileSync(archive, bytes, { flag: 'wx', mode: 0o600 });
 	const binary = join(dir, 'convex-local-backend');
 	const output = openSync(binary, 'wx', 0o600);
-	try {
-		const unzip = spawn('/usr/bin/unzip', ['-p', 'backend.zip', 'convex-local-backend'], {
-			cwd: dir,
-			env: {},
-			detached: true,
-			stdio: ['ignore', output, 'ignore']
-		});
-		test.track(unzip);
-		const result = exitCode(unzip);
-		await once(unzip, 'spawn');
-		if ((await result) !== 0 || !statSync(binary).size)
-			throw new Error('Missing backend executable.');
-	} finally {
-		closeSync(output);
-	}
+	await withCleanup(
+		async () => {
+			const unzip = spawn('/usr/bin/unzip', ['-p', 'backend.zip', 'convex-local-backend'], {
+				cwd: dir,
+				env: {},
+				detached: true,
+				stdio: ['ignore', output, 'ignore']
+			});
+			test.track(unzip);
+			const result = exitCode(unzip);
+			await once(unzip, 'spawn');
+			if ((await result) !== 0 || !statSync(binary).size)
+				throw new Error('Missing backend executable.');
+		},
+		() => {
+			closeSync(output);
+		}
+	);
 	chmodSync(binary, 0o500);
 	return { binary, backendVersion: release.version };
 }

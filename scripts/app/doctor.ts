@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { copyCheckout, findCheckout } from '../local/checkout';
+import { withCleanup } from '../local/cleanup';
 import {
 	CREDENTIALS,
 	developmentInstanceProblems,
@@ -55,21 +56,27 @@ function generatedFiles(dir: string) {
 	);
 }
 
-function codegenProblem(checkout: string): Problem {
+function codegenProblem(checkout: string) {
 	const copy = mkdtempSync(join(tmpdir(), 'budge-codegen-'));
-	try {
-		copyCheckout(checkout, copy);
-		const codegen = spawnSync(process.execPath, ['run', 'codegen'], { cwd: copy, stdio: 'ignore' });
-		if (codegen.status !== 0) return '`bun run codegen` failed';
-		const current = generatedFiles(checkout);
-		const fresh = generatedFiles(copy);
-		const stale = [...new Set([...current.keys(), ...fresh.keys()])].filter(
-			(file) => current.get(file) !== fresh.get(file)
-		);
-		return stale.length === 0 ? undefined : `stale ${stale.join(', ')}; run \`bun run codegen\``;
-	} finally {
-		rmSync(copy, { recursive: true, force: true });
-	}
+	return withCleanup(
+		(): Problem => {
+			copyCheckout(checkout, copy);
+			const codegen = spawnSync(process.execPath, ['run', 'codegen'], {
+				cwd: copy,
+				stdio: 'ignore'
+			});
+			if (codegen.status !== 0) return '`bun run codegen` failed';
+			const current = generatedFiles(checkout);
+			const fresh = generatedFiles(copy);
+			const stale = [...new Set([...current.keys(), ...fresh.keys()])].filter(
+				(file) => current.get(file) !== fresh.get(file)
+			);
+			return stale.length === 0 ? undefined : `stale ${stale.join(', ')}; run \`bun run codegen\``;
+		},
+		() => {
+			rmSync(copy, { recursive: true, force: true });
+		}
+	);
 }
 
 function usableCredentials(found: Partial<Credentials>): Credentials | undefined {

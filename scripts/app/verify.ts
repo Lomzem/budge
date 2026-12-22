@@ -11,6 +11,7 @@ import {
 	type NamedJourney
 } from '../../e2e/journeys';
 import { findCheckout, git } from '../local/checkout';
+import { withCleanup } from '../local/cleanup';
 import { requireLocalAnonymousDeployment } from '../local/deployment';
 import { redact } from '../local/redaction';
 import { findFixture } from './fixtures';
@@ -149,11 +150,12 @@ async function runJourney(
 	const step = async <T>(name: string, body: () => Promise<T>) => {
 		const base = `${String(record.steps.length + 1).padStart(2, '0')}-${slug(name)}`;
 		await context.tracing.group(name);
-		try {
+		const run = async () => {
 			const value = await body();
 			record.steps.push({ name, result: 'passed', ...(await capture(page, dir, base)) });
 			return value;
-		} catch (error) {
+		};
+		const recordFailure = async (error: unknown): Promise<never> => {
 			const failed = await capture(page, dir, `${base}-failed`).catch(() => undefined);
 			record.steps.push({
 				name,
@@ -162,9 +164,11 @@ async function runJourney(
 				...(failed === undefined ? {} : { aria: failed.aria })
 			});
 			throw error;
-		} finally {
-			await context.tracing.groupEnd();
-		}
+		};
+		return withCleanup(
+			() => run().catch(recordFailure),
+			() => context.tracing.groupEnd()
+		);
 	};
 
 	const keepAsEvidence = async (download: Download) => {
@@ -176,20 +180,20 @@ async function runJourney(
 	const limit = timeout(JOURNEY_TIMEOUT_MS);
 	const running = journey.run(page, { step, keepAsEvidence });
 	running.catch(() => undefined);
-	try {
-		await Promise.race([running, limit.expired]);
-	} catch (error) {
+	const recordFailure = async (error: unknown) => {
 		record.result = 'failed';
 		record.error = messageOf(error);
 		if (!record.steps.some((recorded) => recorded.result === 'failed')) {
 			const failed = await capture(page, dir, 'failed').catch(() => undefined);
 			if (failed !== undefined) record.steps.push({ name: 'failure', result: 'failed', ...failed });
 		}
-	} finally {
+	};
+	const close = async () => {
 		limit.cancel();
 		await context.tracing.stop({ path: trace }).catch(() => undefined);
 		await context.close();
-	}
+	};
+	await withCleanup(() => Promise.race([running, limit.expired]).catch(recordFailure), close);
 	return record;
 }
 
@@ -224,7 +228,7 @@ export const verify: Verb = {
 		useJourneyTimeZone();
 		const records: JourneyRecord[] = [];
 		const browser = await chromium.launch();
-		try {
+		const runSelected = async () => {
 			for (const journey of selected) {
 				const record = await runJourney(browser, journey, {
 					checkout,
@@ -237,7 +241,8 @@ export const verify: Verb = {
 					`${record.result === 'passed' ? 'pass' : 'FAIL'}  ${record.name}${record.error === undefined ? '' : `: ${record.error.split('\n')[0] ?? ''}`}`
 				);
 			}
-		} finally {
+		};
+		const saveSummary = async () => {
 			await browser.close();
 			const failed = records.some((record) => record.result === 'failed');
 			writeFileSync(
@@ -257,6 +262,7 @@ export const verify: Verb = {
 			);
 			console.log(`evidence: ${runDir}`);
 			if (failed) process.exitCode = 1;
-		}
+		};
+		await withCleanup(runSelected, saveSummary);
 	}
 };

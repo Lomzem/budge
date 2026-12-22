@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { promisify } from 'node:util';
+import { runInNewContext } from 'node:vm';
 
 import { createServer, preview, type PreviewServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from 'vitest';
@@ -58,14 +59,53 @@ function startApp(env: Record<string, string>) {
 	});
 }
 
-function get(server: ViteDevServer | PreviewServer, path: string, signedIn: boolean) {
+function get(
+	server: ViteDevServer | PreviewServer,
+	path: string,
+	signedIn: boolean,
+	theme?: string
+) {
 	const address = server.httpServer?.address();
 	assert(address && typeof address !== 'string');
 	const { port } = address;
+	const cookies = [signedIn && sessionCookie(), theme && `budge-theme=${theme}`].filter(Boolean);
 	return fetch(`http://127.0.0.1:${String(port)}${path}`, {
 		redirect: 'manual',
-		headers: signedIn ? { cookie: sessionCookie(), accept: 'text/html' } : { accept: 'text/html' }
+		headers: {
+			accept: 'text/html',
+			...(cookies.length > 0 && { cookie: cookies.join('; ') })
+		}
 	});
+}
+
+async function themeOf(server: ViteDevServer, theme: string | undefined) {
+	const response = await get(server, '/sign-in', false, theme);
+	expect(response.status).toBe(200);
+	const html = await response.text();
+	expect(html).not.toMatch(/\btry\s*\{/);
+	return {
+		opening: /<html[^>]*>/.exec(html)?.[0],
+		head: html.slice(html.indexOf('<meta name="theme-color"'), html.indexOf('</head>'))
+	};
+}
+
+function runThemeScript(head: string, deviceIsDark: boolean) {
+	const [, script = ''] = /<script>(.*?)<\/script>/s.exec(head) ?? [];
+	const shown = { dark: false, color: '' };
+	runInNewContext(script, {
+		matchMedia: () => ({ matches: deviceIsDark }),
+		document: {
+			documentElement: {
+				classList: { toggle: (_name: string, dark: boolean) => (shown.dark = dark) }
+			},
+			querySelector: () => ({
+				set content(color: string) {
+					shown.color = color;
+				}
+			})
+		}
+	});
+	return shown;
 }
 
 describe('server-rendered pages', () => {
@@ -90,6 +130,31 @@ describe('server-rendered pages', () => {
 			expect(response.status).toBe(200);
 			expect(response.headers.get('cache-control')).toBe('private, no-store');
 		});
+
+		test.each([
+			['dark', '<html lang="en" class="dark">', '#0d0f13'],
+			['light', '<html lang="en">', '#ffffff']
+		])('an explicit %s theme renders without a script', async (theme, root, color) => {
+			const { opening, head } = await themeOf(server, theme);
+			expect(opening).toBe(root);
+			expect(head).toContain(`<meta name="theme-color" content="${color}" />`);
+			expect(head).not.toContain('<script');
+		});
+
+		test.each([undefined, 'system', 'sepia'])(
+			'a %s theme follows the device before the first paint',
+			async (theme) => {
+				const { opening, head } = await themeOf(server, theme);
+				expect(opening).toBe('<html lang="en">');
+				for (const deviceIsDark of [true, false]) {
+					const shown = runThemeScript(head, deviceIsDark);
+					expect(shown).toEqual({
+						dark: deviceIsDark,
+						color: deviceIsDark ? '#0d0f13' : '#ffffff'
+					});
+				}
+			}
+		);
 	});
 
 	describe('when a signed-in page fails to render', () => {

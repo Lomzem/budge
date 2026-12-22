@@ -5,6 +5,8 @@ import { pathToFileURL } from 'node:url';
 
 import type { Server as SvelteKitServer, SSRManifest } from '@sveltejs/kit';
 
+import { Result } from 'effect';
+
 import { exitCode, portInUse } from './processes';
 
 interface BunHttpServer {
@@ -52,22 +54,14 @@ function getBunRuntime(): BunRuntime | undefined {
 }
 
 function resolveStaticAsset(clientDir: string, pathname: string): StaticAsset | undefined {
-	let decoded: string;
-	try {
-		decoded = decodeURIComponent(pathname);
-	} catch {
-		return undefined;
-	}
-	if (decoded.includes('\0')) return undefined;
+	const decoded = Result.getOrUndefined(Result.try(() => decodeURIComponent(pathname)));
+	if (decoded === undefined || decoded.includes('\0')) return undefined;
 	const candidate = resolve(clientDir, decoded.replace(/^\/+/, ''));
 	const rel = relative(clientDir, candidate);
 	if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
 	if (rel === '.vite' || rel.startsWith(viteMetadataPrefix)) return undefined;
-	try {
-		if (!statSync(candidate).isFile()) return undefined;
-	} catch {
-		return undefined;
-	}
+	const stats = Result.getOrUndefined(Result.try(() => statSync(candidate)));
+	if (!stats?.isFile()) return undefined;
 	return { filePath: candidate, immutable: rel.startsWith(immutablePrefix) };
 }
 
@@ -106,9 +100,8 @@ async function servePrebuilt(bun: BunRuntime, port: number) {
 			return bun.file(existsSync(clientPath) ? clientPath : join(serverDir, file)).stream();
 		}
 	});
-	let httpServer: BunHttpServer;
-	try {
-		httpServer = bun.serve({
+	const served = Result.try(() =>
+		bun.serve({
 			hostname: '127.0.0.1',
 			port,
 			fetch(request) {
@@ -118,12 +111,15 @@ async function servePrebuilt(bun: BunRuntime, port: number) {
 				}
 				return app.respond(request, { getClientAddress: () => '127.0.0.1' });
 			}
-		});
-	} catch (error) {
+		})
+	);
+	if (Result.isFailure(served)) {
+		const error = served.failure;
 		if (error instanceof Error && 'code' in error && error.code === 'EADDRINUSE')
 			throw new Error(collision, { cause: error });
 		throw error;
 	}
+	const httpServer = served.success;
 	function shutdown() {
 		void httpServer.stop(true).finally(() => {
 			process.exit(0);

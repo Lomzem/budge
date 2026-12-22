@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { Result } from 'effect';
+
 import { convexCli } from '../local/backend';
 import { findCheckout } from '../local/checkout';
 import { deploymentEnvOf, deploymentOverrides } from '../local/deployment';
@@ -147,32 +149,28 @@ function convexLoginToken() {
 		LOG_IN,
 		NAME_PRODUCTION
 	);
-	let token: unknown;
-	try {
-		const config: unknown = JSON.parse(
-			readFileSync(join(homedir(), '.convex', 'config.json'), 'utf8')
-		);
-		token = (config as Record<string, unknown> | null)?.accessToken;
-	} catch {
-		throw notLoggedIn;
-	}
+	const config = Result.try(
+		() =>
+			JSON.parse(readFileSync(join(homedir(), '.convex', 'config.json'), 'utf8')) as Record<
+				string,
+				unknown
+			> | null
+	);
+	const token = Result.isSuccess(config) ? config.success?.accessToken : undefined;
 	if (typeof token !== 'string' || token === '') throw notLoggedIn;
 	treatAsSecret([token]);
 	return token;
 }
 
 async function convexApi(token: string, path: string): Promise<unknown> {
-	let response: Response;
-	try {
-		response = await fetch(`https://api.convex.dev${path}`, {
-			headers: { authorization: `Bearer ${token}` }
-		});
-	} catch (error) {
+	const response = await fetch(`https://api.convex.dev${path}`, {
+		headers: { authorization: `Bearer ${token}` }
+	}).catch((error: unknown) => {
 		throw nothingChanged(
 			`Setup couldn't reach api.convex.dev to find production (${error instanceof Error ? error.message : String(error)}).`,
 			'Check your connection, then run this again.'
 		);
-	}
+	});
 	if (response.status === 404) return undefined;
 	if (response.status === 401 || response.status === 403) {
 		throw nothingChanged(
@@ -188,11 +186,9 @@ async function convexApi(token: string, path: string): Promise<unknown> {
 			NAME_PRODUCTION
 		);
 	}
-	try {
-		return (await response.json()) as unknown;
-	} catch {
+	return response.json().catch(() => {
 		throw unexpectedAnswer('an answer');
-	}
+	}) as Promise<unknown>;
 }
 
 function unexpectedAnswer(what: string) {

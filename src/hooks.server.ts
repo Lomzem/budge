@@ -3,7 +3,7 @@ import { sequence } from '@sveltejs/kit/hooks';
 import { withClerkHandler } from 'svelte-clerk/server';
 
 import { bodyFont, shellFontFaces } from '$lib/shellFontFaces';
-import { themeScript } from '$lib/themeScript';
+import { renderTheme, THEME_COOKIE, themeChoice } from '$lib/themeScript';
 
 const noStore: Handle = async ({ event, resolve }) => {
 	const response = await resolve(event);
@@ -15,9 +15,8 @@ export const handle = sequence(noStore, withClerkHandler(), ({ event, resolve })
 	resolve(event, {
 		preload: ({ type }) => type === 'js' || type === 'css',
 		transformPageChunk: ({ html }) =>
-			html
+			renderTheme(html, themeChoice(event.cookies.get(THEME_COOKIE)))
 				.replace('%budge.bodyFont%', bodyFont)
 				.replace('%budge.fontFaces%', shellFontFaces)
-				.replace('%budge.themeScript%', themeScript)
 	})
 );

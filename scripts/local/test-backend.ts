@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runLocalCommand, spawnAnonymousBackend, waitForAnonymousBackend } from './backend';
 import { copyCheckout } from './checkout';
+import { withCleanup } from './cleanup';
 import type { Credentials } from './credentials';
 import { requireNoDeploymentOverrides } from './deployment';
 import { claimE2EPorts } from './e2e-ports';
-import { processGroupAlive, stopProcessGroup } from './processes';
+import { processGroupAlive, stopProcessGroup } from './process-groups';
 import { startShardBackend } from './shard-backend';
 import { installShardBinary } from './shard-binary';
 
@@ -61,63 +62,65 @@ export async function withTestBackend(
 	const interrupt = () => void cleanUp().finally(() => process.exit(1));
 	process.on('SIGINT', interrupt);
 	process.on('SIGTERM', interrupt);
-	try {
-		async function start(first?: TestBackend): Promise<TestBackend> {
-			if (first) await first.ready;
-			ensureOpen();
-			const dir = mkdtempSync(join(tmpdir(), 'budge-' + purpose + '-'));
-			dirs.push(dir);
-			copyCheckout(checkout, dir, purpose === 'shard');
-			if (
-				['.convex', '.env', '.env.local', '.local-app'].some((path) => existsSync(join(dir, path)))
-			)
-				throw new Error('Expected a clean test checkout.');
-			writeFileSync(
-				join(dir, 'convex/testReset.ts'),
-				"export { clear, reset } from '../scripts/local/test-reset';\n",
-				{ flag: 'wx' }
-			);
-			if (purpose === 'capacity')
-				copyFileSync(join(dir, 'scripts/capacity/harness.js'), join(dir, 'convex/capacity.js'));
-			const home = usesShardBackend(purpose, hostedLinux) ? join(dir, '.local-app') : undefined;
-			const claim = await claimE2EPorts(dir, first ? Object.values(first.ports) : []);
-			claims.push(claim);
-			const { ports } = claim;
-			ensureOpen();
-			const runtime = { home, ensureOpen, track };
-			let ready: TestBackend['ready'];
-			if (home) {
-				requireNoDeploymentOverrides(dir, 'start the shard backend');
-				mkdirSync(home, { mode: 0o700 });
-				const dataDir = hostedLinux ? mkdtempSync('/dev/shm/budge-' + purpose + '-') : undefined;
-				if (dataDir) dirs.push(dataDir);
-				if (!release) {
-					const tools = mkdtempSync(join(tmpdir(), 'budge-convex-'));
-					dirs.push(tools);
-					release = installShardBinary(tools, runtime);
-				}
-				ready = release.then((installed) =>
-					startShardBackend(installed, dir, ports, identity, runtime, dataDir)
+	await withCleanup(
+		async () => {
+			async function start(first?: TestBackend): Promise<TestBackend> {
+				if (first) await first.ready;
+				ensureOpen();
+				const dir = mkdtempSync(join(tmpdir(), 'budge-' + purpose + '-'));
+				dirs.push(dir);
+				copyCheckout(checkout, dir, purpose === 'shard');
+				if (
+					['.convex', '.env', '.env.local', '.local-app'].some((path) =>
+						existsSync(join(dir, path))
+					)
+				)
+					throw new Error('Expected a clean test checkout.');
+				writeFileSync(
+					join(dir, 'convex/testReset.ts'),
+					"export { clear, reset } from '../scripts/local/test-reset';\n",
+					{ flag: 'wx' }
 				);
-			} else {
-				const logPath = join(dir, 'convex.log');
-				const backend = spawnAnonymousBackend(dir, logPath, ports);
-				track(backend);
-				ready = waitForAnonymousBackend(backend, dir, logPath, ports, identity, runtime);
+				if (purpose === 'capacity')
+					copyFileSync(join(dir, 'scripts/capacity/harness.js'), join(dir, 'convex/capacity.js'));
+				const home = usesShardBackend(purpose, hostedLinux) ? join(dir, '.local-app') : undefined;
+				const claim = await claimE2EPorts(dir, first ? Object.values(first.ports) : []);
+				claims.push(claim);
+				const { ports } = claim;
+				ensureOpen();
+				const runtime = { home, ensureOpen, track };
+				let ready: TestBackend['ready'];
+				if (home) {
+					requireNoDeploymentOverrides(dir, 'start the shard backend');
+					mkdirSync(home, { mode: 0o700 });
+					const dataDir = hostedLinux ? mkdtempSync('/dev/shm/budge-' + purpose + '-') : undefined;
+					if (dataDir) dirs.push(dataDir);
+					if (!release) {
+						const tools = mkdtempSync(join(tmpdir(), 'budge-convex-'));
+						dirs.push(tools);
+						release = installShardBinary(tools, runtime);
+					}
+					ready = release.then((installed) =>
+						startShardBackend(installed, dir, ports, identity, runtime, dataDir)
+					);
+				} else {
+					const logPath = join(dir, 'convex.log');
+					const backend = spawnAnonymousBackend(dir, logPath, ports);
+					track(backend);
+					ready = waitForAnonymousBackend(backend, dir, logPath, ports, identity, runtime);
+				}
+				function execute(command: string[], env: NodeJS.ProcessEnv) {
+					return runLocalCommand(dir, command, env, runtime);
+				}
+				return { dir, ports, ready, execute };
 			}
-			function execute(command: string[], env: NodeJS.ProcessEnv) {
-				return runLocalCommand(dir, command, env, runtime);
-			}
-			return { dir, ports, ready, execute };
-		}
-		const first = await start();
-		await run(first, purpose === 'shard' ? () => start(first) : undefined);
-	} finally {
-		try {
-			await cleanUp();
-		} finally {
-			process.off('SIGINT', interrupt);
-			process.off('SIGTERM', interrupt);
-		}
-	}
+			const first = await start();
+			await run(first, purpose === 'shard' ? () => start(first) : undefined);
+		},
+		() =>
+			withCleanup(cleanUp, () => {
+				process.off('SIGINT', interrupt);
+				process.off('SIGTERM', interrupt);
+			})
+	);
 }

@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { test } from '@playwright/test';
 import type { Reporter, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
+import { Result } from 'effect';
 import { z } from 'zod';
 
 export const shiftTags = [
@@ -64,19 +65,17 @@ export default class Receipts implements Reporter {
 		}
 		const shift = result.annotations.find((item) => item.type === 'layout-shift');
 		if (result.status !== 'failed' || !shift?.description) return;
-		try {
-			const parsed = layoutShift.safeParse(JSON.parse(shift.description));
-			if (parsed.success) {
-				const { data } = parsed;
-				console.error(
-					'layout-shift',
-					name,
-					JSON.stringify({ ...data, value: Number(data.value.toFixed(6)) })
-				);
-			}
-		} catch {
-			return;
-		}
+		const { description } = shift;
+		const parsed = layoutShift.safeParse(
+			Result.getOrUndefined(Result.try((): unknown => JSON.parse(description)))
+		);
+		if (!parsed.success) return;
+		const { data } = parsed;
+		console.error(
+			'layout-shift',
+			name,
+			JSON.stringify({ ...data, value: Number(data.value.toFixed(6)) })
+		);
 	}
 	private passed: [string, number][] = [];
 	onEnd() {

@@ -1,20 +1,10 @@
-import { Result } from 'effect';
 import { createContext } from 'svelte';
 import { MediaQuery } from 'svelte/reactivity';
 
-import { THEME_COLORS, THEME_STORAGE_KEY } from './themeScript';
+import { THEME_COLORS, THEME_COOKIE, themeChoice, type ThemeChoice } from './themeScript';
 
-export const THEME_CHOICES = ['system', 'light', 'dark'] as const;
-export type ThemeChoice = (typeof THEME_CHOICES)[number];
-
-function isThemeChoice(value: unknown): value is ThemeChoice {
-	return THEME_CHOICES.some((choice) => choice === value);
-}
-
-function storedChoice(): ThemeChoice {
-	const stored = Result.try(() => localStorage.getItem(THEME_STORAGE_KEY));
-	return Result.isSuccess(stored) && isThemeChoice(stored.success) ? stored.success : 'system';
-}
+const ONE_YEAR_SECONDS = 31_536_000;
+const storedTheme = new RegExp(`(?:^|; )${THEME_COOKIE}=([^;]*)`);
 
 function switchInstantly(dark: boolean) {
 	const root = document.documentElement;
@@ -27,6 +17,13 @@ function switchInstantly(dark: boolean) {
 	});
 }
 
+function show(dark: boolean) {
+	switchInstantly(dark);
+	document
+		.querySelector('meta[name="theme-color"]')
+		?.setAttribute('content', dark ? THEME_COLORS.dark : THEME_COLORS.light);
+}
+
 export class Theme {
 	choice: ThemeChoice = $state('system');
 	readonly #systemDark = new MediaQuery('(prefers-color-scheme: dark)');
@@ -35,20 +32,17 @@ export class Theme {
 	);
 
 	constructor() {
-		if (typeof localStorage !== 'undefined') this.choice = storedChoice();
+		if (typeof document !== 'undefined')
+			this.choice = themeChoice(storedTheme.exec(document.cookie)?.[1]);
 		$effect(() => {
-			switchInstantly(this.dark);
-			document
-				.querySelector('meta[name="theme-color"]')
-				?.setAttribute('content', this.dark ? THEME_COLORS.dark : THEME_COLORS.light);
+			show(this.dark);
 		});
 	}
 
 	choose(choice: ThemeChoice) {
 		this.choice = choice;
-		Result.try(() => {
-			localStorage.setItem(THEME_STORAGE_KEY, choice);
-		});
+		document.cookie = `${THEME_COOKIE}=${choice}; Path=/; Max-Age=${String(ONE_YEAR_SECONDS)}; SameSite=Lax`;
+		show(this.dark);
 	}
 }
 

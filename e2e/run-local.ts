@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { preinstalledBrowserChannel } from '../scripts/local/browser';
 import { findCheckout, requireInstalled } from '../scripts/local/checkout';
+import { withCleanup } from '../scripts/local/cleanup';
 import { loadCredentials, testUserProblem } from '../scripts/local/credentials';
 import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/local/env-file';
 import { portInUse } from '../scripts/local/processes';
@@ -76,13 +77,16 @@ async function main() {
 		}
 		const playwright = ['x', 'playwright', 'test'];
 		const reporter = '--reporter=./e2e/receipts.ts';
-		async function ready(worker: typeof first, name: string, since: number) {
-			try {
-				const { url } = await worker.ready;
-				return { ...worker, url };
-			} finally {
-				phase(name, since);
-			}
+		function ready(worker: typeof first, name: string, since: number) {
+			return withCleanup(
+				async () => {
+					const { url } = await worker.ready;
+					return { ...worker, url };
+				},
+				() => {
+					phase(name, since);
+				}
+			);
 		}
 		const primary = ready(first, 'primary-backend', setup);
 		let setupFailed = false;
@@ -179,11 +183,11 @@ async function main() {
 	if (process.env.GITHUB_OUTPUT && report) appendFileSync(process.env.GITHUB_OUTPUT, report);
 }
 
-try {
-	await main();
-} catch (error) {
-	console.error(`e2e-local: ${redact(error instanceof Error ? error.message : String(error))}`);
-	process.exitCode = 1;
-} finally {
-	if (!process.env.CI) execFileSync(process.execPath, ['run', 'sync'], { stdio: 'inherit' });
-}
+await main()
+	.catch((error: unknown) => {
+		console.error(`e2e-local: ${redact(error instanceof Error ? error.message : String(error))}`);
+		process.exitCode = 1;
+	})
+	.finally(() => {
+		if (!process.env.CI) execFileSync(process.execPath, ['run', 'sync'], { stdio: 'inherit' });
+	});

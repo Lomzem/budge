@@ -34,10 +34,10 @@ if (name === undefined || name === '--help' || name === '-h') {
 } else if (args.includes('--help') || args.includes('-h')) {
 	describe(verb);
 } else {
-	try {
-		await verb.run(args);
-	} catch (error) {
-		console.error(`app: ${redact(error instanceof Error ? error.message : String(error))}`);
-		process.exitCode = 1;
-	}
+	await Promise.resolve()
+		.then(() => verb.run(args))
+		.catch((error: unknown) => {
+			console.error(`app: ${redact(error instanceof Error ? error.message : String(error))}`);
+			process.exitCode = 1;
+		});
 }

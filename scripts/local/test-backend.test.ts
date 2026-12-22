@@ -14,7 +14,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { expect, test, type TestContext } from 'vitest';
 import { fakeCheckout } from '../test-support';
-import { processGroupAlive } from './processes';
+import { processGroupAlive } from './process-groups';
 
 type RegisterCleanup = TestContext['onTestFinished'];
 
@@ -339,6 +339,7 @@ function fixture(
 	chmodSync(join(cwd, 'node_modules/.bin/playwright'), 0o700);
 	for (const path of ['scripts/local', 'e2e/run-local.ts', 'e2e/shards.ts', 'e2e/median-ms.json'])
 		cpSync(path, join(cwd, path), { recursive: true });
+	symlinkSync(resolve('node_modules/effect'), join(cwd, 'node_modules/effect'), 'dir');
 	const tmp = join(cwd, 'tmp');
 	const git = (...args: string[]) =>
 		execFileSync('git', args, { cwd, env: { PATH: process.env.PATH, HOME: cwd } });

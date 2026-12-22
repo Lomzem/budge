@@ -62,33 +62,30 @@ function launch() {
 			resolve(Object.values(JSON.parse(chunk.toString()) as Record<string, number>));
 		});
 	});
-	return { cwd, child, exited, ready };
+	onTestFinished(async () => {
+		if (child.exitCode === null) child.kill('SIGKILL');
+		await exited;
+		rmSync(cwd, { recursive: true, force: true });
+	});
+	return { child, exited, ready };
 }
 
 test('concurrent E2E runs bind distinct frontend and backend ports and release only their own', async () => {
 	const first = launch();
 	const second = launch();
-	try {
-		const [a, b] = await Promise.all([first.ready, second.ready]);
-		expect(new Set([...a, ...b]).size).toBe(6);
-		const firstOutbound =
-			process.platform === 'linux'
-				? Number.parseInt(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8'), 10)
-				: 49152;
-		for (const port of [...a, ...b]) expect(port).toBeLessThan(firstOutbound);
-		expect(await Promise.all([...a, ...b].map(portInUse))).toEqual(Array(6).fill(true));
-		first.child.stdin.end('stop');
-		expect(await first.exited).toBe(0);
-		expect(await Promise.all(a.map(portInUse))).toEqual([false, false, false]);
-		expect(await Promise.all(b.map(portInUse))).toEqual([true, true, true]);
-		second.child.stdin.end('stop');
-		expect(await second.exited).toBe(0);
-		expect(await Promise.all(b.map(portInUse))).toEqual([false, false, false]);
-	} finally {
-		for (const run of [first, second]) {
-			if (run.child.exitCode === null) run.child.kill('SIGKILL');
-			await run.exited;
-			rmSync(run.cwd, { recursive: true, force: true });
-		}
-	}
+	const [a, b] = await Promise.all([first.ready, second.ready]);
+	expect(new Set([...a, ...b]).size).toBe(6);
+	const firstOutbound =
+		process.platform === 'linux'
+			? Number.parseInt(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8'), 10)
+			: 49152;
+	for (const port of [...a, ...b]) expect(port).toBeLessThan(firstOutbound);
+	expect(await Promise.all([...a, ...b].map(portInUse))).toEqual(Array(6).fill(true));
+	first.child.stdin.end('stop');
+	expect(await first.exited).toBe(0);
+	expect(await Promise.all(a.map(portInUse))).toEqual([false, false, false]);
+	expect(await Promise.all(b.map(portInUse))).toEqual([true, true, true]);
+	second.child.stdin.end('stop');
+	expect(await second.exited).toBe(0);
+	expect(await Promise.all(b.map(portInUse))).toEqual([false, false, false]);
 });

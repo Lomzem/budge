@@ -1,6 +1,8 @@
 import { test as base, type BrowserContext } from '@playwright/test';
+import { Result } from 'effect';
 
 import { findFixture, type FixtureName } from '../scripts/app/fixtures';
+import { withCleanup } from '../scripts/local/cleanup';
 import { signInAsTestUser } from '../scripts/local/clerk';
 import { resetTestData } from '../scripts/local/test-data';
 import { journeys } from './journeys';
@@ -38,11 +40,10 @@ function firstJourneyFixture(
 function effectiveGrep(fallback: RegExp | RegExp[]): RegExp | RegExp[] {
 	const raw = process.env.E2E_GREP;
 	if (!raw) return fallback;
-	try {
-		return new RegExp(raw);
-	} catch {
-		return fallback;
-	}
+	return Result.getOrElse(
+		Result.try(() => new RegExp(raw)),
+		() => fallback
+	);
 }
 
 export const test = base.extend<
@@ -80,13 +81,14 @@ export const test = base.extend<
 			const firstFixture = firstFixtureName ? findFixture(firstFixtureName) : undefined;
 			const signIn = async (): Promise<WorkerState> => {
 				const context = await browser.newContext({ baseURL });
-				try {
-					const page = await context.newPage();
-					await signInAsTestUser(page, email);
-					return await context.storageState();
-				} finally {
-					await context.close();
-				}
+				return withCleanup(
+					async () => {
+						const page = await context.newPage();
+						await signInAsTestUser(page, email);
+						return await context.storageState();
+					},
+					() => context.close()
+				);
 			};
 			const [storageState] = await Promise.all([
 				signIn(),

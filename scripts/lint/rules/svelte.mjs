@@ -153,6 +153,7 @@ function expressionRules(nodes, start, file, scopes, report) {
 	};
 	let inTemplate = false;
 	const entries = [
+		['no-try-catch', []],
 		['result-errors', []],
 		['no-effect-defects', []],
 		['budget-mutation-owner', [BUDGET_MUTATION_OWNER]]

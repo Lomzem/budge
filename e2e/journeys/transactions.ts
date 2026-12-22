@@ -8,6 +8,7 @@ import {
 	holdResponseTo,
 	withholdQueryResult
 } from '../heldResponse';
+import { withCleanup } from '../../scripts/local/cleanup';
 import {
 	centerOf,
 	centsIn,
@@ -1299,21 +1300,24 @@ export const transactions = {
 					await coffee.first().uncheck();
 					const stopTouch = await useATouchScreen(page);
 					const screen = await touchscreen(page);
-					try {
-						await selectAll.scrollIntoViewIfNeeded();
-						const { x, y } = await centerOf(selectAll);
-						await screen.touch('touchStart', [{ id: 1, x, y }]);
-						list.release();
-						await expect(selectAll).toHaveAccessibleName('Select all 52 shown');
-						await screen.touch('touchEnd', []);
-						await expect(picked).toHaveCount(0);
-						await tap(page, selectAll);
-						await expect(picked).toHaveCount(52);
-						await selectAll.uncheck();
-					} finally {
-						await screen.detach();
-						await stopTouch();
-					}
+					await withCleanup(
+						async () => {
+							await selectAll.scrollIntoViewIfNeeded();
+							const { x, y } = await centerOf(selectAll);
+							await screen.touch('touchStart', [{ id: 1, x, y }]);
+							list.release();
+							await expect(selectAll).toHaveAccessibleName('Select all 52 shown');
+							await screen.touch('touchEnd', []);
+							await expect(picked).toHaveCount(0);
+							await tap(page, selectAll);
+							await expect(picked).toHaveCount(52);
+							await selectAll.uncheck();
+						},
+						async () => {
+							await screen.detach();
+							await stopTouch();
+						}
+					);
 				}
 			);
 
@@ -1637,7 +1641,7 @@ export const transactions = {
 				name: /^Approve SAMPLE PET SUPPLY 0311,/
 			});
 			const checkingPayee = page.getByRole('button', { name: /^SAMPLE PET SUPPLY 0311, edit/ });
-			try {
+			const approveByTouch = async () => {
 				await step('the first Checking approval is fully tappable without scrolling', async () => {
 					await reloadOnceSaved(page);
 					const sync = page.getByTestId('account-sync');
@@ -1675,14 +1679,17 @@ export const transactions = {
 					const box = await checkingApprove.boundingBox();
 					if (!box) throw new Error('Missing Approve target');
 					const screen = await touchscreen(page);
-					try {
-						await screen.touch('touchStart', [
-							{ id: 1, x: box.x + box.width / 2, y: box.y + box.height - 2 }
-						]);
-						await screen.touch('touchEnd', []);
-					} finally {
-						await screen.detach();
-					}
+					await withCleanup(
+						async () => {
+							await screen.touch('touchStart', [
+								{ id: 1, x: box.x + box.width / 2, y: box.y + box.height - 2 }
+							]);
+							await screen.touch('touchEnd', []);
+						},
+						async () => {
+							await screen.detach();
+						}
+					);
 					await expect(checkingApprove).toHaveCount(0);
 					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
 					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeFocused();
@@ -1834,9 +1841,10 @@ export const transactions = {
 						);
 					}
 				);
-			} finally {
+			};
+			await withCleanup(approveByTouch, async () => {
 				await stopTouching();
-			}
+			});
 		}
 	}
 } satisfies Record<string, Journey>;

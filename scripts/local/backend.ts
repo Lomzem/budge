@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
 	existsSync,
 	mkdirSync,
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Writable } from 'node:stream';
 
+import { withCleanup } from './cleanup';
 import type { Credentials } from './credentials';
 import {
 	checkLocalAnonymousDeployment,
@@ -82,7 +83,7 @@ export async function runLocalCommand(
 	return code || 1;
 }
 
-export async function runConvex(
+export function runConvex(
 	deployment: LocalDeployment,
 	dir: string,
 	args: string[],
@@ -96,17 +97,19 @@ export async function runConvex(
 		`CONVEX_SELF_HOSTED_URL=${deployment.url}\nCONVEX_SELF_HOSTED_ADMIN_KEY=${deployment.adminKey}\n`,
 		{ mode: 0o600 }
 	);
-	try {
-		return await runLocalCommand(
-			dir,
-			[...noAutomaticEnvFile(), convexCli, ...args, '--env-file', envFile],
-			inheritedEnvWithoutDeploymentSettings(),
-			test,
-			stdin
-		);
-	} finally {
-		rmSync(binding, { recursive: true, force: true });
-	}
+	return withCleanup(
+		() =>
+			runLocalCommand(
+				dir,
+				[...noAutomaticEnvFile(), convexCli, ...args, '--env-file', envFile],
+				inheritedEnvWithoutDeploymentSettings(),
+				test,
+				stdin
+			),
+		() => {
+			rmSync(binding, { recursive: true, force: true });
+		}
+	);
 }
 
 function noAutomaticEnvFile() {
@@ -114,18 +117,8 @@ function noAutomaticEnvFile() {
 }
 
 function backendStillRunning(dir: string) {
-	try {
-		execFileSync(
-			'pgrep',
-			['-f', '--', join(dirname(localConfigPath(dir)), 'convex_local_backend')],
-			{
-				stdio: 'ignore'
-			}
-		);
-		return true;
-	} catch {
-		return false;
-	}
+	const pattern = join(dirname(localConfigPath(dir)), 'convex_local_backend');
+	return spawnSync('pgrep', ['-f', '--', pattern], { stdio: 'ignore' }).status === 0;
 }
 
 function moveLocalConfig(dir: string, ports: BackendPorts) {
@@ -199,12 +192,8 @@ function repushAfterEnvVarsChange(dir: string) {
 }
 
 function startupFailure(logPath: string) {
-	let log: string;
-	try {
-		log = readFileSync(logPath, 'utf8');
-	} catch {
-		return '';
-	}
+	if (!existsSync(logPath)) return '';
+	const log = readFileSync(logPath, 'utf8');
 	if (/Requested port \d+ is not available|EADDRINUSE|Address already in use/i.test(log))
 		return ', port unavailable';
 	if (log.includes('Failed to run backend binary')) return ', backend binary failed';

@@ -49,31 +49,6 @@ export async function portInUse(port: number) {
 	return results.includes(true);
 }
 
-export function processGroupAlive(leader: number) {
-	try {
-		process.kill(-leader, 0);
-		return true;
-	} catch (error) {
-		if (error instanceof Error && 'code' in error) {
-			if (error.code === 'ESRCH') return false;
-			if (error.code === 'EPERM') return true;
-		}
-		throw error;
-	}
-}
-
-export async function stopProcessGroup(leader: number) {
-	try {
-		process.kill(-leader, 'SIGINT');
-		for (let waited = 0; waited < 150 && processGroupAlive(leader); waited++) await sleep(100);
-		if (processGroupAlive(leader)) process.kill(-leader, 'SIGKILL');
-		for (let waited = 0; waited < 50 && processGroupAlive(leader); waited++) await sleep(100);
-	} catch (error) {
-		if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return;
-		throw error;
-	}
-}
-
 export function reachable(url: string) {
 	return fetch(url, { signal: AbortSignal.timeout(3000) }).then(
 		(response) => response.ok,

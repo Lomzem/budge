@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 
 import { withholdQueryResult } from '../heldResponse';
+import { withCleanup } from '../../scripts/local/cleanup';
 import {
 	centsIn,
 	choose,
@@ -20,36 +21,39 @@ export const splits = {
 			await openAccount(page, 'Checking');
 			await page.setViewportSize({ width: 320, height: 640 });
 			const stop = await useATouchScreen(page);
-			try {
-				const balance = page.getByTestId('account-balance');
-				const before = await centsIn(balance);
-				const dialog = page.getByRole('dialog');
-				await page.getByRole('button', { name: 'Add Transaction', exact: true }).click();
-				await dialog.getByLabel('Payee').fill('Sample Manual Split');
-				await dialog.getByLabel('Amount', { exact: true }).fill('10.00');
-				await choose(dialog.getByLabel('Category or Transfer'), 'Split across Categories');
-				await choose(dialog.getByLabel('Line 1 Category'), 'Groceries');
-				await dialog.getByLabel('Line 1 amount').fill('6.00');
-				await choose(dialog.getByLabel('Line 2 Category'), 'Gifts');
-				const last = dialog.getByLabel('Line 2 amount');
-				await last.fill('4');
-				await expect(dialog.getByText('Fully split')).toBeVisible();
-				await expect(last).toBeFocused();
-				await expect(dialog.getByRole('button', { name: 'Toggle sign' })).toBeVisible();
-				const save = dialog.getByRole('button', { name: 'Save', exact: true });
-				await tap(page, save);
-				await expect(dialog).toBeHidden();
-				await reloadOnceSaved(page);
-				await expect.poll(() => centsIn(balance)).toBe(before - 1000);
-				const edit = page.getByRole('button', { name: /^Sample Manual Split,/ });
-				await expect(edit).toHaveCount(1);
-				await edit.click();
-				await expect(dialog.getByLabel('Line 1 amount')).toHaveValue('6.00');
-				await expect(dialog.getByLabel('Line 2 amount')).toHaveValue('4.00');
-				await expect(dialog.getByLabel('Line 3 amount')).toHaveCount(0);
-			} finally {
-				await stop();
-			}
+			await withCleanup(
+				async () => {
+					const balance = page.getByTestId('account-balance');
+					const before = await centsIn(balance);
+					const dialog = page.getByRole('dialog');
+					await page.getByRole('button', { name: 'Add Transaction', exact: true }).click();
+					await dialog.getByLabel('Payee').fill('Sample Manual Split');
+					await dialog.getByLabel('Amount', { exact: true }).fill('10.00');
+					await choose(dialog.getByLabel('Category or Transfer'), 'Split across Categories');
+					await choose(dialog.getByLabel('Line 1 Category'), 'Groceries');
+					await dialog.getByLabel('Line 1 amount').fill('6.00');
+					await choose(dialog.getByLabel('Line 2 Category'), 'Gifts');
+					const last = dialog.getByLabel('Line 2 amount');
+					await last.fill('4');
+					await expect(dialog.getByText('Fully split')).toBeVisible();
+					await expect(last).toBeFocused();
+					await expect(dialog.getByRole('button', { name: 'Toggle sign' })).toBeVisible();
+					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					await tap(page, save);
+					await expect(dialog).toBeHidden();
+					await reloadOnceSaved(page);
+					await expect.poll(() => centsIn(balance)).toBe(before - 1000);
+					const edit = page.getByRole('button', { name: /^Sample Manual Split,/ });
+					await expect(edit).toHaveCount(1);
+					await edit.click();
+					await expect(dialog.getByLabel('Line 1 amount')).toHaveValue('6.00');
+					await expect(dialog.getByLabel('Line 2 amount')).toHaveValue('4.00');
+					await expect(dialog.getByLabel('Line 3 amount')).toHaveCount(0);
+				},
+				async () => {
+					await stop();
+				}
+			);
 		}
 	},
 	lines: {
@@ -297,23 +301,26 @@ export const splits = {
 					await expect(remove).toContainText('2 split lines and their memos');
 
 					const other = await page.context().newPage();
-					try {
-						await other.goto('/');
-						await openAccount(other, 'Card');
-						await other.getByRole('searchbox', { name: 'Search' }).fill('Warehouse');
-						await other.getByRole('button', { name: /^Sample Warehouse Club/ }).click();
-						const editor = other.getByRole('dialog');
-						await editor.getByLabel('Line 1 amount').fill('50.15');
-						await editor.getByRole('button', { name: 'Add line' }).click();
-						await choose(editor.getByLabel('Line 3 Category'), 'Coffee');
-						await editor.getByLabel('Line 3 amount').fill('4');
-						await editor.getByRole('button', { name: 'Add memo to line 3' }).click();
-						await editor.getByLabel('Line 3 memo').fill('Espresso');
-						await editor.getByRole('button', { name: 'Save', exact: true }).click();
-						await expect(editor).toBeHidden();
-					} finally {
-						await other.close();
-					}
+					await withCleanup(
+						async () => {
+							await other.goto('/');
+							await openAccount(other, 'Card');
+							await other.getByRole('searchbox', { name: 'Search' }).fill('Warehouse');
+							await other.getByRole('button', { name: /^Sample Warehouse Club/ }).click();
+							const editor = other.getByRole('dialog');
+							await editor.getByLabel('Line 1 amount').fill('50.15');
+							await editor.getByRole('button', { name: 'Add line' }).click();
+							await choose(editor.getByLabel('Line 3 Category'), 'Coffee');
+							await editor.getByLabel('Line 3 amount').fill('4');
+							await editor.getByRole('button', { name: 'Add memo to line 3' }).click();
+							await editor.getByLabel('Line 3 memo').fill('Espresso');
+							await editor.getByRole('button', { name: 'Save', exact: true }).click();
+							await expect(editor).toBeHidden();
+						},
+						async () => {
+							await other.close();
+						}
+					);
 
 					const confirm = remove.getByRole('button', { name: 'Save' });
 					await expect(remove).toContainText('2 split lines and their memos');

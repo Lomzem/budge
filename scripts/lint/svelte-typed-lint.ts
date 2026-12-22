@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { TraceMap, traceSegment } from '@jridgewell/trace-mapping';
 import { parseSync, Visitor } from 'oxc-parser';
 import { svelte2tsx } from 'svelte2tsx';
+import { withCleanup } from '../local/cleanup';
 import typed from './typed-rules.json';
 
 interface Diagnostic {
@@ -117,8 +118,6 @@ function report(
 	console.error(`${component.filename}:${String(row + 1)}:${String(col + 1)} ${code} ${message}`);
 	process.exitCode = 1;
 }
-try {
-	run();
-} finally {
+await withCleanup(run, () => {
 	rmSync(mirror, { recursive: true, force: true });
-}
+});

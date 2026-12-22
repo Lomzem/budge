@@ -108,11 +108,19 @@ export default {
 				}
 			})
 		},
-		'result-errors': {
+		'no-try-catch': {
 			create: (context) => ({
 				TryStatement(node) {
-					context.report({ node, message: 'Return a result or use Effect.try instead.' });
-				},
+					context.report({
+						node,
+						message:
+							'Return a result with Result.try, handle the rejected promise, or clean up with withCleanup.'
+					});
+				}
+			})
+		},
+		'result-errors': {
+			create: (context) => ({
 				ThrowStatement(node) {
 					if (
 						!context.filename.includes('/convex/') ||

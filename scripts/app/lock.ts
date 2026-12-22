@@ -1,21 +1,19 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { withCleanup } from '../local/cleanup';
 import { stateDir } from './state';
 
 async function acquire(fd: number) {
-	try {
-		execFileSync('flock', ['--exclusive', '--nonblock', '3'], {
-			stdio: ['ignore', 'ignore', 'pipe', fd]
+	const { status, error } = spawnSync('flock', ['--exclusive', '--nonblock', '3'], {
+		stdio: ['ignore', 'ignore', 'inherit', fd]
+	});
+	if (status === 0) return;
+	if (status !== 1) {
+		throw new Error('app lifecycle locking requires the util-linux flock command.', {
+			cause: error
 		});
-		return;
-	} catch (error) {
-		if ((error as { status?: number }).status !== 1) {
-			throw new Error('app lifecycle locking requires the util-linux flock command.', {
-				cause: error
-			});
-		}
 	}
 	console.log('app: waiting for another lifecycle command in this checkout…');
 	await new Promise<void>((resolve, reject) => {
@@ -30,12 +28,15 @@ async function acquire(fd: number) {
 	});
 }
 
-export async function withLifecycleLock<T>(checkout: string, operation: () => Promise<T>) {
+export function withLifecycleLock<T>(checkout: string, operation: () => Promise<T>) {
 	const fd = openSync(join(stateDir(checkout), 'lifecycle.lock'), 'a', 0o600);
-	try {
-		await acquire(fd);
-		return await operation();
-	} finally {
-		closeSync(fd);
-	}
+	return withCleanup(
+		async () => {
+			await acquire(fd);
+			return operation();
+		},
+		() => {
+			closeSync(fd);
+		}
+	);
 }

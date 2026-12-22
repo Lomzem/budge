@@ -212,7 +212,8 @@ export default defineConfig({
 			'no-nested-ternary': 'error',
 			'max-nested-callbacks': ['error', 3]
 		},
-		'local/no-comments': 'error'
+		'local/no-comments': 'error',
+		'local/no-try-catch': 'error'
 	},
 	overrides: [
 		{ files: ['**/*.svelte'], rules: { 'no-inner-declarations': 'error' } },

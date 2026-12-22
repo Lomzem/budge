@@ -4,7 +4,8 @@
 	import SignOutButton from '$lib/components/shell/sign-out-button.svelte';
 	import { Label } from '$lib/components/ui/label';
 	import * as RadioGroup from '$lib/components/ui/radio-group';
-	import { THEME_CHOICES, getTheme, type ThemeChoice } from '$lib/theme.svelte';
+	import { getTheme } from '$lib/theme.svelte';
+	import { THEME_CHOICES, type ThemeChoice } from '$lib/themeScript';
 
 	const theme = getTheme();
 

@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 
 import { formatDate } from '../../src/lib/domain/dates';
 import { failQueryResult, withholdQueryResult } from '../heldResponse';
+import { withCleanup } from '../../scripts/local/cleanup';
 import { centsIn, openAccount, typed, useATouchScreen, type Journey } from './journey';
 
 export const reconciliation = {
@@ -32,13 +33,16 @@ export const reconciliation = {
 				await page.keyboard.press('Escape');
 				await expect(dialog).toBeHidden();
 				const stop = await useATouchScreen(page);
-				try {
-					await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
-					await expect(dialog.getByText(message)).toBeVisible();
-					await expect(dialog.getByRole('button', { name: 'Retry' })).toBeFocused();
-				} finally {
-					await stop();
-				}
+				await withCleanup(
+					async () => {
+						await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+						await expect(dialog.getByText(message)).toBeVisible();
+						await expect(dialog.getByRole('button', { name: 'Retry' })).toBeFocused();
+					},
+					async () => {
+						await stop();
+					}
+				);
 			});
 		}
 	},
@@ -198,20 +202,23 @@ export const reconciliation = {
 				await page.getByRole('alertdialog').getByRole('button', { name: 'Unlock now' }).click();
 				await expect(amount).toBeEnabled();
 				const other = await page.context().newPage();
-				try {
-					await other.goto('/');
-					await openAccount(other, 'Card');
-					await other.getByRole('button', { name: 'Reconcile', exact: true }).click();
-					await other
-						.getByRole('button', { name: /^The bank shows the same: reconcile at/ })
-						.click();
-					await expect(other.getByRole('dialog')).toBeHidden();
-					await expect(amount).toBeDisabled();
-					await expect(dialog.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
-					await expect(dialog.getByText('Unlocked', { exact: true })).toHaveCount(0);
-				} finally {
-					await other.close();
-				}
+				await withCleanup(
+					async () => {
+						await other.goto('/');
+						await openAccount(other, 'Card');
+						await other.getByRole('button', { name: 'Reconcile', exact: true }).click();
+						await other
+							.getByRole('button', { name: /^The bank shows the same: reconcile at/ })
+							.click();
+						await expect(other.getByRole('dialog')).toBeHidden();
+						await expect(amount).toBeDisabled();
+						await expect(dialog.getByRole('button', { name: 'Unlock', exact: true })).toBeVisible();
+						await expect(dialog.getByText('Unlocked', { exact: true })).toHaveCount(0);
+					},
+					async () => {
+						await other.close();
+					}
+				);
 			});
 		}
 	}

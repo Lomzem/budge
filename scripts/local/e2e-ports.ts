@@ -35,6 +35,14 @@ async function canBind(port: number) {
 	return true;
 }
 
+async function claimBlock(dir: string, base: number, taken: number[]) {
+	const ports = { cloud: base + 1, site: base + 2, preview: base + 3 };
+	const available = await Promise.all(Object.values(ports).map(canBind));
+	if (available.includes(false)) return undefined;
+	const backend = await claimBackendPorts(dir, ports.cloud, taken);
+	return backend.cloud === ports.cloud && backend.site === ports.site ? ports : undefined;
+}
+
 export async function claimE2EPorts(dir: string, taken: number[] = []) {
 	const blocks = Math.floor((firstOutboundPort() - firstPort) / blockSize);
 	for (let offset = 0; offset < Math.min(100, blocks); offset++) {
@@ -42,23 +50,15 @@ export async function claimE2EPorts(dir: string, taken: number[] = []) {
 		if (taken.some((port) => port >= base && port < base + blockSize)) continue;
 		const lock = await bind(base, '127.0.0.1');
 		if (!lock) continue;
-		let claimed = false;
-		try {
-			const ports = { cloud: base + 1, site: base + 2, preview: base + 3 };
-			const available = await Promise.all(Object.values(ports).map(canBind));
-			if (available.includes(false)) continue;
-			const backend = await claimBackendPorts(dir, ports.cloud, taken);
-			if (backend.cloud !== ports.cloud || backend.site !== ports.site) continue;
-			claimed = true;
-			return {
-				ports,
-				release: () => {
-					lock.close();
-				}
-			};
-		} finally {
-			if (!claimed) lock.close();
-		}
+		const release = () => {
+			lock.close();
+		};
+		const ports = await claimBlock(dir, base, taken).catch((error: unknown) => {
+			release();
+			throw error;
+		});
+		if (ports) return { ports, release };
+		release();
 	}
 	throw new Error('No bindable test ports below the outbound port range.');
 }

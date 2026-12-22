@@ -131,12 +131,10 @@ export const up: Verb = {
 		requireInstalled(checkout);
 		await withAppStartup(checkout, async () => {
 			const start = await planStart(checkout, mainCheckout);
-			try {
-				await startApp(start);
-			} catch (error) {
+			await startApp(start).catch((error: unknown) => {
 				for (const tail of logTails(start)) console.error(tail);
 				throw error;
-			}
+			});
 			console.log('app: next, `bun run app login` and `bun run app seed <fixture>`.');
 			return start.urls;
 		});

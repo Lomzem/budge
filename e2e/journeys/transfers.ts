@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { localToday } from '../../src/lib/domain/dates';
 import { withholdQueryResult } from '../heldResponse';
+import { withCleanup } from '../../scripts/local/cleanup';
 import {
 	centsIn,
 	choose,
@@ -30,21 +31,24 @@ async function importRow(page: Page, bankText: string, type: 'Debit' | 'Credit')
 
 async function editChecking(page: Page, memo: string, change: (editor: Locator) => Promise<void>) {
 	const other = await page.context().newPage();
-	try {
-		await other.goto('/');
-		await openAccount(other, 'Checking');
-		await other
-			.getByRole('row')
-			.filter({ hasText: memo })
-			.getByRole('button', { name: /^Transfer/ })
-			.click();
-		const editor = other.getByRole('dialog');
-		await change(editor);
-		await editor.getByRole('button', { name: 'Save', exact: true }).click();
-		await expect(editor).toBeHidden();
-	} finally {
-		await other.close();
-	}
+	await withCleanup(
+		async () => {
+			await other.goto('/');
+			await openAccount(other, 'Checking');
+			await other
+				.getByRole('row')
+				.filter({ hasText: memo })
+				.getByRole('button', { name: /^Transfer/ })
+				.click();
+			const editor = other.getByRole('dialog');
+			await change(editor);
+			await editor.getByRole('button', { name: 'Save', exact: true }).click();
+			await expect(editor).toBeHidden();
+		},
+		async () => {
+			await other.close();
+		}
+	);
 }
 
 export const transfers = {
@@ -246,19 +250,22 @@ export const transfers = {
 
 			await step('edit only the Card memo in another tab', async () => {
 				const other = await page.context().newPage();
-				try {
-					await other.goto('/');
-					await openAccount(other, 'Card');
-					await other.getByRole('button', { name: /^SAMPLE CARD PAYMENT,/ }).click();
-					const editor = other.getByRole('dialog');
-					await editor.getByRole('button', { name: 'Add memo', exact: true }).click();
-					await editor.getByLabel('Memo', { exact: true }).fill(receipt);
-					await editor.getByRole('button', { name: 'Save', exact: true }).click();
-					await expect(editor).toBeHidden();
-					await expect(other.getByRole('row').filter({ hasText: receipt })).toBeVisible();
-				} finally {
-					await other.close();
-				}
+				await withCleanup(
+					async () => {
+						await other.goto('/');
+						await openAccount(other, 'Card');
+						await other.getByRole('button', { name: /^SAMPLE CARD PAYMENT,/ }).click();
+						const editor = other.getByRole('dialog');
+						await editor.getByRole('button', { name: 'Add memo', exact: true }).click();
+						await editor.getByLabel('Memo', { exact: true }).fill(receipt);
+						await editor.getByRole('button', { name: 'Save', exact: true }).click();
+						await expect(editor).toBeHidden();
+						await expect(other.getByRole('row').filter({ hasText: receipt })).toBeVisible();
+					},
+					async () => {
+						await other.close();
+					}
+				);
 			});
 
 			await step('keep the draft and review the new memo before confirming again', async () => {

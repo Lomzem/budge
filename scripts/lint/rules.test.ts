@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test } from 'vitest';
 import { lint } from './rules/svelte.mjs';
 import { cases } from './cases';
 
@@ -97,7 +97,23 @@ cases.push(
 		4
 	],
 	['domain', 'src/lib/domain/pure.ts', 'const f=(window:string)=>window', 0],
-	['result-errors', 'src/fail.ts', 'try { throw Error() }catch{}', 2],
+	['result-errors', 'src/fail.ts', 'try { throw Error() }catch{}', 1],
+	...[
+		'src/try.ts',
+		'convex/try.ts',
+		'convex/try.test.ts',
+		'scripts/try.ts',
+		'scripts/try.mjs',
+		'e2e/try.ts',
+		'e2e/journeys/try.ts',
+		'root.config.ts'
+	].flatMap((path): typeof cases => [
+		['no-try-catch', path, 'try { run() } catch { retry() }', 1],
+		['no-try-catch', path, 'try { run() } finally { stop() }', 1],
+		['no-try-catch', path, 'void Promise.resolve().then(run).catch(retry).finally(stop)', 0]
+	]),
+	['no-try-catch', 'src/script-try.svelte', script('try { run() } finally { stop() }'), 1],
+	['result-errors', 'scripts/try.ts', 'throw Error()', 0],
 	['result-errors', 'src/script-throw.svelte', script('throw Error("failed")'), 1],
 	[
 		'no-effect-defects',
@@ -234,6 +250,7 @@ const isTemplate = ([id, path, code]: [string, string, string, number]) =>
 		'budget-mutation-owner',
 		'dialog-attempt',
 		'keep-in-url',
+		'no-try-catch',
 		'result-errors',
 		'no-effect-defects',
 		'typescript/no-explicit-any'
@@ -246,62 +263,72 @@ test.each(cases.filter(isTemplate))('%s in %s', (id, file, code, count) => {
 
 test('the project configuration applies each script rule at its boundary', () => {
 	const cwd = mkdtempSync(join(tmpdir(), 'budge-oxlint-'));
-	try {
-		mkdirSync(join(cwd, 'scripts'));
-		symlinkSync(resolve('scripts/lint'), join(cwd, 'scripts/lint'));
-		symlinkSync(resolve('node_modules'), join(cwd, 'node_modules'));
-		copyFileSync('oxlint.config.ts', join(cwd, 'oxlint.config.ts'));
-		mkdirSync(join(cwd, 'src/lib'), { recursive: true });
-		const fixtures = cases.filter((row) => !isTemplate(row));
-		const sources = new Map<string, string>();
-		const checks = fixtures.map(([rule, path, code, count]) => {
-			const prior = sources.get(path) ?? '';
-			sources.set(path, prior + code + '\n');
-			const first = prior.split('\n').length;
-			return { rule, path, code, count, first, last: first + code.split('\n').length - 1 };
-		});
-		for (const [path, code] of sources) {
-			mkdirSync(dirname(join(cwd, path)), { recursive: true });
-			writeFileSync(join(cwd, path), code);
-		}
-		copyFileSync('src/lib/shellQueries.svelte.ts', join(cwd, 'src/lib/shellQueries.svelte.ts'));
-		const result = spawnSync(
-			resolve('node_modules/.bin/oxlint'),
-			['--format', 'json', 'src', 'convex', 'e2e'],
-			{ cwd, encoding: 'utf8' }
-		);
-		expect(result.status, result.stderr).toBe(1);
-		const { diagnostics } = JSON.parse(result.stdout) as {
-			diagnostics: { filename: string; code: string; labels: { span: { line: number } }[] }[];
-		};
-		expect(diagnostics.filter((d) => !d.code)).toEqual([]);
-		for (const { rule, path, code, count, first, last } of checks) {
-			const reports = diagnostics.filter((d) => {
-				const line = d.labels[0]?.span.line ?? 0;
-				return (
-					d.filename === path &&
-					d.code ===
-						(rule === 'typescript/no-explicit-any'
-							? 'typescript(no-explicit-any)'
-							: `local(${rule})`) &&
-					line >= first &&
-					line <= last
-				);
-			});
-			expect.soft(reports, path + ' ' + rule + ' ' + code).toHaveLength(count);
-		}
-	} finally {
+	onTestFinished(() => {
 		rmSync(cwd, { recursive: true, force: true });
+	});
+	mkdirSync(join(cwd, 'scripts'));
+	symlinkSync(resolve('scripts/lint'), join(cwd, 'scripts/lint'));
+	symlinkSync(resolve('node_modules'), join(cwd, 'node_modules'));
+	copyFileSync('oxlint.config.ts', join(cwd, 'oxlint.config.ts'));
+	mkdirSync(join(cwd, 'src/lib'), { recursive: true });
+	const fixtures = cases.filter((row) => !isTemplate(row));
+	const sources = new Map<string, string>();
+	const checks = fixtures.map(([rule, path, code, count]) => {
+		const prior = sources.get(path) ?? '';
+		sources.set(path, prior + code + '\n');
+		const first = prior.split('\n').length;
+		return { rule, path, code, count, first, last: first + code.split('\n').length - 1 };
+	});
+	for (const [path, code] of sources) {
+		mkdirSync(dirname(join(cwd, path)), { recursive: true });
+		writeFileSync(join(cwd, path), code);
+	}
+	copyFileSync('src/lib/shellQueries.svelte.ts', join(cwd, 'src/lib/shellQueries.svelte.ts'));
+	const result = spawnSync(
+		resolve('node_modules/.bin/oxlint'),
+		[
+			'--format',
+			'json',
+			'src',
+			'convex',
+			'e2e',
+			'scripts/try.ts',
+			'scripts/try.mjs',
+			'root.config.ts'
+		],
+		{ cwd, encoding: 'utf8' }
+	);
+	expect(result.status, result.stderr).toBe(1);
+	const { diagnostics } = JSON.parse(result.stdout) as {
+		diagnostics: { filename: string; code: string; labels: { span: { line: number } }[] }[];
+	};
+	expect(diagnostics.filter((d) => !d.code)).toEqual([]);
+	for (const { rule, path, code, count, first, last } of checks) {
+		const reports = diagnostics.filter((d) => {
+			const line = d.labels[0]?.span.line ?? 0;
+			return (
+				d.filename === path &&
+				d.code ===
+					(rule === 'typescript/no-explicit-any'
+						? 'typescript(no-explicit-any)'
+						: `local(${rule})`) &&
+				line >= first &&
+				line <= last
+			);
+		});
+		expect.soft(reports, path + ' ' + rule + ' ' + code).toHaveLength(count);
 	}
 });
 
 test('the Svelte command reports template expression offenses at their source lines', () => {
 	const folder = mkdtempSync('.svelte-kit/lint-handlers-');
 	const file = join(folder, 'Handlers.svelte');
-	try {
-		writeFileSync(
-			file,
-			`<script lang="ts">
+	onTestFinished(() => {
+		rmSync(folder, { recursive: true, force: true });
+	});
+	writeFileSync(
+		file,
+		`<script lang="ts">
 import * as E from "effect/Effect";
 import { orDie as fatal } from "effect/Effect";
 import { api as convexApi } from "$convex/_generated/api";
@@ -323,27 +350,28 @@ const Fx = E;
 <p>Choose at most {limit} accounts.</p>
 <Child mutation={api.budget.setAssigned} />
 <Child mutation={convexApi.budget.applyPlan} />
-<Child query={api.budget.month} />`
-		);
-		const result = spawnSync('bun', ['scripts/lint/svelte-lint.ts', file], { encoding: 'utf8' });
-		expect(result.status, result.stderr).toBe(1);
-		const lines = result.stderr.trim().split('\n');
-		expect(lines).toHaveLength(10);
-		expect(lines[0]).toMatch(/Handlers\.svelte:7:26 local\/result-errors /);
-		expect(lines[1]).toMatch(/Handlers\.svelte:8:26 local\/no-effect-defects /);
-		expect(lines[2]).toMatch(/Handlers\.svelte:9:27 typescript\/no-explicit-any /);
-		expect(lines[3]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
-		expect(lines[4]).toMatch(/Handlers\.svelte:11:\d+ local\/no-effect-defects /);
-		expect(lines[5]).toMatch(/Handlers\.svelte:15:10 no-nested-ternary /);
-		expect(lines[6]).toMatch(
-			/Handlers\.svelte:21:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.setAssigned/
-		);
-		expect(lines[7]).toMatch(
-			/Handlers\.svelte:22:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.applyPlan/
-		);
-		expect(lines[8]).toMatch(/Handlers\.svelte:17:16 local\/no-ui-prose /);
-		expect(lines[9]).toMatch(/Handlers\.svelte:18:1 local\/no-ui-prose /);
-	} finally {
-		rmSync(folder, { recursive: true, force: true });
-	}
+<Child query={api.budget.month} />
+<button onclick={() => { try { save(); } catch { retry(); } }}>Save</button>
+<button onclick={() => { try { save(); } finally { stop(); } }}>Save</button>`
+	);
+	const result = spawnSync('bun', ['scripts/lint/svelte-lint.ts', file], { encoding: 'utf8' });
+	expect(result.status, result.stderr).toBe(1);
+	const lines = result.stderr.trim().split('\n');
+	expect(lines).toHaveLength(12);
+	expect(lines[0]).toMatch(/Handlers\.svelte:7:26 local\/result-errors /);
+	expect(lines[1]).toMatch(/Handlers\.svelte:8:26 local\/no-effect-defects /);
+	expect(lines[2]).toMatch(/Handlers\.svelte:9:27 typescript\/no-explicit-any /);
+	expect(lines[3]).toMatch(/Handlers\.svelte:10:\d+ local\/no-effect-defects /);
+	expect(lines[4]).toMatch(/Handlers\.svelte:11:\d+ local\/no-effect-defects /);
+	expect(lines[5]).toMatch(/Handlers\.svelte:15:10 no-nested-ternary /);
+	expect(lines[6]).toMatch(
+		/Handlers\.svelte:21:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.setAssigned/
+	);
+	expect(lines[7]).toMatch(
+		/Handlers\.svelte:22:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.applyPlan/
+	);
+	expect(lines[8]).toMatch(/Handlers\.svelte:24:26 local\/no-try-catch /);
+	expect(lines[9]).toMatch(/Handlers\.svelte:25:26 local\/no-try-catch /);
+	expect(lines[10]).toMatch(/Handlers\.svelte:17:16 local\/no-ui-prose /);
+	expect(lines[11]).toMatch(/Handlers\.svelte:18:1 local\/no-ui-prose /);
 });

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 
 import { expect, type Download } from '@playwright/test';
 
+import { withCleanup } from '../../scripts/local/cleanup';
 import type { Journey } from './journey';
 
 const csvSamples = {
@@ -89,14 +90,17 @@ export const exportJourneys = {
 				const filenames: string[] = [];
 				const record = (file: Download) => filenames.push(file.suggestedFilename());
 				page.on('download', record);
-				try {
-					const zip = await download('CSV');
-					const archive = await keepAsEvidence(zip);
-					expect(filenames).toEqual([`budge-${date}.zip`]);
-					checkArchive(archive, date);
-				} finally {
-					page.off('download', record);
-				}
+				await withCleanup(
+					async () => {
+						const zip = await download('CSV');
+						const archive = await keepAsEvidence(zip);
+						expect(filenames).toEqual([`budge-${date}.zip`]);
+						checkArchive(archive, date);
+					},
+					() => {
+						page.off('download', record);
+					}
+				);
 			});
 		}
 	}

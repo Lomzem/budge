@@ -1,6 +1,7 @@
 import { chromium } from '@playwright/test';
 
 import { findCheckout } from '../local/checkout';
+import { withCleanup } from '../local/cleanup';
 import { setUpClerkTesting, signInAsTestUser } from '../local/clerk';
 import { loadCredentials } from '../local/credentials';
 import { liveApp } from './owned';
@@ -25,17 +26,18 @@ export const login: Verb = {
 		await setUpClerkTesting(credentials.PUBLIC_CLERK_PUBLISHABLE_KEY);
 
 		const browser = await chromium.launch();
-		try {
-			const context = await browser.newContext({ baseURL: running.appUrl });
-			const page = await context.newPage();
-			await signInAsTestUser(page, credentials.E2E_CLERK_USER_EMAIL);
-			await page.goto('/');
-			const path = storageStatePath(checkout);
-			await context.storageState({ path });
-			keepPrivate(path);
-			console.log(path);
-		} finally {
-			await browser.close();
-		}
+		await withCleanup(
+			async () => {
+				const context = await browser.newContext({ baseURL: running.appUrl });
+				const page = await context.newPage();
+				await signInAsTestUser(page, credentials.E2E_CLERK_USER_EMAIL);
+				await page.goto('/');
+				const path = storageStatePath(checkout);
+				await context.storageState({ path });
+				keepPrivate(path);
+				console.log(path);
+			},
+			() => browser.close()
+		);
 	}
 };
