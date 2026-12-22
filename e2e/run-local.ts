@@ -3,14 +3,14 @@ import { appendFileSync, cpSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { preinstalledBrowserChannel } from '../scripts/local/browser';
+import { headlessShellInstalled } from '../scripts/local/browser';
 import { findCheckout, requireInstalled } from '../scripts/local/checkout';
 import { withCleanup } from '../scripts/local/cleanup';
 import { loadCredentials, testUserProblem } from '../scripts/local/credentials';
 import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/local/env-file';
 import { portInUse } from '../scripts/local/processes';
 import { redact } from '../scripts/local/redaction';
-import { isHostedLinux, withTestBackend } from '../scripts/local/test-backend';
+import { withTestBackend } from '../scripts/local/test-backend';
 import { partition, readPassed, workerGroups } from './shards';
 
 function grepArg(cliArgs: readonly string[]) {
@@ -53,14 +53,11 @@ async function main() {
 		const { dir, ports } = first;
 		phase('checkout', start);
 		const setup = performance.now();
+		const browsersPath =
+			process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache', 'ms-playwright');
 		const env = {
 			...inheritedEnvWithoutDeploymentSettings(),
-			...(shard
-				? {
-						PLAYWRIGHT_BROWSERS_PATH:
-							process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache', 'ms-playwright')
-					}
-				: {}),
+			...(shard ? { PLAYWRIGHT_BROWSERS_PATH: browsersPath } : {}),
 			PUBLIC_CONVEX_URL: shard ? '' : 'http://127.0.0.1:' + String(ports.cloud),
 			PUBLIC_CLERK_PUBLISHABLE_KEY: credentials.PUBLIC_CLERK_PUBLISHABLE_KEY
 		};
@@ -95,9 +92,8 @@ async function main() {
 			throw error;
 		}
 		const build = run('build', ['run', 'build'], { BUDGE_PREVIEW_ONLY: '1' }).catch(failSetup);
-		const channel = shard ? preinstalledBrowserChannel(isHostedLinux()) : undefined;
 		const install =
-			shard && channel === undefined
+			shard && !headlessShellInstalled(browsersPath)
 				? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
 						failSetup
 					)
@@ -143,7 +139,6 @@ async function main() {
 					...credentials,
 					PUBLIC_CONVEX_URL: worker.url,
 					E2E_PREBUILT: '1',
-					...(channel ? { E2E_BROWSER_CHANNEL: channel } : {}),
 					...(shard ? { E2E_TESTS_START: String(Date.now()) } : {}),
 					E2E_OWN_PREVIEW: '1',
 					E2E_PREVIEW_PORT: String(worker.ports.preview)

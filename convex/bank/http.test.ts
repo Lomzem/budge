@@ -512,7 +512,7 @@ describe('the Plaid webhook', () => {
 
 	test('a webhook for an Item with no stored token returns at once', async () => {
 		const backend = newBackend();
-		await backend.t.mutation(internal.maintenance.seed.run, {});
+		await backend.t.mutation(internal.seed.run, {});
 		const body = syncUpdatesBody(itemId);
 
 		expect((await postWebhook(backend, body, await signer.sign(body))).status).toBe(200);
@@ -809,7 +809,7 @@ describe('the daily sync', () => {
 
 	test('makes no Plaid call for the seeded Bank Connection, which has no token', async () => {
 		const backend = newBackend();
-		await backend.t.mutation(internal.maintenance.seed.run, {});
+		await backend.t.mutation(internal.seed.run, {});
 
 		await backend.t.mutation(internal.bank.functions.syncAll, {});
 		await runScheduled(backend);

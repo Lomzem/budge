@@ -339,7 +339,8 @@ function fixture(
 	chmodSync(join(cwd, 'node_modules/.bin/playwright'), 0o700);
 	for (const path of ['scripts/local', 'e2e/run-local.ts', 'e2e/shards.ts', 'e2e/median-ms.json'])
 		cpSync(path, join(cwd, path), { recursive: true });
-	symlinkSync(resolve('node_modules/effect'), join(cwd, 'node_modules/effect'), 'dir');
+	for (const name of ['effect', 'playwright-core'])
+		symlinkSync(resolve('node_modules', name), join(cwd, 'node_modules', name), 'dir');
 	const tmp = join(cwd, 'tmp');
 	const git = (...args: string[]) =>
 		execFileSync('git', args, { cwd, env: { PATH: process.env.PATH, HOME: cwd } });

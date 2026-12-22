@@ -1,8 +1,6 @@
-import { v } from 'convex/values';
-
 import { localIsoDate, monthOf } from '../../src/lib/shared/domain/date';
 import type { Id } from '../_generated/dataModel';
-import { env, internalMutation, type MutationCtx } from '../_generated/server';
+import { env, type MutationCtx } from '../_generated/server';
 import { MonthlyTally } from '../transactions/totals';
 import { publicError } from '../shared/errors';
 
@@ -59,15 +57,6 @@ interface PlannedTransaction {
 	categoryId?: Id<'categories'> | undefined;
 	approved: boolean;
 }
-
-export const run = internalMutation({
-	args: {},
-	returns: v.null(),
-	handler: async (ctx) => {
-		await runSeed(ctx);
-		return null;
-	}
-});
 
 export async function runSeed(ctx: MutationCtx) {
 	await requireEmptyBackend(ctx);

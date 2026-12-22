@@ -38,7 +38,7 @@ export const clear = internalMutation({
 });
 
 const INLINE_SEEDS = new Map<string, (ctx: MutationCtx) => Promise<void>>([
-	['maintenance/seed:run', runSeed],
+	['seed:run', runSeed],
 	['maintenance/seedBankSync:run', runSeedBankSync]
 ]);
 

@@ -21,7 +21,7 @@ interface TestBackend {
 	execute: (command: string[], env: NodeJS.ProcessEnv) => Promise<number>;
 }
 
-export function isHostedLinux() {
+function isHostedLinux() {
 	return process.platform === 'linux' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 }
 

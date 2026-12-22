@@ -13,11 +13,11 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-describe('maintenance/seed:run', () => {
+describe('seed:run', () => {
 	test('fills an empty backend with a small synthetic budget', async () => {
 		const { t, owner } = newBackend();
 
-		await t.mutation(internal.maintenance.seed.run, {});
+		await t.mutation(internal.seed.run, {});
 
 		expect(await owner.query(api.cutover.functions.get, {})).toEqual({ cutoverDate: '2026-08-01' });
 		const accounts = await owner.query(api.accounts.functions.list, {});
@@ -97,7 +97,7 @@ describe('maintenance/seed:run', () => {
 			vi.setSystemTime(new Date(`${today}T12:00:00`));
 			const { t, owner } = newBackend();
 
-			await t.mutation(internal.maintenance.seed.run, {});
+			await t.mutation(internal.seed.run, {});
 
 			const budget = await owner.query(api.budget.functions.month, {
 				month: today.slice(0, 7),
@@ -129,7 +129,7 @@ describe('maintenance/seed:run', () => {
 			startingBalance: 0
 		});
 
-		await expect(t.mutation(internal.maintenance.seed.run, {})).rejects.toThrow(/Account/);
+		await expect(t.mutation(internal.seed.run, {})).rejects.toThrow(/Account/);
 		expect(await owner.query(api.accounts.functions.list, {})).toHaveLength(1);
 	});
 
@@ -137,7 +137,7 @@ describe('maintenance/seed:run', () => {
 		const { t, owner } = newBackend();
 		await owner.mutation(api.cutover.functions.setCutoverDate, { cutoverDate: '2026-10-01' });
 
-		await expect(t.mutation(internal.maintenance.seed.run, {})).rejects.toThrow(/empty backend/);
+		await expect(t.mutation(internal.seed.run, {})).rejects.toThrow(/empty backend/);
 		expect(await owner.query(api.cutover.functions.get, {})).toEqual({ cutoverDate: '2026-10-01' });
 	});
 
@@ -145,7 +145,7 @@ describe('maintenance/seed:run', () => {
 		vi.stubEnv('BUDGE_PRODUCTION', 'true');
 		const { t, owner } = newBackend();
 
-		await expect(t.mutation(internal.maintenance.seed.run, {})).rejects.toThrow(/production/);
+		await expect(t.mutation(internal.seed.run, {})).rejects.toThrow(/production/);
 		expect(await owner.query(api.accounts.functions.list, {})).toEqual([]);
 	});
 });

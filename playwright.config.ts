@@ -8,7 +8,6 @@ const port = Number(process.env.E2E_PREVIEW_PORT ?? 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
 	throw new Error('E2E_PREVIEW_PORT must be an integer from 1 to 65535.');
 
-const channel = process.env.E2E_BROWSER_CHANNEL;
 const prebuilt = process.env.E2E_PREBUILT === '1';
 const owned = process.env.E2E_OWN_PREVIEW === '1';
 const ownedPrebuilt = owned && prebuilt;
@@ -23,7 +22,7 @@ export default defineConfig({
 
 	fullyParallel: true,
 	workers: 1,
-	use: { timezoneId: journeyTimeZone, baseURL, ...(channel ? { channel } : {}) },
+	use: { timezoneId: journeyTimeZone, baseURL },
 	reporter: process.env.CI ? 'github' : 'list',
 	webServer: {
 		command: `${prebuilt ? '' : 'bun run build && '}bun scripts/local/preview.ts ${String(port)}`,

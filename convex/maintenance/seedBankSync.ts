@@ -225,7 +225,7 @@ async function requireSeededAccounts(
 		throw publicError({
 			code: 'INVALID_INPUT',
 			reason: 'invalid_request',
-			message: 'Run maintenance/seed:run before maintenance/seedBankSync:run.'
+			message: 'Run seed:run before maintenance/seedBankSync:run.'
 		});
 	}
 	return { checking, savings };

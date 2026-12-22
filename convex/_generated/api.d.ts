@@ -53,6 +53,7 @@ import type * as maintenance_seed from "../maintenance/seed.js";
 import type * as maintenance_seedBankSync from "../maintenance/seedBankSync.js";
 import type * as payees_functions from "../payees/functions.js";
 import type * as payees_model from "../payees/model.js";
+import type * as seed from "../seed.js";
 import type * as shared_db from "../shared/db.js";
 import type * as shared_errors from "../shared/errors.js";
 import type * as shared_input from "../shared/input.js";
@@ -112,6 +113,7 @@ declare const fullApi: ApiFromModules<{
   "maintenance/seedBankSync": typeof maintenance_seedBankSync;
   "payees/functions": typeof payees_functions;
   "payees/model": typeof payees_model;
+  seed: typeof seed;
   "shared/db": typeof shared_db;
   "shared/errors": typeof shared_errors;
   "shared/input": typeof shared_input;
