@@ -1,6 +1,6 @@
 import type { OptimisticLocalStore } from 'convex/browser';
 import { getFunctionName, type FunctionReference } from 'convex/server';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
@@ -141,7 +141,12 @@ interface PlanArgs {
 	expected: { categoryId: Id<'categories'>; assigned: number }[];
 }
 
-function receiptFor(args: PlanArgs) {
+interface PlanReceipt {
+	month: string;
+	applied: { categoryId: Id<'categories'>; before: number; after: number }[];
+}
+
+function receiptFor(args: PlanArgs): PlanReceipt {
 	return {
 		month: args.month,
 		applied: args.changes.map((c, idx) => ({
@@ -271,40 +276,70 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('undo and redo send expected conflict guards, project optimistically, and update stacks', async () => {
-		handle(api.budget.applyPlan, (raw) => {
-			const args = raw as PlanArgs;
-			harness.data = makeView(args.changes[0]?.amount ?? 0, 10_000);
-			return Promise.resolve(receiptFor(args));
+		const answers = [deferred<PlanReceipt>(), deferred<PlanReceipt>(), deferred<PlanReceipt>()];
+		const [planned, undone, redone] = answers;
+		assert(planned && undone && redone);
+		handle(api.budget.applyPlan, () => {
+			const answer = answers[harness.calls.length - 1];
+			assert(answer, 'Unexpected applyPlan call');
+			return answer.promise;
 		});
 
 		const budget = createBudget(makeView(20_000, 10_000));
-
-		await budget.applyPlan([{ categoryId: catA, amount: 35_000 }], { label: 'Assign Groceries' });
-		expect(harness.data?.readyToAssign.amount).toBe(55_000);
+		const planning = budget.applyPlan([{ categoryId: catA, amount: 35_000 }], {
+			label: 'Assign Groceries'
+		});
+		await Promise.resolve();
+		harness.data = makeView(35_000, 10_000);
+		planned.resolve({
+			month: '2026-04',
+			applied: [{ categoryId: catA, before: 20_000, after: 35_000 }]
+		});
+		expect(await planning).toBe(true);
 		expect(budget.canUndo).toBe(true);
 
-		expect(await budget.undo()).toBe(true);
-		expect(harness.data?.readyToAssign.amount).toBe(70_000);
-		expect(budget.canUndo).toBe(false);
-		expect(budget.canRedo).toBe(true);
-		expect(budget.redoLabel).toBe('Assign Groceries');
-		expect(budget.undoNotice).toBeNull();
+		const undoing = budget.undo();
+		await Promise.resolve();
 		expect(harness.calls.at(-1)?.args).toEqual({
 			month: '2026-04',
 			changes: [{ categoryId: catA, amount: 20_000 }],
 			expected: [{ categoryId: catA, assigned: 35_000 }]
 		});
-
-		expect(await budget.redo()).toBe(true);
-		expect(harness.data?.readyToAssign.amount).toBe(55_000);
-		expect(budget.canUndo).toBe(true);
+		expect(harness.data.groups[0]?.categories[0]?.assigned).toBe(20_000);
+		expect(harness.data.readyToAssign.amount).toBe(70_000);
 		expect(budget.canRedo).toBe(false);
-		expect(budget.undoNotice).toEqual({ label: 'Assign Groceries', count: 1 });
+
+		harness.data = makeView(20_000, 12_000);
+		undone.resolve({
+			month: '2026-04',
+			applied: [{ categoryId: catA, before: 35_000, after: 20_000 }]
+		});
+		expect(await undoing).toBe(true);
+		expect(budget.canUndo).toBe(false);
+		expect(budget.canRedo).toBe(true);
+		expect(budget.redoLabel).toBe('Assign Groceries');
+		expect(budget.undoNotice).toBeNull();
+
+		const redoing = budget.redo();
+		await Promise.resolve();
 		expect(harness.calls.at(-1)?.args).toEqual({
 			month: '2026-04',
 			changes: [{ categoryId: catA, amount: 35_000 }],
 			expected: [{ categoryId: catA, assigned: 20_000 }]
 		});
+		expect(harness.data.groups[0]?.categories[0]?.assigned).toBe(35_000);
+		expect(harness.data.readyToAssign.amount).toBe(53_000);
+		expect(budget.canUndo).toBe(false);
+
+		harness.data = makeView(35_000, 12_000);
+		redone.resolve({
+			month: '2026-04',
+			applied: [{ categoryId: catA, before: 20_000, after: 35_000 }]
+		});
+		expect(await redoing).toBe(true);
+		expect(budget.canUndo).toBe(true);
+		expect(budget.canRedo).toBe(false);
+		expect(budget.undoNotice).toEqual({ label: 'Assign Groceries', count: 1 });
 	});
 
 	test('auto-discards stale undo on client pre-check or server conflict and clears actionError on next mutation', async () => {
@@ -460,7 +495,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		});
 	});
 
-	test('records server before/after for moveMoney, cover, assignNeeded, and fundTargets, and keeps assignNeeded undo across month switches', async () => {
+	test('moveMoney and assignNeeded record the server before/after, and assignNeeded undo survives month switches', async () => {
 		handle(api.budget.moveMoney, () =>
 			Promise.resolve({
 				applied: [
