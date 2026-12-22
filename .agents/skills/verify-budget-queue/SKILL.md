@@ -1,0 +1,125 @@
+---
+name: verify-budget-queue
+description: 'Check the Assigned edit queue on the budget page (BudgetMonth) against a TLA+ model and the real code. Use when a change touches src/lib/features/budget/budget.svelte.ts, assigned-input.svelte, assignment intents in money.ts, setAssigned, moveMoney or applyPlan in convex/budget, or the convex and convex-svelte versions, and when a queued, relative, refused, undone or month-switched assignment misbehaves.'
+---
+
+# Verify the budget assignment queue
+
+`BudgetMonth` lets the user type an Assigned amount while other money changes are still in flight. It queues the edit, then works it out and saves it later. Clicks, server answers, refusals and month switches can arrive in many orders, and a bad order changes the user's money.
+
+The TLA+ model in `verify/budget-queue/BudgetQueue.tla` covers one `BudgetMonth` and one server. TLC tries every order inside the bounds below. The check then replays model runs on the real `BudgetMonth`, the real Convex client and the real Convex functions, with only the network scripted.
+
+## Does my change touch it?
+
+Sync commit: `e618030`. At this commit the model was last confirmed to describe the code.
+
+```sh
+git diff e618030 -- src/lib/features/budget/budget.svelte.ts src/lib/features/budget/assigned-input.svelte src/lib/features/budget/domain/budget.ts src/lib/shared/domain/money.ts convex/budget/functions.ts convex/budget/model.ts package.json bun.lock
+```
+
+Compare the diff with this list. If it changes a listed function, or a `convex`, `convex-svelte` or `svelte` version, run the check.
+
+| File                                               | Covered functions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/features/budget/budget.svelte.ts`         | `view`, `#destroy`, `#watchMonth`, `#arrive`, `#flushQueuedIn`, `setMonth`, `#recordUndo`, `#isPending`, `#hasPendingMonthMutation`, `submitAssignment`, `cancelQueued`, `#assignedIn`, `#savedAssigned`, `retry`, `restore`, `#bumpEpoch`, `#optimistic`, `#optimisticBatch`, `#saveAssigned`, `#adjustPending`, `#resolveAmount`, `#applyQueued`, `#scheduleQueuedRetry`, `#resolveOffMonthQueued`, `#flushQueued`, `#clearPriorRefusals`, `#runPendingMutation`, `#runBudgetMutation`, `moveMoney`, `#expectedFor`, `applyPlan`, `#isStaleHistory`, `#discardStaleHistory`, `#handleHistoryFailure`, `#stepHistory`, `undo`, `redo` |
+| `src/lib/features/budget/assigned-input.svelte`    | `submit`, `restore`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `src/lib/features/budget/domain/budget.ts`         | `applyAssignedDelta`, and the current-month guard in `applyAssignedBatch`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `src/lib/shared/domain/money.ts`                   | `applyAssignmentIntent`, `composeAssignmentIntent`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `convex/budget/functions.ts`                       | `setAssigned`, `moveMoney`, `applyPlan`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `convex/budget/model.ts`                           | `writeAssigned`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `node_modules/convex/src/browser/sync/`            | `client.ts`, `request_manager.ts`, `optimistic_updates_impl.ts`: the order of refusals, transitions and optimistic updates                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `node_modules/convex-svelte/dist/client.svelte.js` | `useQuery`: `lastResult`, `isStale`, `syncResult`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+
+Each action in `BudgetQueue.tla` has tags such as `\* ctl:638 #flushQueued` that name its line. `SOURCES` in `verify/budget-queue/check.ts` maps the three-letter code to the file.
+
+## Run it
+
+```sh
+bun install --frozen-lockfile
+bun verify/budget-queue/check.ts
+```
+
+The check takes about 40 seconds. It needs `mise`, which supplies the pinned Java and TLC. It exits 0 and prints `ok` on every line at the sync commit. That includes the two open findings: the check expects to find them.
+
+Read each TLC result with the `/statechart` skill. The model is `verify/budget-queue/BudgetQueue.tla`, the configs are the `.cfg` files beside it, and the plain-English view is `BudgetQueue.view.mjs`. `BudgetQueueChart.cfg` is small enough to draw in full. The other configs exceed the chart size, so read their report. `BudgetQueue`, `BudgetQueueRows` and `BudgetQueueReads` report `ConfirmedBase` as broken until the open findings are fixed.
+
+## What it promises
+
+| Rule                     | Promise                                                                              | Harm when it breaks                                            |
+| ------------------------ | ------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `SingleConsumption`      | A queued edit is sent at most once.                                                  | `+2` is added twice.                                           |
+| `ConfirmedBase`          | A queued edit is worked out from the amount the server holds.                        | The save silently overwrites another amount.                   |
+| `EpochValidity`          | A month read that began before a newer change to the row never decides what to save. | A save can use an old amount.                                  |
+| `RefusalOwnership`       | An operation never clears a refusal that appeared after it began.                    | "Not saved" disappears and the user thinks the edit was saved. |
+| `MonthCategoryIsolation` | An edit is saved in the month it was typed in, and history stays with its month.     | Money lands in the wrong month.                                |
+| `ReceiptAccuracy`        | Undo and redo hold the before and after amounts that the server returned.            | Undo restores an amount that was never there.                  |
+| `GuardedUndo`            | A plan, undo or redo never overwrites an amount other than the one it expected.      | Undo erases a change made elsewhere.                           |
+| `SilentAfterDestroy`     | No queued edit is sent after the page closes.                                        | The budget changes after the user left.                        |
+| `NoLostEdit`             | Every typed edit was sent, is still queued, or was dropped by the user.              | An edit vanishes.                                              |
+| `NoStrandedEdit`         | A queued edit always has something on its way that will send it.                     | An edit stays queued forever.                                  |
+| `NoDeadlock`             | The page never stops with work left to do.                                           | The same, for any kind of work.                                |
+
+## Open findings at the sync commit
+
+Both break `ConfirmedBase`, and both replay on the real code.
+
+- `flush-before-save-lands`: type an amount in A, move money from A to B, then type `+2` in A. The server saves the typed amount and refuses the move. The page hears the refusal first, because Convex resolves a refused mutation before the transition that carries the earlier save. `#flushQueued` then adds 2 to the amount from before the typed save. `#isPending` does not count saves, so nothing holds the edit back.
+- `old-month-result`: move money from A to B, type `+2` in A, then press Next and Previous before the month reloads. `useQuery` shows its old result for the month and calls it current, so `#savedAssigned` returns an amount from before the move.
+
+`Repairs` in the model describes one fix for each: `WaitForSaves` and `TrustOnlyAnsweredMonth`. With both, every rule holds in every scope. With only one, `ConfirmedBase` still breaks.
+
+## Read a failure
+
+One bug often fails several lines. Read the `real code against X` lines first, because they name the bug.
+
+| Line that fails                           | Meaning                                                            | Next step                                                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `code references`                         | Code moved, or a tagged line is gone.                              | If it only moved, update the tag. If it is gone or its behaviour changed, update the action.                                       |
+| `real code against X` with `HAS THIS BUG` | The real code follows the path of broken variant X to its bad end. | This is a real bug. Fix the product code.                                                                                          |
+| `replay ...` with `real code disagrees`   | The real code and the model part at the named state.               | Read the steps and the expected and received values in the named file. The model predicted "expected". Decide which side is wrong. |
+| `as written ...` or `repaired ...`        | The model breaks a rule.                                           | Replay that `tlc.txt`, as below.                                                                                                   |
+| `finding ...`                             | The model no longer has an open finding.                           | If you fixed it, see the next section. Otherwise an edit to the model hid it.                                                      |
+| `control ...`                             | A broken variant is no longer caught.                              | The rule or the variant lost its force. Restore it. Do not delete the control.                                                     |
+| anything with `did not run`               | The replay itself crashed.                                         | Read the named file. It says nothing about the code.                                                                               |
+
+To tell a real bug from a modeling error, replay the counterexample on the real code:
+
+```sh
+bun verify/budget-queue/check.ts --replay TLC_OUTPUT
+```
+
+`TLC_OUTPUT` is any `tlc.txt` under the folder that the check prints last. `real code agrees` means the real code reaches the same bad state: it is a real bug. `real code disagrees` means the model is wrong, or your change moved the code away from it.
+
+`EpochValidity` is the exception. Without the epoch check, the page and the saved amounts look the same inside these bounds, because Convex answers in order. Only the `code references` line guards that check in the real code. If it reports the `#mutationEpoch` line as gone, treat that as a break of `EpochValidity`.
+
+Never weaken a rule, raise a guard or delete a control to get a pass. If the current code breaks a rule, report the steps.
+
+## Update it
+
+1. Change the action whose tags name the changed code. Keep one action per uninterrupted stretch of code: an `await` ends the action.
+2. For a new rule or a new guard in the code, add a broken variant to `Breaks` and an entry to `CONTROLS` in `check.ts`. Confirm that TLC catches it and that the real code leaves its path. If the page cannot show the difference, set `looksTheSame` and tag the guarding line.
+3. When you fix an open finding, model the code as you wrote it, without a `Variant` test. Remove its entry from `FINDINGS`, its name from `Repairs` and `REPAIRS`, and its control in `CONTROLS`. Add a `Breaks` variant that puts the bug back.
+4. When a step or label changes, update `BudgetQueue.view.mjs`. For a new user action, also update `stepBetween` in `replay/trace.ts` and `act` in `replay/trace.replay.ts`.
+5. Run the check until every line is `ok`, then run `bun run format:check` and `bun run lint`.
+6. Move the sync commit in this file forward only after you confirm that the model describes the code at the new commit. A passing check alone does not confirm that.
+
+## Bounds
+
+Two months, two categories, amounts chosen so that a wrong base changes the result. A plan changes one row. Each step below can happen up to the given number of times, in any order.
+
+| Config               | Bounds                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------ |
+| `BudgetQueue`        | On one row: 2 edits, 1 move, 2 month switches, 1 refusal, 1 failed read, 1 Escape, 1 Retry, page close |
+| `BudgetQueueRows`    | On two rows: 2 edits, 1 move, 2 month switches, 1 refusal, 1 failed read                               |
+| `BudgetQueueReads`   | 1 edit, 2 moves, 2 month switches, 1 refusal, 1 failed read                                            |
+| `BudgetQueueHistory` | 1 edit, 1 move, 1 plan, 2 undo or redo steps, 1 refusal, 1 write by another client                     |
+
+Because every step uses up a bound, `NoDeadlock` and `NoStrandedEdit` show that each bounded run can finish. They do not prove progress for an unbounded session. In `BudgetQueue` the page can always close, which hides deadlocks, so the other three configs carry `NoDeadlock`.
+
+## Not covered
+
+- `cover`, `assignNeeded` and `fundTargets` on their own. They share `#runPendingMutation` with `moveMoney`.
+- `ConfirmedBase` while another client writes the same row. `setAssigned` makes no promise there, so `BudgetQueueHistory` leaves the rule out.
+- Parsing typed text, amount limits, day changes, category deletion, hidden and credit-card rows, and the rest of the month projection.
+- Reconnects, a failed read of the month on screen, retry delays, and the history limit. The model assumes that the server has acknowledged a failed read's dropped subscription before the retry fires.
+- Error messages, undo notices and how the page looks.
