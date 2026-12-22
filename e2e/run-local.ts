@@ -103,7 +103,7 @@ async function main() {
 						failSetup
 					)
 				: undefined;
-		const workers = ['primary', ...(startSecondary ? ['secondary', 'tertiary', 'quaternary'] : [])];
+		const workers = ['primary', ...(startSecondary ? ['secondary', 'tertiary'] : [])];
 		async function discover() {
 			const since = performance.now();
 			const { journeys } = await import('./journeys');
