@@ -66,6 +66,7 @@ jobs:
       - run: bun --no-env-file scripts/ci/install-fast.mjs && bun run check:fast
 
   types:
+    needs: [fast]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -91,6 +92,7 @@ jobs:
       - run: bun run test:core
 
   unit-ssr-build:
+    needs: [fast]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
