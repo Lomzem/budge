@@ -1,6 +1,6 @@
 import { v } from 'convex/values';
 
-import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/domain/unapproved';
+import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/features/transactions/domain/unapproved';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type QueryCtx } from './_generated/server';
 import { ensureReadyToAssign } from './lib/categories';

@@ -1,11 +1,11 @@
 <script lang="ts">
-	import CutoverDate from '$lib/components/settings/cutover-date.svelte';
-	import ExportButtons from '$lib/components/settings/export-buttons.svelte';
-	import SignOutButton from '$lib/components/shell/sign-out-button.svelte';
+	import { CutoverDate } from '$lib/features/cutover';
+	import { ExportButtons } from '$lib/features/export';
+	import { SignOutButton } from '$lib/features/auth';
 	import { Label } from '$lib/components/ui/label';
 	import * as RadioGroup from '$lib/components/ui/radio-group';
-	import { getTheme } from '$lib/theme.svelte';
-	import { THEME_CHOICES, type ThemeChoice } from '$lib/themeScript';
+	import { getTheme } from '$lib/features/theme';
+	import { THEME_CHOICES, type ThemeChoice } from '$lib/features/theme/domain/themeScript';
 
 	const theme = getTheme();
 

@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 
-import { formatCents } from '../../src/lib/domain/money';
+import { formatCents } from '../../src/lib/shared/domain/money';
 import { failFirstCallTo, holdResponseTo, pausableSync } from '../heldResponse';
 import {
 	cents,

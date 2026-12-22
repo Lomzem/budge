@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test';
 import { makeFunctionReference } from 'convex/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { readPublicError } from '../src/lib/publicError';
+import { readPublicError } from '../src/lib/shared/domain/errors';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';

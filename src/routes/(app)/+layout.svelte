@@ -5,19 +5,16 @@
 	import { page } from '$app/state';
 
 	import { api } from '$convex/_generated/api';
-	import { Accounts, setAccounts } from '$lib/accounts.svelte';
-	import { BankConnections, setBankConnections } from '$lib/bankConnections.svelte';
-	import { BudgetMonth, setBudgetMonth } from '$lib/budget.svelte';
-	import AccountSidebar from '$lib/components/shell/account-sidebar.svelte';
-	import BrandMark from '$lib/components/shell/brand-mark.svelte';
-	import SignOutButton from '$lib/components/shell/sign-out-button.svelte';
-	import TabBar from '$lib/components/shell/tab-bar.svelte';
+	import { Accounts, setAccounts } from '$lib/features/accounts';
+	import { BankConnections, setBankConnections } from '$lib/features/bank';
+	import { BudgetMonth, setBudgetMonth } from '$lib/features/budget';
+	import { AccountSidebar, TabBar, ShellQueries, setShellQueries } from '$lib/features/shell';
+	import BrandMark from '$lib/shared/brand-mark.svelte';
+	import { SignOutButton, setupConvexWithClerk } from '$lib/features/auth';
 	import { buttonVariants } from '$lib/components/ui/button';
-	import { signInQuery } from '$lib/signIn';
-	import { setupConvexWithClerk } from '$lib/convex.svelte';
-	import { isIsoMonth } from '$lib/domain/dates';
-	import { readPublicError } from '$lib/publicError';
-	import { ShellQueries, setShellQueries } from '$lib/shellQueries.svelte';
+	import { signInQuery } from '$lib/features/auth/domain/signIn';
+	import { isIsoMonth } from '$lib/shared/domain/date';
+	import { readPublicError } from '$lib/shared/domain/errors';
 
 	import type { LayoutProps } from './$types';
 

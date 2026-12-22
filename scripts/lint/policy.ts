@@ -53,7 +53,7 @@ export const GUARDED_RULES = new Set([
 	'local/budget-mutation-owner'
 ]);
 export const BUDGET_MUTATION_OWNER = {
-	owner: 'src/lib/budget.svelte.ts',
+	owner: 'src/lib/features/budget/budget.svelte.ts',
 	allowQueries: ['month']
 };
 export const POPUP_CONTENT =

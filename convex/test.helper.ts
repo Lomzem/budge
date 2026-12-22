@@ -4,7 +4,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { convexTest } from 'convex-test';
 import { afterEach, assert, beforeEach, vi } from 'vitest';
 
-import { readPublicError } from '../src/lib/publicError';
+import { readPublicError } from '../src/lib/shared/domain/errors';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';

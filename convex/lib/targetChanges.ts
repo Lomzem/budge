@@ -1,6 +1,6 @@
 import { Result } from 'effect';
 
-import { readPublicError } from '../../src/lib/publicError';
+import { readPublicError } from '../../src/lib/shared/domain/errors';
 import {
 	answered,
 	bodyOf,

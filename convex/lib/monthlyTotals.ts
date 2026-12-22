@@ -1,4 +1,4 @@
-import { addMonths, monthOf } from '../../src/lib/domain/dates';
+import { addMonths, monthOf } from '../../src/lib/shared/domain/date';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 

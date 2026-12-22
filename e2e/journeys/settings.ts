@@ -7,7 +7,7 @@ import {
 	formatMonth,
 	localToday,
 	monthOf
-} from '../../src/lib/domain/dates';
+} from '../../src/lib/shared/domain/date';
 import {
 	centsIn,
 	chooseBankFile,

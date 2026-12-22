@@ -1,7 +1,7 @@
 import { Result } from 'effect';
 
+import { MAX_CENTS } from '../../src/lib/shared/domain/money';
 import type { Refusal } from './agentQuery';
-import { MAX_CENTS } from './input';
 
 export type Json = Record<string, unknown>;
 export type Parsed<T> = Result.Result<T, string>;

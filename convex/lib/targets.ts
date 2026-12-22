@@ -1,7 +1,7 @@
 import { v, type Infer } from 'convex/values';
 
-import { isRepeatInterval, MAX_REPEAT_MONTHS } from '../../src/lib/domain/budget';
-import { isIsoDate } from '../../src/lib/domain/dates';
+import { isRepeatInterval, MAX_REPEAT_MONTHS } from '../../src/lib/features/budget/domain/budget';
+import { isIsoDate } from '../../src/lib/shared/domain/date';
 import { requireCents } from './input';
 import { publicError } from './publicError';
 

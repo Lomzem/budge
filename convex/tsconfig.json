@@ -34,6 +34,6 @@
 			}
 		]
 	},
-	"include": ["./**/*", "../src/lib/domain/**/*"],
+	"include": ["./**/*", "../src/lib/features/*/domain/**/*", "../src/lib/shared/domain/**/*"],
 	"exclude": ["./_generated"]
 }

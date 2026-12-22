@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { SignIn } from 'svelte-clerk';
 
-	import BrandMark from '$lib/components/shell/brand-mark.svelte';
+	import BrandMark from '$lib/shared/brand-mark.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();

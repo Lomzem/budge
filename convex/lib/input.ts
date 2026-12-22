@@ -1,3 +1,4 @@
+import { MAX_CENTS } from '../../src/lib/shared/domain/money';
 import { publicError } from './publicError';
 
 export function requireName(name: string): string {
@@ -5,8 +6,6 @@ export function requireName(name: string): string {
 	if (trimmed === '') throw publicError('INVALID_INPUT', 'Enter a name.');
 	return trimmed;
 }
-
-export const MAX_CENTS = 1_000_000_000_000;
 
 export function requireSafeCents(amount: number): number {
 	if (!Number.isSafeInteger(amount))

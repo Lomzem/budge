@@ -1,7 +1,7 @@
 import { v } from 'convex/values';
 import { Result } from 'effect';
 
-import { isIsoDate, isIsoMonth } from '../../src/lib/domain/dates';
+import { isIsoDate, isIsoMonth } from '../../src/lib/shared/domain/date';
 import {
 	answered,
 	bodyOf,

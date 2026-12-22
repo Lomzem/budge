@@ -1,7 +1,7 @@
 import { convexTest } from 'convex-test';
 import { assert, describe, expect, test } from 'vitest';
 
-import { addMonths } from '../src/lib/domain/dates';
+import { addMonths } from '../src/lib/shared/domain/date';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';

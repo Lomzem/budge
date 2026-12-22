@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 
-import { addDays, localToday, ordinal } from '../../src/lib/domain/dates';
-import { formatCents } from '../../src/lib/domain/money';
+import { addDays, localToday, ordinal } from '../../src/lib/shared/domain/date';
+import { formatCents } from '../../src/lib/shared/domain/money';
 import {
 	cents,
 	centsIn,

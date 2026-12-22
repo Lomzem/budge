@@ -329,7 +329,7 @@ export default defineConfig({
 			rules: {
 				'local/keep-in-url': 'error',
 				'local/dialog-attempt': 'error',
-				'local/shell-queries': ['error', { owner: 'src/lib/shellQueries.svelte.ts' }]
+				'local/shell-queries': ['error', { owner: 'src/lib/features/shell/shellQueries.svelte.ts' }]
 			}
 		},
 		{
@@ -341,7 +341,14 @@ export default defineConfig({
 				'local/budget-mutation-owner': ['error', BUDGET_MUTATION_OWNER]
 			}
 		},
-		{ files: ['src/lib/domain/**'], rules: { 'local/domain': 'error' } },
+		{
+			files: ['src/lib/features/*/domain/**', 'src/lib/shared/domain/**'],
+			rules: { 'local/domain': 'error' }
+		},
+		{
+			files: ['src/**', 'convex/**', 'scripts/**', 'e2e/**', '*.ts'],
+			rules: { 'local/feature-boundaries': 'error' }
+		},
 		{ files: ['e2e/**/*.ts'], rules: { 'local/e2e-imports': 'error' } }
 	]
 });

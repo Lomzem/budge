@@ -2,8 +2,8 @@ import type { Handle } from '@sveltejs/kit';
 import { sequence } from '@sveltejs/kit/hooks';
 import { withClerkHandler } from 'svelte-clerk/server';
 
-import { bodyFont, shellFontFaces } from '$lib/shellFontFaces';
-import { renderTheme, THEME_COOKIE, themeChoice } from '$lib/themeScript';
+import { bodyFont, shellFontFaces } from '$lib/shared/shellFontFaces';
+import { renderTheme, THEME_COOKIE, themeChoice } from '$lib/features/theme/domain/themeScript';
 
 const noStore: Handle = async ({ event, resolve }) => {
 	const response = await resolve(event);

@@ -1,6 +1,6 @@
 import { v } from 'convex/values';
 
-import { localIsoDate, monthOf } from '../src/lib/domain/dates';
+import { localIsoDate, monthOf } from '../src/lib/shared/domain/date';
 import type { Id } from './_generated/dataModel';
 import { env, internalMutation, type MutationCtx } from './_generated/server';
 import { keyOf, lineCounted, type Counted } from './lib/monthlyTotals';

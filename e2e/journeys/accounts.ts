@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { formatCents } from '../../src/lib/domain/money';
+import { formatCents } from '../../src/lib/shared/domain/money';
 import {
 	answerInsteadOfServer,
 	holdRequestTo,

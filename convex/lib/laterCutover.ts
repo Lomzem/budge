@@ -1,8 +1,8 @@
 import type { WithoutSystemFields } from 'convex/server';
 import { v, type Infer } from 'convex/values';
 
-import { computeBudget, type Budget } from '../../src/lib/domain/budget';
-import { monthOf } from '../../src/lib/domain/dates';
+import { computeBudget, type Budget } from '../../src/lib/features/budget/domain/budget';
+import { monthOf } from '../../src/lib/shared/domain/date';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { saveStartingBalance, startingBalanceOf } from './accounts';

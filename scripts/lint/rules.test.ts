@@ -6,18 +6,19 @@ import { expect, onTestFinished, test } from 'vitest';
 import { lint } from './rules/svelte.mjs';
 import { cases } from './cases';
 
-const dialog = "import {attempt} from '$lib/attempt';";
+const dialog = "import {attempt} from '$lib/shared/attempt';";
 const script = (body: string) => `<script lang="ts">${body}</script>`;
 const raw = "ctx.db.insert('imports',row)";
 const nestedCallbacks = (depth: number) => 'run(() => '.repeat(depth) + '1' + ')'.repeat(depth);
 const repeat = "import {replaceState} from '$app/navigation'";
 for (const file of [
-	'categories/rename-dialog',
-	'accounts/starting-balance-step',
-	'shell/bank-connections',
-	'shell/held-accounts'
+	'features/categories/rename-dialog',
+	'features/accounts/starting-balance-step',
+	'features/shell/bank-connections',
+	'features/shell/held-accounts',
+	'shared/confirm-dialog'
 ]) {
-	cases.push(['dialog-attempt', 'src/lib/components/' + file + '.svelte', script(dialog), 1]);
+	cases.push(['dialog-attempt', 'src/lib/' + file + '.svelte', script(dialog), 1]);
 }
 for (const name of ['test', 'expect'])
 	for (const ext of ['test', 'spec']) {
@@ -50,7 +51,13 @@ for (const table of [
 		]);
 }
 cases.push(
-	['dialog-attempt', 'src/lib/components/budget/assigned-input.svelte', script(dialog), 0],
+	['dialog-attempt', 'src/lib/features/budget/assigned-input.svelte', script(dialog), 0],
+	[
+		'dialog-attempt',
+		'src/lib/features/budget/relative-dialog.svelte',
+		script("import {attempt} from '../../shared/attempt';"),
+		1
+	],
 	['keep-in-url', 'src/routes/+page.svelte', script(repeat), 1],
 	['keep-in-url', 'src/rename-dialog.svelte', script(repeat), 1],
 	[
@@ -93,11 +100,72 @@ cases.push(
 	['no-ui-prose', 'src/empty.svelte', script("const t='No Transactions yet.'"), 1],
 	[
 		'domain',
-		'src/lib/domain/isolated.ts',
+		'src/lib/features/budget/domain/isolated.ts',
 		"import 'svelte'; import 'convex/server'; import '$app/paths';window.open()",
 		4
 	],
-	['domain', 'src/lib/domain/pure.ts', 'const f=(window:string)=>window', 0],
+	[
+		'domain',
+		'src/lib/shared/domain/isolated.ts',
+		"import 'svelte'; import 'convex/server'; import '$app/paths';window.open()",
+		4
+	],
+	['domain', 'src/lib/shared/domain/pure.ts', 'const f=(window:string)=>window', 0],
+	['domain', 'src/lib/features/budget/controller.ts', "import 'svelte';window.open()", 0],
+	...[
+		"import Card from '$lib/features/bank/connection-card.svelte';",
+		"import Card from '../bank/connection-card.svelte';",
+		"import type {Feed} from '$lib/features/bank/bankConnections.svelte';",
+		"export {labelOf} from '$lib/features/bank/held';",
+		"export * from '../bank/held';",
+		"const held = import('$lib/features/bank/held');"
+	].map((code, at): (typeof cases)[number] => [
+		'feature-boundaries',
+		`src/lib/features/accounts/reaches-inside-${String(at)}.ts`,
+		code,
+		1
+	]),
+	...[
+		"import {labelOf} from '$lib/features/bank';",
+		"import {labelOf} from '../bank/index';",
+		"import {formatAgo} from '$lib/features/bank/domain/freshness';",
+		"import {attempt} from '$lib/shared/attempt';",
+		"import {Button} from '$lib/components/ui/button';",
+		"import Dialog from './account-dialog.svelte';"
+	].map((code, at): (typeof cases)[number] => [
+		'feature-boundaries',
+		`src/lib/features/accounts/uses-doors-${String(at)}.ts`,
+		code,
+		0
+	]),
+	[
+		'feature-boundaries',
+		'src/routes/bad.svelte',
+		script("import Card from '$lib/features/bank/connection-card.svelte'"),
+		1
+	],
+	[
+		'feature-boundaries',
+		'src/lib/shared/upward.ts',
+		"import {getAccounts} from '$lib/features/accounts';import {formatAgo} from '../features/bank/domain/freshness';",
+		1
+	],
+	[
+		'feature-boundaries',
+		'src/lib/features/budget/domain/impure.ts',
+		"import {attempt} from '../../../shared/attempt';import {status} from '../status';import {monthOf} from '../../../shared/domain/date';",
+		2
+	],
+	...['convex/doors.ts', 'scripts/doors.ts', 'e2e/doors.ts'].flatMap((path): typeof cases => [
+		['feature-boundaries', path, "import {Theme} from '../src/lib/features/theme';", 1],
+		['feature-boundaries', path, "import {attempt} from '../src/lib/shared/attempt';", 1],
+		[
+			'feature-boundaries',
+			path,
+			"import {computeBudget} from '../src/lib/features/budget/domain/budget';",
+			0
+		]
+	]),
 	['result-errors', 'src/fail.ts', 'try { throw Error() }catch{}', 1],
 	...[
 		'src/try.ts',
@@ -195,7 +263,7 @@ cases.push(
 	],
 	[
 		'budget-mutation-owner',
-		'src/lib/components/budget/direct-mutation.svelte',
+		'src/lib/features/budget/direct-mutation.svelte',
 		script(
 			'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);'
 		),
@@ -203,7 +271,7 @@ cases.push(
 	],
 	[
 		'budget-mutation-owner',
-		'src/lib/direct-budget-helper.ts',
+		'src/lib/features/categories/direct-budget-helper.ts',
 		'const { moveMoney } = api.budget; const b = api.budget; b.cover; api.budget["assignNeeded"]; api.budget.fundTargets; api.budget.futureMutation;',
 		5
 	],
@@ -239,7 +307,7 @@ cases.push(
 	],
 	[
 		'budget-mutation-owner',
-		'src/lib/budget.svelte.ts',
+		'src/lib/features/budget/budget.svelte.ts',
 		'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);const move=useMutation(api.budget.moveMoney);const cover=useMutation(api.budget.cover);const need=useMutation(api.budget.assignNeeded);const fund=useMutation(api.budget.fundTargets);',
 		0
 	],
@@ -264,6 +332,7 @@ const isTemplate = ([id, path, code]: [string, string, string, number]) =>
 		'budget-mutation-owner',
 		'dialog-attempt',
 		'keep-in-url',
+		'feature-boundaries',
 		'no-try-catch',
 		'result-errors',
 		'no-effect-defects',
@@ -290,7 +359,8 @@ test('the project configuration applies each script rule at its boundary', () =>
 	symlinkSync(resolve('scripts/lint'), join(cwd, 'scripts/lint'));
 	symlinkSync(resolve('node_modules'), join(cwd, 'node_modules'));
 	copyFileSync('oxlint.config.ts', join(cwd, 'oxlint.config.ts'));
-	mkdirSync(join(cwd, 'src/lib'), { recursive: true });
+	const shellQueries = 'src/lib/features/shell/shellQueries.svelte.ts';
+	mkdirSync(join(cwd, dirname(shellQueries)), { recursive: true });
 	const fixtures = cases.filter((row) => !isTemplate(row));
 	const sources = new Map<string, string>();
 	const checks = fixtures.map(([rule, path, code, count]) => {
@@ -303,7 +373,7 @@ test('the project configuration applies each script rule at its boundary', () =>
 		mkdirSync(dirname(join(cwd, path)), { recursive: true });
 		writeFileSync(join(cwd, path), code);
 	}
-	copyFileSync('src/lib/shellQueries.svelte.ts', join(cwd, 'src/lib/shellQueries.svelte.ts'));
+	copyFileSync(shellQueries, join(cwd, shellQueries));
 	const result = spawnSync(
 		resolve('node_modules/.bin/oxlint'),
 		[
@@ -312,6 +382,7 @@ test('the project configuration applies each script rule at its boundary', () =>
 			'src',
 			'convex',
 			'e2e',
+			'scripts/doors.ts',
 			'scripts/try.ts',
 			'scripts/try.mjs',
 			'root.config.ts'
@@ -384,10 +455,10 @@ const Fx = E;
 	expect(lines[4]).toMatch(/Handlers\.svelte:11:\d+ local\/no-effect-defects /);
 	expect(lines[5]).toMatch(/Handlers\.svelte:15:10 no-nested-ternary /);
 	expect(lines[6]).toMatch(
-		/Handlers\.svelte:21:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.setAssigned/
+		/Handlers\.svelte:21:\d+ local\/budget-mutation-owner .*src\/lib\/features\/budget\/budget\.svelte\.ts.*api\.budget\.setAssigned/
 	);
 	expect(lines[7]).toMatch(
-		/Handlers\.svelte:22:\d+ local\/budget-mutation-owner .*src\/lib\/budget\.svelte\.ts.*api\.budget\.applyPlan/
+		/Handlers\.svelte:22:\d+ local\/budget-mutation-owner .*src\/lib\/features\/budget\/budget\.svelte\.ts.*api\.budget\.applyPlan/
 	);
 	expect(lines[8]).toMatch(/Handlers\.svelte:24:26 local\/no-try-catch /);
 	expect(lines[9]).toMatch(/Handlers\.svelte:25:26 local\/no-try-catch /);

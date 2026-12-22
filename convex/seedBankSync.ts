@@ -1,7 +1,7 @@
 import { v, type Infer } from 'convex/values';
 
-import { addDays, localIsoDate } from '../src/lib/domain/dates';
-import type { BankAccountKind } from '../src/lib/domain/plaid';
+import { addDays, localIsoDate } from '../src/lib/shared/domain/date';
+import type { BankAccountKind } from '../src/lib/features/bank/domain/plaid';
 import type { Doc, Id } from './_generated/dataModel';
 import { env, internalMutation, type MutationCtx } from './_generated/server';
 import {

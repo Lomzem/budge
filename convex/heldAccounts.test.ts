@@ -1,8 +1,12 @@
 import { Effect, Exit, Layer } from 'effect';
 import { afterEach, assert, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { decodeSyncPage, type BankAccount, type SyncPage } from '../src/lib/domain/plaid';
-import syncPage from '../src/lib/domain/fixtures/synthetic/plaid-sync-page.json';
+import {
+	decodeSyncPage,
+	type BankAccount,
+	type SyncPage
+} from '../src/lib/features/bank/domain/plaid';
+import syncPage from '../src/lib/features/bank/domain/fixtures/synthetic/plaid-sync-page.json';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import type { QueryCtx } from './_generated/server';

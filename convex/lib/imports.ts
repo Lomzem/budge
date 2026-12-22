@@ -1,6 +1,6 @@
 import { v, type Infer } from 'convex/values';
 
-import { addDays } from '../../src/lib/domain/dates';
+import { addDays } from '../../src/lib/shared/domain/date';
 import {
 	MATCH_WINDOW_DAYS,
 	matchBankRows,
@@ -8,7 +8,7 @@ import {
 	type BankSource,
 	type MatchCandidate,
 	type MatchDecision
-} from '../../src/lib/domain/matcher';
+} from '../../src/lib/features/imports/domain/matcher';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { requireCents } from './input';

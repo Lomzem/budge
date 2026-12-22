@@ -1,5 +1,5 @@
-import { computeBudget } from '../../src/lib/domain/budget';
-import { formatCents } from '../../src/lib/domain/money';
+import { computeBudget } from '../../src/lib/features/budget/domain/budget';
+import { formatCents, MAX_CENTS } from '../../src/lib/shared/domain/money';
 import type { Id } from '../_generated/dataModel';
 import type { AssignOperation } from './assignOperations';
 import {
@@ -9,7 +9,6 @@ import {
 	type BudgetInputs,
 	type MonthBudget
 } from './budget';
-import { MAX_CENTS } from './input';
 import { publicError } from './publicError';
 
 type CategoryId = Id<'categories'>;

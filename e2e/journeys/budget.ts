@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { localIsoDate } from '../../src/lib/domain/dates';
-import { formatCents } from '../../src/lib/domain/money';
+import { localIsoDate } from '../../src/lib/shared/domain/date';
+import { formatCents } from '../../src/lib/shared/domain/money';
 import { failFirstCallTo, holdRequestTo, holdResponseTo, pausableSync } from '../heldResponse';
 import { withCleanup } from '../../scripts/local/cleanup';
 import {

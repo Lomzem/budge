@@ -14,7 +14,7 @@ import { capacityPassed, limits } from './limits.ts';
 import { loadavg, cpus, freemem } from 'node:os';
 import { MAX_FILE_ROWS } from '../../convex/lib/imports.ts';
 import { LATER_CUTOVER_READS } from '../../convex/lib/laterCutover.ts';
-import { BULK_CATEGORIZE_LIMIT } from '../../src/lib/domain/bulkCategorize.ts';
+import { BULK_CATEGORIZE_LIMIT } from '../../src/lib/features/transactions/domain/limits.ts';
 
 const checkMode = process.argv[2] === '--check';
 const started = performance.now();

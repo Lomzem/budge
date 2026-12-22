@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
+import { addDays, formatDate, localToday } from '../../src/lib/shared/domain/date';
 import {
 	failFirstCallTo,
 	holdRequestsTo,

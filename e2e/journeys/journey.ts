@@ -1,7 +1,7 @@
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 
 import type { FixtureName } from '../../scripts/app/fixtures';
-import { formatCents, parseCents } from '../../src/lib/domain/money';
+import { formatCents, parseCents } from '../../src/lib/shared/domain/money';
 
 export async function choose(field: Locator, option: string | RegExp) {
 	await field.click();

@@ -1,4 +1,4 @@
-import { isIsoDate, isIsoMonth } from '../../src/lib/domain/dates';
+import { isIsoDate, isIsoMonth } from '../../src/lib/shared/domain/date';
 
 export interface Refusal {
 	refused: string;

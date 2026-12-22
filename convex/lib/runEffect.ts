@@ -1,6 +1,6 @@
 import { Cause, Effect, Exit, Option } from 'effect';
 
-import type { PublicError } from '../../src/lib/domain/publicError';
+import type { PublicError } from '../../src/lib/shared/domain/errors';
 import { publicError } from './publicError';
 
 export async function runEffect<A, E>(

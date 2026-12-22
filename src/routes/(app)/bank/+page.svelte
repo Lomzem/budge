@@ -4,22 +4,21 @@
 
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { formatBankChangeCount } from '$lib/domain/bankChanges';
-	import { getShellQueries } from '$lib/shellQueries.svelte';
+	import { formatBankChangeCount } from '$lib/features/transactions/domain/bankChanges';
+	import { getShellQueries } from '$lib/features/shell';
 	import type { Id } from '$convex/_generated/dataModel';
-	import { getAccounts, type Account } from '$lib/accounts.svelte';
+	import { getAccounts, type Account, StartingBalanceDialog } from '$lib/features/accounts';
 	import {
 		feedNeedsYou,
 		getBankConnections,
 		type BankConnection,
-		type HeldAccount
-	} from '$lib/bankConnections.svelte';
-	import StartingBalanceDialog from '$lib/components/accounts/starting-balance-dialog.svelte';
-	import ConnectionCard from '$lib/components/bank/connection-card.svelte';
-	import HeldAccountDialog from '$lib/components/bank/held-account-dialog.svelte';
-	import CutoverDate from '$lib/components/settings/cutover-date.svelte';
+		type HeldAccount,
+		ConnectionCard,
+		HeldAccountDialog
+	} from '$lib/features/bank';
+	import { CutoverDate } from '$lib/features/cutover';
 	import { Button } from '$lib/components/ui/button';
-	import { mainRegion, type FocusReturn } from '$lib/focusReturn';
+	import { mainRegion, type FocusReturn } from '$lib/shared/focusReturn';
 
 	const accounts = getAccounts();
 	const bank = getBankConnections();

@@ -2,13 +2,11 @@
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { resolve } from '$app/paths';
-	import { getAccounts } from '$lib/accounts.svelte';
-	import AccountDialog from '$lib/components/accounts/account-dialog.svelte';
-	import RegisterHeading from '$lib/components/transactions/register-heading.svelte';
-	import TransactionTable from '$lib/components/transactions/transaction-table.svelte';
+	import { getAccounts, AccountDialog } from '$lib/features/accounts';
+	import { RegisterHeading, TransactionTable } from '$lib/features/transactions';
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import { formatCents } from '$lib/domain/money';
+	import { formatCents } from '$lib/shared/domain/money';
 
 	const accounts = getAccounts();
 	const total = $derived(accounts.all.reduce((sum, account) => sum + account.balance, 0));

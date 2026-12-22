@@ -6,7 +6,7 @@ import {
 	decodeSyncPage,
 	type BankAccount,
 	type SyncPage
-} from '../../src/lib/domain/plaid';
+} from '../../src/lib/features/bank/domain/plaid';
 
 export class PlaidTransport extends Schema.TaggedError<
 	PlaidTransport,

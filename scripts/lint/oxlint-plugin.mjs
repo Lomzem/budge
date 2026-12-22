@@ -4,6 +4,7 @@ import ownedWrites from './rules/owned-writes.js';
 import noEffectDefects from './rules/no-effect-defects.js';
 import shellQueries from './rules/shell-queries.js';
 import budgetMutationOwner from './rules/budget-mutation-owner.js';
+import featureBoundaries from './rules/feature-boundaries.js';
 import convex from './rules/convex.mjs';
 const browser = new Set([
 	...Object.keys(globals.browser).filter(
@@ -78,6 +79,7 @@ export default {
 		'no-effect-defects': noEffectDefects,
 		'shell-queries': shellQueries,
 		'budget-mutation-owner': budgetMutationOwner,
+		'feature-boundaries': featureBoundaries,
 		'banned-copy': {
 			create: (context) =>
 				strings(context, (node, text) => {
@@ -149,11 +151,11 @@ export default {
 			(source, has) =>
 				source === '$app/navigation' &&
 				(has('pushState') || has('replaceState')) &&
-				'Write view state with keepInUrl from $lib/keepInUrl.'
+				'Write view state with keepInUrl from $lib/shared/keepInUrl.'
 		),
 		'dialog-attempt': imports(
 			(source, has, file) =>
-				source === '$lib/attempt' &&
+				/(?:^|\/)shared\/attempt(?:\.[jt]s)?$/.test(source) &&
 				/(-dialog|\/accounts\/starting-balance-step|\/shell\/(?:bank-connections|held-accounts))\.svelte$/.test(
 					file
 				) &&

@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 
-import { formatDate } from '../../src/lib/domain/dates';
+import { formatDate } from '../../src/lib/shared/domain/date';
 import { failQueryResult, withholdQueryResult } from '../heldResponse';
 import { withCleanup } from '../../scripts/local/cleanup';
 import { centsIn, openAccount, typed, useATouchScreen, type Journey } from './journey';

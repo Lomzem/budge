@@ -1,11 +1,11 @@
 import { Effect } from 'effect';
 import { assert, describe, expect, test } from 'vitest';
 
-import { decodeBankFile } from '../src/lib/domain/bankFiles';
-import { addDays } from '../src/lib/domain/dates';
-import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/domain/unapproved';
-import checkingCsv from '../src/lib/domain/fixtures/synthetic/capital-one-checking.csv?raw';
-import checkingQfx from '../src/lib/domain/fixtures/synthetic/capital-one-checking.qfx?raw';
+import { decodeBankFile } from '../src/lib/features/imports/domain/bankFiles';
+import { addDays } from '../src/lib/shared/domain/date';
+import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/features/transactions/domain/unapproved';
+import checkingCsv from '../src/lib/features/imports/domain/fixtures/synthetic/capital-one-checking.csv?raw';
+import checkingQfx from '../src/lib/features/imports/domain/fixtures/synthetic/capital-one-checking.qfx?raw';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { publicErrorCode, startBudget, useOwnerEnv } from './test.helper';

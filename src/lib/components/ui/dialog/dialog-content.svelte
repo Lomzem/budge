@@ -9,7 +9,7 @@
 	import Scrollbar from '../scroll-area/scroll-area-scrollbar.svelte';
 	import { untrack, type Snippet } from 'svelte';
 	import type { ComponentProps } from 'svelte';
-	import { dialogOpener, restoreFocus, type FocusReturn } from '$lib/focusReturn';
+	import { dialogOpener, restoreFocus, type FocusReturn } from '$lib/shared/focusReturn';
 
 	let {
 		ref = $bindable(null),

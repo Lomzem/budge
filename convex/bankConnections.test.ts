@@ -1,8 +1,8 @@
 import { Effect, Exit, Layer } from 'effect';
 import { assert, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { decodeSyncPage, type SyncPage } from '../src/lib/domain/plaid';
-import syncPage from '../src/lib/domain/fixtures/synthetic/plaid-sync-page.json';
+import { decodeSyncPage, type SyncPage } from '../src/lib/features/bank/domain/plaid';
+import syncPage from '../src/lib/features/bank/domain/fixtures/synthetic/plaid-sync-page.json';
 import { api, internal } from './_generated/api';
 import {
 	PLAID_MIN_SYNC_COUNT,

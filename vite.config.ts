@@ -13,6 +13,8 @@ const bitsUiImport = /(?<=^|[;\r\n])([ \t]*)import\s*\{([^}]+)\}\s*from\s*(['"])
 const reExport = /export\s*\{([^}]+)\}\s*from\s*["']([^"']+)["']/g;
 const namedSpecifier = /^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/;
 
+const featureDoor = /\/src\/lib\/features\/[^/]+\/index\.ts$/;
+
 interface ExportTarget {
 	exported: string;
 	source: string;
@@ -99,9 +101,12 @@ function bitsUiDirectImports(): Plugin {
 
 export default defineConfig(({ isPreview }) => ({
 	plugins: isPreview ? [sveltekit()] : [tailwindcss(), sveltekit(), bitsUiDirectImports()],
-	...(previewOnly
-		? { build: { minify: false, reportCompressedSize: false, sourcemap: false } }
-		: {}),
+	build: {
+		...(previewOnly ? { minify: false, reportCompressedSize: false, sourcemap: false } : {}),
+		rolldownOptions: {
+			treeshake: { moduleSideEffects: [{ test: featureDoor, sideEffects: false }] }
+		}
+	},
 	test: {
 		projects: [
 			{
@@ -110,14 +115,15 @@ export default defineConfig(({ isPreview }) => ({
 					environment: 'node',
 
 					env: { TZ: 'America/Los_Angeles' },
-					include: ['src/lib/domain/**/*.test.ts']
+					include: ['src/lib/features/*/domain/**/*.test.ts', 'src/lib/shared/domain/**/*.test.ts']
 				}
 			},
 			{
 				test: {
 					name: 'lib',
 					environment: 'node',
-					include: ['src/lib/*.test.ts']
+					include: ['src/lib/{features,shared}/**/*.test.ts'],
+					exclude: ['**/domain/**/*.test.ts']
 				}
 			},
 			{

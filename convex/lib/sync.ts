@@ -9,7 +9,7 @@ import {
 	type SyncPage,
 	type SyncRemoval,
 	type SyncRow
-} from '../../src/lib/domain/plaid';
+} from '../../src/lib/features/bank/domain/plaid';
 import { internal } from '../_generated/api';
 import type { DataModel, Id } from '../_generated/dataModel';
 import { bankImports, bankSource, type BankImports, type BankSource } from './accounts';

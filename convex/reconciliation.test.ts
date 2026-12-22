@@ -1,6 +1,6 @@
 import { assert, describe, expect, test } from 'vitest';
 
-import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/domain/unapproved';
+import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/features/transactions/domain/unapproved';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import {

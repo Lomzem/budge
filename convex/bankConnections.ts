@@ -1,8 +1,8 @@
 import { v, type Infer } from 'convex/values';
 import { Effect, Layer, Option } from 'effect';
 
-import { isSyncOverdue, renewalDue } from '../src/lib/domain/freshness';
-import type { PublicError } from '../src/lib/domain/publicError';
+import { isSyncOverdue, renewalDue } from '../src/lib/features/bank/domain/freshness';
+import type { PublicError } from '../src/lib/shared/domain/errors';
 import { api, internal } from './_generated/api';
 import type { Doc, Id } from './_generated/dataModel';
 import {

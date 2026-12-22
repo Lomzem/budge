@@ -1,4 +1,4 @@
-import { isIsoDate } from '../../src/lib/domain/dates';
+import { isIsoDate } from '../../src/lib/shared/domain/date';
 import type { QueryCtx } from '../_generated/server';
 import { publicError } from './publicError';
 

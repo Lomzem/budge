@@ -2,25 +2,27 @@
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 
 	import { resolve } from '$app/paths';
-	import { getAccounts, type Account } from '$lib/accounts.svelte';
-	import { attempt } from '$lib/attempt';
+	import {
+		getAccounts,
+		type Account,
+		ReconcileDialog,
+		RenameAccountDialog,
+		StartingBalanceDialog
+	} from '$lib/features/accounts';
+	import { attempt } from '$lib/shared/attempt';
 	import {
 		connectionsForAccount,
 		getBankConnections,
-		type Feed
-	} from '$lib/bankConnections.svelte';
-	import { labelOf } from '$lib/components/bank/held';
-	import ReconcileDialog from '$lib/components/accounts/reconcile-dialog.svelte';
-	import RenameAccountDialog from '$lib/components/accounts/rename-account-dialog.svelte';
-	import StartingBalanceDialog from '$lib/components/accounts/starting-balance-dialog.svelte';
-	import RegisterHeading from '$lib/components/transactions/register-heading.svelte';
-	import TransactionTable from '$lib/components/transactions/transaction-table.svelte';
+		type Feed,
+		labelOf
+	} from '$lib/features/bank';
+	import { RegisterHeading, TransactionTable } from '$lib/features/transactions';
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import { formatDate } from '$lib/domain/dates';
-	import { formatSynced } from '$lib/domain/freshness';
-	import { formatCents } from '$lib/domain/money';
-	import { mainRegion } from '$lib/focusReturn';
+	import { formatDate } from '$lib/shared/domain/date';
+	import { formatSynced } from '$lib/features/bank/domain/freshness';
+	import { formatCents } from '$lib/shared/domain/money';
+	import { mainRegion } from '$lib/shared/focusReturn';
 
 	import type { PageProps } from './$types';
 

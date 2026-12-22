@@ -1,5 +1,9 @@
-import { computeBudget, neededOf, type BudgetInput } from '../../src/lib/domain/budget';
-import { isIsoMonth, monthOf } from '../../src/lib/domain/dates';
+import {
+	computeBudget,
+	neededOf,
+	type BudgetInput
+} from '../../src/lib/features/budget/domain/budget';
+import { isIsoMonth, monthOf } from '../../src/lib/shared/domain/date';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { requireCents } from './input';

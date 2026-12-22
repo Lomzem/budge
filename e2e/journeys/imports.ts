@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 
-import { localToday } from '../../src/lib/domain/dates';
+import { localToday } from '../../src/lib/shared/domain/date';
 import { holdResponseTo } from '../heldResponse';
 import {
 	centsIn,

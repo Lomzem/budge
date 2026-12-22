@@ -568,7 +568,7 @@ export const cases: [string, string, string, number][] = [
 	],
 	[
 		'shell-queries',
-		'src/lib/shellQueries.svelte.ts',
+		'src/lib/features/shell/shellQueries.svelte.ts',
 		'this.settings = useQuery(api.settings.get, args);',
 		0
 	],

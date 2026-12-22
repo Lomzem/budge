@@ -3,9 +3,9 @@ import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { WithoutSystemFields } from 'convex/server';
 import { v, type Infer } from 'convex/values';
-import { addDays, monthOf } from '../../src/lib/domain/dates';
-import { MATCH_WINDOW_DAYS } from '../../src/lib/domain/matcher';
-import { SPLIT_LINE_LIMIT } from '../../src/lib/domain/splits';
+import { addDays, monthOf } from '../../src/lib/shared/domain/date';
+import { MATCH_WINDOW_DAYS } from '../../src/lib/features/imports/domain/matcher';
+import { SPLIT_LINE_LIMIT } from '../../src/lib/features/transactions/domain/limits';
 import { requireCents } from './input';
 import {
 	countTransaction,

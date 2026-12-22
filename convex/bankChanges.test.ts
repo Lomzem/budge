@@ -1,8 +1,8 @@
 import { Cause, Effect, Exit, Layer } from 'effect';
 import { assert, describe, expect, onTestFinished, test, vi } from 'vitest';
 
-import { BANK_CHANGE_LIMIT } from '../src/lib/domain/bankChanges';
-import { decodeSyncPage } from '../src/lib/domain/plaid';
+import { BANK_CHANGE_LIMIT } from '../src/lib/features/transactions/domain/bankChanges';
+import { decodeSyncPage } from '../src/lib/features/bank/domain/plaid';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import { PlaidApi, PlaidClient, type SyncRequest } from './lib/plaidClient';

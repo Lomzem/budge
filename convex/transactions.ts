@@ -6,9 +6,9 @@ import {
 } from 'convex/server';
 import { v, type Infer } from 'convex/values';
 
-import { BANK_CHANGE_LIMIT } from '../src/lib/domain/bankChanges';
-import { BULK_CATEGORIZE_LIMIT } from '../src/lib/domain/bulkCategorize';
-import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/domain/unapproved';
+import { BANK_CHANGE_LIMIT } from '../src/lib/features/transactions/domain/bankChanges';
+import { BULK_CATEGORIZE_LIMIT } from '../src/lib/features/transactions/domain/limits';
+import { UNAPPROVED_COUNT_LIMIT } from '../src/lib/features/transactions/domain/unapproved';
 
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx, type QueryCtx } from './_generated/server';

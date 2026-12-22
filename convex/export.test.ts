@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 
-import { readAllPages } from '../src/lib/domain/pages';
+import { readAllPages } from '../src/lib/features/export/domain/pages';
 import { api } from './_generated/api';
 import type { Doc } from './_generated/dataModel';
 import type { MutationCtx } from './_generated/server';

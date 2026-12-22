@@ -1,7 +1,7 @@
 import type { FunctionReturnType } from 'convex/server';
 import { assert, describe, expect, test } from 'vitest';
 
-import { BULK_CATEGORIZE_LIMIT } from '../src/lib/domain/bulkCategorize';
+import { BULK_CATEGORIZE_LIMIT } from '../src/lib/features/transactions/domain/limits';
 import { api } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import type { QueryCtx } from './_generated/server';

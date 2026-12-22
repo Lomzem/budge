@@ -6,7 +6,7 @@ const paths = process.argv.slice(2).map((f) => relative('.', f));
 const scanAll =
 	!paths.length ||
 	paths.some((f) =>
-		/^(?:scripts\/lint\/|src\/app\.css|src\/lib\/shellQueries|components\.json|svelte\.config|oxlint\.config)/.test(
+		/^(?:scripts\/lint\/|src\/app\.css|src\/lib\/features\/shell\/shellQueries|components\.json|svelte\.config|oxlint\.config)/.test(
 			f
 		)
 	);

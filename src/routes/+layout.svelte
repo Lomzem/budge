@@ -2,8 +2,8 @@
 	import { ClerkProvider } from 'svelte-clerk';
 
 	import '../app.css';
-	import MenuDismissLayer from '$lib/components/menu-dismiss-layer.svelte';
-	import { Theme, setTheme } from '$lib/theme.svelte';
+	import MenuDismissLayer from '$lib/shared/menu-dismiss-layer.svelte';
+	import { Theme, setTheme } from '$lib/features/theme';
 
 	import type { LayoutProps } from './$types';
 

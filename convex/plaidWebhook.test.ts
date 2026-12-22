@@ -1,6 +1,6 @@
 import { afterEach, assert, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import syncPage from '../src/lib/domain/fixtures/synthetic/plaid-sync-page.json';
+import syncPage from '../src/lib/features/bank/domain/fixtures/synthetic/plaid-sync-page.json';
 import { api, internal } from './_generated/api';
 import { MAX_BANK_CONNECTIONS } from './bankConnections';
 import { syncUpdatesBody, webhookSigner } from './lib/plaidWebhook.helper';

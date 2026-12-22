@@ -1,4 +1,4 @@
-import { matchBankRows, type MatchCandidate } from '../../src/lib/domain/matcher';
+import { matchBankRows, type MatchCandidate } from '../../src/lib/features/imports/domain/matcher';
 
 const candidates: MatchCandidate<string>[] = Array.from({ length: 1000 }, (_, i) => ({
 	id: `t${String(i)}`,

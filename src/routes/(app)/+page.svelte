@@ -13,30 +13,32 @@
 
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
-	import { getShellQueries } from '$lib/shellQueries.svelte';
+	import { getShellQueries } from '$lib/features/shell';
 	import type { Id } from '$convex/_generated/dataModel';
-	import { getAccounts } from '$lib/accounts.svelte';
-	import { getBankConnections } from '$lib/bankConnections.svelte';
-	import { getBudgetMonth, type BudgetView } from '$lib/budget.svelte';
-	import AccountDialog from '$lib/components/accounts/account-dialog.svelte';
-	import AddCategoryDialog from '$lib/components/budget/add-category-dialog.svelte';
-	import AutoAssignMenu from '$lib/components/budget/auto-assign-menu.svelte';
-	import BudgetTable from '$lib/components/budget/budget-table.svelte';
-	import CategoryInspector from '$lib/components/budget/category-inspector.svelte';
-	import FixRtaPopover from '$lib/components/budget/fix-rta-popover.svelte';
-	import HiddenCategories from '$lib/components/budget/hidden-categories.svelte';
-	import MonthPicker from '$lib/components/budget/month-picker.svelte';
-	import RtaPopover from '$lib/components/budget/rta-popover.svelte';
-	import UpcomingList from '$lib/components/budget/upcoming-list.svelte';
-	import CutoverDate from '$lib/components/settings/cutover-date.svelte';
+	import { getAccounts, AccountDialog } from '$lib/features/accounts';
+	import { getBankConnections } from '$lib/features/bank';
+	import {
+		getBudgetMonth,
+		type BudgetView,
+		AutoAssignMenu,
+		BudgetTable,
+		CategoryInspector,
+		FixRtaPopover,
+		HiddenCategories,
+		MonthPicker,
+		RtaPopover,
+		UpcomingList
+	} from '$lib/features/budget';
+	import { AddCategoryDialog } from '$lib/features/categories';
+	import { CutoverDate } from '$lib/features/cutover';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import { isIsoMonth, monthOf } from '$lib/domain/dates';
-	import { formatUnapprovedCount } from '$lib/domain/unapproved';
-	import { formatBankChangeCount } from '$lib/domain/bankChanges';
-	import { firstVisible, mainRegion, type FocusDestination } from '$lib/focusReturn';
-	import { keepInUrl } from '$lib/keepInUrl';
+	import { isIsoMonth, monthOf } from '$lib/shared/domain/date';
+	import { formatUnapprovedCount } from '$lib/features/transactions/domain/unapproved';
+	import { formatBankChangeCount } from '$lib/features/transactions/domain/bankChanges';
+	import { firstVisible, mainRegion, type FocusDestination } from '$lib/shared/focusReturn';
+	import { keepInUrl } from '$lib/shared/keepInUrl';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 
 	const accounts = getAccounts();

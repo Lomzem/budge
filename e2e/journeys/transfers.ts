@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { localToday } from '../../src/lib/domain/dates';
+import { localToday } from '../../src/lib/shared/domain/date';
 import { withholdQueryResult } from '../heldResponse';
 import { withCleanup } from '../../scripts/local/cleanup';
 import {

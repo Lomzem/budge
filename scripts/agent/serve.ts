@@ -13,8 +13,8 @@ import {
 import { isWholeCents, MAX_DOLLARS } from '../../convex/lib/agentBody';
 import { NEW_NAME_LIMIT, PROPOSAL_CHANGE_LIMIT, PROPOSAL_ID } from '../../convex/lib/agentProposal';
 import { TRANSACTIONS_LIMIT } from '../../convex/lib/agentQuery';
-import { MAX_REPEAT_MONTHS } from '../../src/lib/domain/budget';
-import { MATCH_WINDOW_DAYS } from '../../src/lib/domain/matcher';
+import { MAX_REPEAT_MONTHS } from '../../src/lib/features/budget/domain/budget';
+import { MATCH_WINDOW_DAYS } from '../../src/lib/features/imports/domain/matcher';
 
 import { agentCommand, readAgentConfig } from './config';
 

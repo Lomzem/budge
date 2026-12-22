@@ -1,8 +1,8 @@
 import { v } from 'convex/values';
 
-import { computeBudget } from '../src/lib/domain/budget';
-import { MAX_PLAN_CHANGES } from '../src/lib/domain/budgetPlan';
-import { isIsoDate, isIsoMonth } from '../src/lib/domain/dates';
+import { computeBudget } from '../src/lib/features/budget/domain/budget';
+import { MAX_PLAN_CHANGES } from '../src/lib/features/budget/domain/budgetPlan';
+import { isIsoDate, isIsoMonth } from '../src/lib/shared/domain/date';
 import type { Doc, Id } from './_generated/dataModel';
 import { mutation, query, type MutationCtx } from './_generated/server';
 import { MAX_ASSIGN_OPERATIONS } from './lib/agentLimits';

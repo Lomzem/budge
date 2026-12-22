@@ -32,7 +32,7 @@ import {
 	transactionsForAgent
 } from './lib/agentWire';
 import { transactionRevisionOf } from './lib/transactions';
-import { readPublicError } from '../src/lib/publicError';
+import { readPublicError } from '../src/lib/shared/domain/errors';
 import { readTransactions, transactionRow } from './transactions';
 
 export const accounts = internalQuery({
