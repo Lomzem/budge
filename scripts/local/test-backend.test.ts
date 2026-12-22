@@ -100,9 +100,7 @@ test.concurrent('a different instance on the primary port receives no environmen
 	await checkRun(onTestFinished, 'primary', '', 1, 1);
 });
 
-test.concurrent('capacity on hosted Linux uses the verified shard binary and tmpfs', async ({
-	onTestFinished
-}) => {
+async function runCapacity(onTestFinished: RegisterCleanup, extra: NodeJS.ProcessEnv = {}) {
 	const { cwd, tmp, cached } = fixture(onTestFinished, 'success', '', 0);
 	mkdirSync(join(cwd, 'scripts/capacity'), { recursive: true });
 	writeFileSync(join(cwd, 'scripts/capacity/harness.js'), 'export const capacity = true;\n');
@@ -135,8 +133,16 @@ test.concurrent('capacity on hosted Linux uses the verified shard binary and tmp
 		E2E_CONVEX_ARCHIVE: cached,
 		TMPDIR: tmp,
 		STARTS: join(tmp, 'starts'),
-		REQUESTS: join(cwd, 'requests')
+		REQUESTS: join(cwd, 'requests'),
+		...extra
 	});
+	return { cwd, tmp, result };
+}
+
+test.concurrent('capacity on hosted Linux uses the verified shard binary and tmpfs', async ({
+	onTestFinished
+}) => {
+	const { cwd, tmp, result } = await runCapacity(onTestFinished);
 	expect(result.status, result.stderr).toBe(0);
 	const starts = readStarts(tmp, 'github-hosted');
 	expect(starts).toHaveLength(1);
@@ -147,6 +153,22 @@ test.concurrent('capacity on hosted Linux uses the verified shard binary and tmp
 	expect(requests).toContain(String(worker?.dir) + ' identity');
 	expect(requests).toContain(String(worker?.dir) + ' environment');
 	expect(requests).toContain(String(worker?.dir) + ' functions');
+});
+
+test.concurrent('a discarded runner stops the backend and leaves its files', async ({
+	onTestFinished
+}) => {
+	const { tmp, result } = await runCapacity(onTestFinished, { GITHUB_ACTIONS: 'true' });
+	const starts = readFileSync(join(tmp, 'starts'), 'utf8').trim().split('\n');
+	const [pid, , dir = '', , , , , data = ''] = starts[0]?.split('\t') ?? [];
+	onTestFinished(() => {
+		if (dirname(data) === '/dev/shm') rmSync(data, { recursive: true, force: true });
+	});
+	const discarded = process.platform === 'linux';
+	expect(result.status, result.stderr).toBe(0);
+	expect(starts).toHaveLength(1);
+	expect(processGroupAlive(Number(pid))).toBe(false);
+	expect([dir, data].map((path) => existsSync(path))).toEqual([discarded, discarded]);
 });
 
 test.concurrent('a command that closes its input early still reports its own exit code', async ({

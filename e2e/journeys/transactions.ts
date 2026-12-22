@@ -1126,11 +1126,10 @@ export const transactions = {
 	},
 	'select-categorize-late': {
 		title:
-			'Pending edits respect later selections and Undo, Transfers and Splits keep their Categories, and the picker works at 320 px',
+			'Pending edits respect a newer Undo, Transfers keep their Categories, and a later change retires the Undo it touches',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const { selectBoxes, picked, categoryIn, bulk, undo, bookshop, hardware, coffee, between } =
-				transactionSelection(page);
+			const { picked, categoryIn, bulk, undo, bookshop, hardware } = transactionSelection(page);
 
 			await step(
 				'while bulk Categorize is held, the checked row disables Approve and Edit while an unrelated row approves, then release clears selection without overwriting the newer Undo',
@@ -1236,6 +1235,15 @@ export const transactions = {
 					await expect(undo).toHaveCount(0);
 				}
 			);
+		}
+	},
+	'select-categorize-mobile': {
+		title:
+			'a late bulk save respects a later selection, Splits keep their Categories, and the picker works at 320 px',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			const { selectBoxes, picked, categoryIn, bulk, undo, bookshop, coffee, between } =
+				transactionSelection(page);
 
 			await step(
 				'a bulk save that lands after its selection was cleared and another row checked leaves that row checked and focused, and offers no Undo',
@@ -1294,7 +1302,7 @@ export const transactions = {
 					list.releaseOne(1);
 					await list.received(2);
 					await expect(selectBoxes.first()).toBeVisible();
-					await expect(selectAll).toHaveAccessibleName('Select all 2 shown');
+					await expect(selectAll).toHaveAccessibleName('Select all 4 shown');
 					await expect(selectAll).toBeDisabled();
 					await coffee.first().check();
 					await expect(bulk).toBeDisabled();
@@ -1310,11 +1318,11 @@ export const transactions = {
 							const { x, y } = await centerOf(selectAll);
 							await screen.touch('touchStart', [{ id: 1, x, y }]);
 							list.release();
-							await expect(selectAll).toHaveAccessibleName('Select all 52 shown');
+							await expect(selectAll).toHaveAccessibleName('Select all 54 shown');
 							await screen.touch('touchEnd', []);
 							await expect(picked).toHaveCount(0);
 							await tap(page, selectAll);
-							await expect(picked).toHaveCount(52);
+							await expect(picked).toHaveCount(54);
 							await selectAll.uncheck();
 						},
 						async () => {
@@ -1328,7 +1336,7 @@ export const transactions = {
 			await step(
 				'at 320 px the selection bar stays on screen while scrolling, clear of the tab bar and the right edge, and its picker saves',
 				async () => {
-					await expect(selectBoxes).toHaveCount(52);
+					await expect(selectBoxes).toHaveCount(54);
 					await selectAll.scrollIntoViewIfNeeded();
 					await expectClearOf(
 						selectAll,

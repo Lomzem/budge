@@ -25,6 +25,10 @@ function isHostedLinux() {
 	return process.platform === 'linux' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 }
 
+function runnerDiscardsFiles() {
+	return process.env.GITHUB_ACTIONS === 'true' && isHostedLinux();
+}
+
 function usesShardBackend(purpose: 'capacity' | 'e2e' | 'shard', hostedLinux: boolean) {
 	return purpose === 'shard' || (purpose === 'capacity' && hostedLinux);
 }
@@ -55,6 +59,7 @@ export async function withTestBackend(
 	function cleanUp() {
 		closing ??= Promise.all([...pids].map(stopProcessGroup)).then(() => {
 			for (const claim of claims) claim.release();
+			if (runnerDiscardsFiles()) return;
 			for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 		});
 		return closing;
