@@ -1,8 +1,11 @@
 <script lang="ts">
+	import { tick } from 'svelte';
+
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getBudgetMonth } from './budget.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { formatCents } from '$lib/shared/domain/money';
+	import { firstVisible } from '$lib/shared/focusReturn';
 
 	let {
 		categoryId,
@@ -25,20 +28,25 @@
 	const busy = $derived(budget.assignment(budget.month, categoryId).pending);
 	const error = $derived(budget.fundingError(categoryId, source));
 	const errorId = $props.id();
-	let button: HTMLElement | null = $state(null);
-
-	$effect(() => {
-		if (error && document.activeElement === document.body) button?.focus();
-	});
+	const buttonKey = $derived(`${source}-${categoryId}`);
 
 	async function assign() {
-		const assigned = await budget.assignNeeded(categoryId, source);
-		if (assigned !== undefined) onassigned(assigned);
+		const id = categoryId;
+		const from = source;
+		const retry = `[data-assign-needed="${buttonKey}"]`;
+		const assigned = await budget.assignNeeded(id, from);
+		if (assigned !== undefined) {
+			onassigned(assigned);
+			return;
+		}
+		await tick();
+		if (budget.fundingError(id, from) && document.activeElement === document.body)
+			firstVisible([retry])?.focus();
 	}
 </script>
 
 <Button
-	bind:ref={button}
+	data-assign-needed={buttonKey}
 	{size}
 	{variant}
 	aria-label={label}

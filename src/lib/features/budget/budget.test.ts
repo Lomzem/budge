@@ -37,10 +37,19 @@ function deferred<T>(): Deferred<T> {
 	return { promise, resolve, reject };
 }
 
+interface Watch {
+	readonly args: { readonly month: string; readonly today: string };
+	readonly deliver: (view: unknown) => void;
+	readonly fail: () => void;
+	readonly stop: ReturnType<typeof vi.fn>;
+}
+
 const harness = {
 	data: undefined as ReturnType<typeof makeView> | undefined,
 	isStale: false,
 	calls: [] as MutationCall[],
+	watches: [] as Watch[],
+	query: vi.fn<() => Promise<unknown>>(),
 	handlers: new Map<string, (args: unknown) => Promise<unknown>>()
 };
 
@@ -50,7 +59,17 @@ function handle(ref: FunctionReference<'mutation'>, fn: (args: unknown) => Promi
 
 vi.mock('convex-svelte', () => ({
 	useConvexClient: () => ({
-		query: vi.fn()
+		query: () => harness.query(),
+		onUpdate: (
+			_query: unknown,
+			args: Watch['args'],
+			deliver: Watch['deliver'],
+			fail: Watch['fail']
+		) => {
+			const stop = vi.fn();
+			harness.watches.push({ args, deliver, fail, stop });
+			return stop;
+		}
 	}),
 	useQuery: () => ({
 		get data() {
@@ -159,7 +178,7 @@ function receiptFor(args: PlanArgs): PlanReceipt {
 
 function createBudget(view: ReturnType<typeof makeView>) {
 	harness.data = view;
-	return new BudgetMonth(() => true, view.month);
+	return new BudgetMonth(view.month);
 }
 
 describe('BudgetMonth optimistic batch plans and undo/redo', () => {
@@ -672,5 +691,134 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		expect(harness.calls).toHaveLength(callsBeforeStale);
 		expect(budget.canUndo).toBe(true);
 		expect(budget.canRedo).toBe(true);
+	});
+});
+
+describe('BudgetMonth arrivals', () => {
+	beforeEach(() => {
+		harness.data = undefined;
+		harness.isStale = false;
+		harness.calls = [];
+		harness.watches = [];
+		harness.query.mockReset();
+		harness.handlers.clear();
+		vi.useFakeTimers({ now: new Date(2026, 3, 15, 12) });
+		vi.stubGlobal('window', new EventTarget());
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	});
+
+	async function arrive(view: ReturnType<typeof makeView>) {
+		harness.data = view;
+		harness.watches.at(-1)?.deliver(view);
+		await Promise.resolve();
+	}
+
+	test('a change queued while its month is unavailable is saved once that month arrives', async () => {
+		handle(api.budget.functions.setAssigned, () => Promise.resolve({ applied: [] }));
+		harness.query.mockRejectedValue(new Error('offline'));
+		const pending = deferred<{ applied: [] }>();
+		handle(api.budget.functions.moveMoney, () => pending.promise);
+		const budget = createBudget(makeView(20_000, 10_000));
+		const unmount = budget.mount();
+		const moving = budget.moveMoney(catB, catA, 1_000);
+		budget.submitAssignment('2026-04', catA, { kind: 'delta', amount: 500 }, 20_000);
+		harness.data = undefined;
+		pending.resolve({ applied: [] });
+		await moving;
+		await vi.waitFor(() => {
+			expect(harness.query).toHaveBeenCalled();
+		});
+		await vi.waitFor(() => {
+			expect(budget.assignment('2026-04', catA)).toMatchObject({ pending: false });
+		});
+		expect(budget.assignment('2026-04', catA).queued).toBeDefined();
+
+		await arrive(makeView(21_000, 9_000));
+		await vi.waitFor(() => {
+			expect(harness.calls.at(-1)?.args).toEqual({
+				month: '2026-04',
+				categoryId: catA,
+				amount: 21_500
+			});
+		});
+		expect(budget.assignment('2026-04', catA).queued).toBeUndefined();
+		unmount();
+	});
+
+	test('whenSettled waits for the month it names and gives up when that month cannot arrive', async () => {
+		const budget = createBudget(makeView(20_000, 10_000));
+		const unmount = budget.mount();
+		expect(await budget.whenSettled('2026-04')).toBe(true);
+
+		budget.next();
+		const may = budget.whenSettled('2026-05');
+		await arrive(makeView(20_000, 10_000, { month: '2026-05' }));
+		expect(await may).toBe(true);
+
+		budget.next();
+		const abandoned = budget.whenSettled('2026-06');
+		budget.next();
+		expect(await abandoned).toBe(false);
+
+		const refused = budget.whenSettled('2026-07');
+		harness.watches.at(-1)?.fail();
+		expect(await refused).toBe(false);
+
+		const unmounted = budget.whenSettled('2026-07');
+		unmount();
+		expect(await unmounted).toBe(false);
+	});
+
+	test('listeners hear only arrivals of the shown month, until they stop or the page goes away', async () => {
+		const budget = createBudget(makeView(20_000, 10_000));
+		const unmount = budget.mount();
+		const heard = vi.fn(() => budget.view?.month);
+		const stop = budget.onArrival(heard);
+		await arrive(makeView(20_000, 10_000));
+		expect(heard).toHaveLastReturnedWith('2026-04');
+
+		const april = harness.watches.at(-1);
+		budget.next();
+		expect(april?.stop).toHaveBeenCalledOnce();
+		april?.deliver(makeView(1, 1));
+		await Promise.resolve();
+		expect(heard).toHaveBeenCalledOnce();
+
+		await arrive(makeView(20_000, 10_000, { month: '2026-05' }));
+		expect(heard).toHaveLastReturnedWith('2026-05');
+		stop();
+		await arrive(makeView(20_000, 10_000, { month: '2026-05' }));
+		expect(heard).toHaveBeenCalledTimes(2);
+
+		unmount();
+		expect(harness.watches.at(-1)?.stop).toHaveBeenCalledOnce();
+	});
+
+	test('a new day watches the month again, and nothing ticks after unmount', () => {
+		vi.setSystemTime(new Date(2026, 3, 30, 23, 59, 30));
+		const budget = createBudget(makeView(20_000, 10_000));
+		const unmount = budget.mount();
+		const changed = vi.fn();
+		budget.onMonthChange(changed);
+		vi.advanceTimersByTime(60_000);
+		expect(budget.today).toBe('2026-05-01');
+		expect(harness.watches.map(({ args }) => args)).toEqual([
+			{ month: '2026-04', today: '2026-04-30' },
+			{ month: '2026-04', today: '2026-05-01' }
+		]);
+		expect(changed).toHaveBeenCalledOnce();
+
+		window.dispatchEvent(new Event('focus'));
+		expect(harness.watches).toHaveLength(2);
+
+		unmount();
+		vi.setSystemTime(new Date(2026, 4, 2, 12));
+		vi.advanceTimersByTime(120_000);
+		window.dispatchEvent(new Event('focus'));
+		expect(budget.today).toBe('2026-05-01');
 	});
 });

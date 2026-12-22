@@ -1,8 +1,9 @@
 import { createContext } from 'svelte';
-import { MediaQuery } from 'svelte/reactivity';
+import { on } from 'svelte/events';
 
 import { THEME_COLORS, THEME_COOKIE, themeChoice, type ThemeChoice } from './domain/themeScript';
 
+const SYSTEM_DARK = '(prefers-color-scheme: dark)';
 const ONE_YEAR_SECONDS = 31_536_000;
 const storedTheme = new RegExp(`(?:^|; )${THEME_COOKIE}=([^;]*)`);
 
@@ -26,23 +27,28 @@ function show(dark: boolean) {
 
 export class Theme {
 	choice: ThemeChoice = $state('system');
-	readonly #systemDark = new MediaQuery('(prefers-color-scheme: dark)');
-	readonly dark = $derived(
-		this.choice === 'dark' || (this.choice === 'system' && this.#systemDark.current)
-	);
 
 	constructor() {
 		if (typeof document !== 'undefined')
 			this.choice = themeChoice(storedTheme.exec(document.cookie)?.[1]);
-		$effect(() => {
-			show(this.dark);
+	}
+
+	mount(): () => void {
+		this.#syncDom();
+		return on(window.matchMedia(SYSTEM_DARK), 'change', () => {
+			this.#syncDom();
 		});
+	}
+
+	#syncDom() {
+		const systemDark = window.matchMedia(SYSTEM_DARK).matches;
+		show(this.choice === 'dark' || (this.choice === 'system' && systemDark));
 	}
 
 	choose(choice: ThemeChoice) {
 		this.choice = choice;
 		document.cookie = `${THEME_COOKIE}=${choice}; Path=/; Max-Age=${String(ONE_YEAR_SECONDS)}; SameSite=Lax`;
-		show(this.dark);
+		this.#syncDom();
 	}
 }
 

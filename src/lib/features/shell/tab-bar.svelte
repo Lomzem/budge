@@ -1,18 +1,11 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { getShellQueries } from './shellQueries.svelte';
-	import { getBankConnections } from '$lib/features/bank';
 	import { formatBankChangeCount } from '$lib/features/transactions/domain/bankChanges';
 	import { formatUnapprovedCount } from '$lib/features/transactions/domain/unapproved';
-	import { SECTIONS, sectionCurrent } from './views';
+	import { SECTIONS, sectionCurrent, type SectionCounts } from './views';
 
-	const bank = getBankConnections();
-	let { ready }: { ready: boolean } = $props();
-
-	const { unapprovedCount: unapproved, bankChangeCount } = getShellQueries();
-	const changes = $derived(ready ? bankChangeCount.data : undefined);
-	const unapprovedCount = $derived(ready ? (unapproved.data ?? 0) : 0);
+	let { counts }: { counts?: SectionCounts | undefined } = $props();
 </script>
 
 {#snippet navCount(count: number, formatted: string, label: string, tone = '')}
@@ -51,27 +44,27 @@
 					</span>
 					<span class="relative order-first flex h-7 w-full items-center justify-center">
 						<Icon aria-hidden="true" class="size-5" />
-						{#if section.href === '/transactions' && changes && changes.count > 0}
+						{#if section.href === '/transactions' && counts && counts.bankChanges.count > 0}
 							<span
 								aria-hidden="true"
 								class="absolute right-1/2 left-0 mr-3 text-center text-xs font-semibold text-warning tabular-nums"
 							>
-								{changes.count > 99 ? '99+' : changes.count}
+								{counts.bankChanges.count > 99 ? '99+' : counts.bankChanges.count}
 							</span>
-							<span class="sr-only">{formatBankChangeCount(changes)}</span>
+							<span class="sr-only">{formatBankChangeCount(counts.bankChanges)}</span>
 						{/if}
-						{#if section.href === '/transactions' && unapprovedCount > 0}
+						{#if section.href === '/transactions' && counts && counts.unapproved > 0}
 							{@render navCount(
-								unapprovedCount,
-								formatUnapprovedCount(unapprovedCount),
+								counts.unapproved,
+								formatUnapprovedCount(counts.unapproved),
 								'Unapproved'
 							)}
-						{:else if section.href === '/bank' && bank.needingYou > 0}
+						{:else if section.href === '/bank' && counts && counts.bankNeedsYou > 0}
 							{@render navCount(
-								bank.needingYou,
-								String(bank.needingYou),
+								counts.bankNeedsYou,
+								String(counts.bankNeedsYou),
 								'need you',
-								bank.broken ? 'text-destructive' : 'text-warning'
+								counts.bankBroken ? 'text-destructive' : 'text-warning'
 							)}
 						{/if}
 					</span>

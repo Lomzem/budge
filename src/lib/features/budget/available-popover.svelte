@@ -13,6 +13,7 @@
 	import { planRecoverReadyToAssign } from './domain/budgetPlan';
 	import { centsToInput, formatCents, parseCents } from '$lib/shared/domain/money';
 
+	import { HeldPerMonth } from './heldPerMonth.svelte';
 	import { availableStatus } from './status';
 
 	type CategoryBudget = BudgetView['groups'][number]['categories'][number];
@@ -50,7 +51,7 @@
 	);
 	const promoteDonor = $derived(readyAfterCover < 0 && donors.length > 0);
 
-	let open = $state(false);
+	const popover = new HeldPerMonth(() => (disabled ? null : view.month), false);
 	let destination = $state(READY_TO_ASSIGN);
 	let amount = $state('');
 	let busy = $state(false);
@@ -59,10 +60,6 @@
 	const actionDisabled = $derived.by(() => busy || disabled || budget.applyingPlan);
 	const typedCents = $derived(parseCents(amount));
 	const exceedsAvailable = $derived(typedCents !== undefined && typedCents > category.available);
-
-	$effect(() => {
-		if (disabled && open) open = false;
-	});
 
 	const uid = $props.id();
 	const amountId = `${uid}-amount`;
@@ -105,7 +102,7 @@
 		error = '';
 		const ok = await budget.moveToReadyToAssign(category.id, cents);
 		busy = false;
-		if (ok) open = false;
+		if (ok) popover.current = false;
 		else error = budget.actionError || "Couldn't move money.";
 	}
 
@@ -127,7 +124,7 @@
 			budget.moveMoney(category.id, destination as Id<'categories'>, cents)
 		);
 		busy = false;
-		if (moved.ok) open = false;
+		if (moved.ok) popover.current = false;
 		else error = moved.error?.message ?? "Couldn't move money.";
 	}
 
@@ -137,7 +134,7 @@
 		error = '';
 		const covered = await attempt(() => budget.cover(category.id));
 		busy = false;
-		if (covered.ok) open = false;
+		if (covered.ok) popover.current = false;
 		else error = covered.error?.message ?? "Couldn't cover overspending.";
 	}
 
@@ -147,7 +144,7 @@
 		error = '';
 		const moved = await attempt(() => budget.moveMoney(donorId, category.id, cents));
 		busy = false;
-		if (moved.ok) open = false;
+		if (moved.ok) popover.current = false;
 		else error = moved.error?.message ?? "Couldn't cover overspending.";
 	}
 
@@ -157,13 +154,13 @@
 		error = '';
 		const added = await budget.assignNeeded(category.id, 'table');
 		busy = false;
-		if (added !== undefined) open = false;
+		if (added !== undefined) popover.current = false;
 		else error = budget.fundingError(category.id, 'table') ?? "Couldn't assign money.";
 	}
 </script>
 
 <Popover.Root
-	bind:open
+	bind:open={popover.current}
 	onOpenChange={(next) => {
 		if (next) resetForm();
 	}}
@@ -304,7 +301,7 @@
 						size="sm"
 						{disabled}
 						onclick={() => {
-							open = false;
+							popover.current = false;
 							onselect(category.id);
 						}}
 					>

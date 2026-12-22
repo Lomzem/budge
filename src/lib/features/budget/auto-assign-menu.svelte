@@ -19,6 +19,7 @@
 		snapshotPlan,
 		type PlanSnapshot
 	} from './confirm-plan-dialog.svelte';
+	import { HeldPerMonth } from './heldPerMonth.svelte';
 
 	type Plan = ReturnType<
 		typeof planAutoAssign<Id<'categories'>, Id<'categoryGroups'>, Id<'accounts'>>
@@ -37,14 +38,9 @@
 	} = $props();
 
 	const budget = getBudgetMonth();
-	let menuOpen = $state(false);
-	let confirming = $state<PlanSnapshot | null>(null);
-
-	$effect(() => {
-		if (!disabled) return;
-		menuOpen = false;
-		confirming = null;
-	});
+	const editableMonth = () => (disabled ? null : view.month);
+	const confirming = new HeldPerMonth<PlanSnapshot | null>(editableMonth, null);
+	const menu = new HeldPerMonth(editableMonth, false);
 
 	interface ModeEntry {
 		readonly mode: AutoAssignMode;
@@ -95,7 +91,7 @@
 		if (disabled || plan.changes.length === 0 || plan.exceedsLimit || budget.applyingPlan) return;
 		const snapshot = snapshotPlan(view, label, plan);
 		if (planNeedsConfirmation(plan)) {
-			confirming = snapshot;
+			confirming.current = snapshot;
 			return;
 		}
 		void commitPlanSnapshot(budget, view, snapshot);
@@ -133,7 +129,7 @@
 	</DropdownMenu.Item>
 {/snippet}
 
-<DropdownMenu.Root bind:open={menuOpen}>
+<DropdownMenu.Root bind:open={menu.current}>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
 			<Button variant="outline" {size} {disabled} data-auto-assign-trigger {...props}>
@@ -156,8 +152,7 @@
 </DropdownMenu.Root>
 
 <ConfirmPlanDialog
-	bind:pending={confirming}
-	currentMonth={view.month}
+	bind:pending={confirming.current}
 	{disabled}
 	applying={budget.applyingPlan}
 	returnFocusFallback={() => firstVisible(['[data-auto-assign-trigger]']) ?? mainRegion()}

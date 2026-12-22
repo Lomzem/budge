@@ -177,6 +177,62 @@ cases.push(
 			0
 		]
 	]),
+	...[
+		'$effect(()=>{save()})',
+		'$effect.pre(()=>{save()})',
+		'const stop=$effect.root(()=>{save()})',
+		'const tracked=$effect.tracking()',
+		"$effect['pre'](()=>{save()})",
+		'const watch=$effect;watch(()=>{save()})',
+		'const {pre}=$effect;pre(()=>{save()})',
+		'const runes={$effect}'
+	].flatMap((code): typeof cases => [
+		['no-svelte-effect', 'src/lib/shared/effects.svelte.ts', code, 1],
+		['no-svelte-effect', 'src/script-effect.svelte', script(code), 1]
+	]),
+	[
+		'no-svelte-effect',
+		'src/lib/shared/effects.svelte.ts',
+		"const named={$effect:1};named.$effect;const total=$derived(1);say('$effect')",
+		0
+	],
+	[
+		'no-svelte-effect',
+		'src/template-effect.svelte',
+		'<button onclick={()=>$effect(()=>{save()})}>Save</button>',
+		1
+	],
+	[
+		'no-svelte-effect',
+		'src/template-effect.svelte',
+		'<div {@attach ()=>$effect.pre(()=>{save()})}></div>',
+		1
+	],
+	[
+		'no-restricted-imports',
+		'src/lib/shared/legacy.svelte.ts',
+		"import {run} from 'svelte/legacy'",
+		1
+	],
+	[
+		'no-restricted-imports',
+		'src/lib/shared/legacy.svelte.ts',
+		"import {run as watch} from 'svelte/legacy'",
+		1
+	],
+	[
+		'no-restricted-imports',
+		'src/lib/shared/legacy.svelte.ts',
+		"import * as legacy from 'svelte/legacy'",
+		1
+	],
+	['no-restricted-imports', 'src/lib/shared/legacy.svelte.ts', "import {tick} from 'svelte'", 0],
+	[
+		'no-restricted-imports',
+		'src/script-legacy.svelte',
+		script("import {run} from 'svelte/legacy'"),
+		1
+	],
 	['result-errors', 'src/fail.ts', 'try { throw Error() }catch{}', 1],
 	...[
 		'src/try.ts',
@@ -387,7 +443,8 @@ const isTemplate = ([id, path, code]: [string, string, string, number]) =>
 		'result-errors',
 		'no-effect-defects',
 		'typescript/no-explicit-any',
-		'max-nested-callbacks'
+		'max-nested-callbacks',
+		'no-restricted-imports'
 	].includes(id) &&
 	!(['banned-copy', 'no-ui-prose'].includes(id) && code.startsWith('<script'));
 test.each(cases.filter(isTemplate))('%s in %s', (id, file, code, count) => {
@@ -397,7 +454,8 @@ test.each(cases.filter(isTemplate))('%s in %s', (id, file, code, count) => {
 
 const reportedCodes: Record<string, string> = {
 	'typescript/no-explicit-any': 'typescript(no-explicit-any)',
-	'max-nested-callbacks': 'eslint(max-nested-callbacks)'
+	'max-nested-callbacks': 'eslint(max-nested-callbacks)',
+	'no-restricted-imports': 'eslint(no-restricted-imports)'
 };
 
 test('the project configuration applies each script rule at its boundary', () => {

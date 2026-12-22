@@ -14,8 +14,8 @@ export class ShellQueries {
 	);
 	readonly error = $derived(this.#all().find((query) => query.error !== undefined)?.error);
 
-	constructor(enabled: () => boolean) {
-		const args = () => (enabled() ? {} : 'skip');
+	constructor() {
+		const args = () => ({});
 		this.settings = useQuery(api.cutover.functions.get, args);
 		this.unapprovedCount = useQuery(api.transactions.functions.unapprovedCount, args);
 		this.bankChangeCount = useQuery(api.transactions.functions.bankChangeCount, args);

@@ -7,7 +7,7 @@
 	import DialogPortal from './dialog-portal.svelte';
 	import { ScrollArea as ScrollAreaPrimitive } from 'bits-ui';
 	import Scrollbar from '../scroll-area/scroll-area-scrollbar.svelte';
-	import { untrack, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import type { ComponentProps } from 'svelte';
 	import { dialogOpener, restoreFocus, type FocusReturn } from '$lib/shared/focusReturn';
 
@@ -47,13 +47,6 @@
 	function onscroll() {
 		measure(body);
 	}
-
-	$effect(() => {
-		const element = body;
-		untrack(() => {
-			measure(element);
-		});
-	});
 </script>
 
 <DialogPortal {...portalProps}>
@@ -70,6 +63,7 @@
 		onOpenAutoFocus={(event: Event) => {
 			opened = dialogOpener();
 			focusEntered = false;
+			measure(body);
 			onOpenAutoFocus?.(event);
 		}}
 		onfocusin={(event) => {

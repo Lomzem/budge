@@ -1,5 +1,5 @@
 import { useConvexClient, useMutation } from 'convex-svelte';
-import { tick, untrack } from 'svelte';
+import { tick } from 'svelte';
 import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 
 import { api } from '$convex/_generated/api';
@@ -140,7 +140,6 @@ export class RegisterController {
 	#receiptScope = $state('');
 	#receiptTimeout: ReturnType<typeof setTimeout> | undefined;
 
-	importOpen = $state(false);
 	#edited: Row | undefined;
 	#editedAt = -1;
 	#deleted: TransactionId | null = null;
@@ -305,13 +304,15 @@ export class RegisterController {
 		this.#compact = compact;
 		this.filters = new RegisterFilters(accountId);
 		this.focus = new RegisterFocus(() => this.#listed);
-		this.#rows = new RegisterRows(this.filters, ({ ids, button }) => {
-			if (!this.#destroyed) this.focus.afterLoading(ids, button);
+		this.#rows = new RegisterRows(this.filters, {
+			onloaded: ({ ids, button }) => {
+				if (!this.#destroyed) this.focus.afterLoading(ids, button);
+			},
+			onarrival: () => {
+				this.#settle();
+			}
 		});
-		this.#selection = new SelectionPerScope(
-			() => this.filters.key,
-			() => (this.#rows.ready ? this.rows.map((row) => row._id) : undefined)
-		);
+		this.#selection = new SelectionPerScope(() => this.filters.key);
 		this.#undo = new RegisterUndo(this.filters, this.#selection);
 		this.editor = new TransactionEditor({
 			live: (id) => this.rows.find((row) => row._id === id),
@@ -321,18 +322,22 @@ export class RegisterController {
 			},
 			ondeleted: (transactionId) => (this.#deleted = transactionId)
 		});
-		$effect(() => {
-			const note = this.#unselectedNote;
-			if (note !== '')
-				untrack(() => {
-					this.#announce(note);
-				});
-		});
-		$effect(() => () => {
+	}
+
+	mount(): () => void {
+		return () => {
 			this.#destroyed = true;
+			this.filters.destroy();
 			this.#undo.destroy();
 			clearTimeout(this.#receiptTimeout);
-		});
+		};
+	}
+
+	#settle() {
+		this.filters.dropUnoffered();
+		if (!this.#rows.ready) return;
+		if (this.#selection.settle(this.rows.map((row) => row._id)))
+			this.#announce(this.#unselectedNote);
 	}
 
 	#unapprovedIn(rows: readonly Row[]) {

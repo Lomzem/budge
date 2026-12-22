@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 	import { useMutation, useQuery } from 'convex-svelte';
-	import { untrack } from 'svelte';
 
 	import { api } from '$convex/_generated/api';
 	import type { Id } from '$convex/_generated/dataModel';
@@ -27,15 +26,13 @@
 		{ kind: 'ask' }
 	>['candidates'][number];
 
-	let {
-		open = $bindable(false),
-		defaultAccountId
-	}: { open?: boolean; defaultAccountId?: Id<'accounts'> | undefined } = $props();
+	let { defaultAccountId }: { defaultAccountId?: Id<'accounts'> | undefined } = $props();
 
 	const accounts = getAccounts();
 	const { settings } = getShellQueries();
 	const commit = useMutation(api.imports.functions.commit);
 
+	let shown = $state(false);
 	let accountId = $state('');
 	let file: BankFile | undefined = $state();
 
@@ -59,7 +56,7 @@
 	const preview = useQuery(
 		api.imports.functions.preview,
 		() =>
-			open && account && file && file.rows.length > 0
+			shown && account && file && file.rows.length > 0
 				? { accountId: account._id, source: file.source, rows: rowsWithPicks(file) }
 				: 'skip',
 		{ keepPreviousData: true }
@@ -79,17 +76,14 @@
 			counts.new + counts.match > 0
 	);
 
-	$effect(() => {
-		if (open) untrack(reset);
-	});
-
-	function reset() {
+	export function open() {
 		dialog.open({});
 		receipt = undefined;
 		accountId = defaultAccountId ?? accounts.all[0]?._id ?? '';
 		file = undefined;
 		picks = [];
 		error = '';
+		shown = true;
 	}
 
 	async function choose(event: Event & { currentTarget: HTMLInputElement }) {
@@ -125,7 +119,7 @@
 		const committed = await dialog.run('save', () => commit(args));
 		if (committed.ok) {
 			receipt = committed.value;
-			open = false;
+			shown = false;
 		} else error = committed.error?.message ?? "Budge couldn't save the import. Try again.";
 	}
 
@@ -149,7 +143,7 @@
 	);
 </script>
 
-<Dialog.Root bind:open>
+<Dialog.Root bind:open={shown}>
 	<Dialog.Content
 		returnFocus={{ fallback: mainRegion }}
 		size="wide"
@@ -250,7 +244,7 @@
 			{/if}
 
 			<Dialog.Footer {error}>
-				<Button type="button" variant="outline" onclick={() => (open = false)}>Cancel</Button>
+				<Button type="button" variant="outline" onclick={() => (shown = false)}>Cancel</Button>
 				<div class="grid min-w-36">
 					<Button type="submit" disabled={!ready || saving}>
 						{submitLabel}
@@ -261,7 +255,7 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-{#if receipt && !open}
+{#if receipt && !shown}
 	<div
 		class="fixed inset-x-4 bottom-20 z-40 mx-auto flex max-w-md flex-wrap items-center justify-between gap-x-2 rounded-md border bg-popover px-3 py-2 text-sm shadow-lg lg:bottom-6"
 	>

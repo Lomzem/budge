@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { getBudgetMonth, type BudgetView } from './budget.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -19,6 +19,7 @@
 		snapshotPlan,
 		type PlanSnapshot
 	} from './confirm-plan-dialog.svelte';
+	import { HeldPerMonth } from './heldPerMonth.svelte';
 
 	let {
 		view,
@@ -35,7 +36,8 @@
 	const budget = getBudgetMonth();
 	let popoverContent = $state<HTMLElement | null>(null);
 	let error = $state('');
-	let confirming = $state<PlanSnapshot | null>(null);
+	const editableMonth = () => (disabled ? null : view.month);
+	const confirming = new HeldPerMonth<PlanSnapshot | null>(editableMonth, null);
 	const deficit = $derived(Math.max(0, -view.readyToAssign.amount));
 	const recovery = $derived(planRecoverReadyToAssign(view, deficit));
 	const resetPlan = $derived(planAutoAssign(view, 'resetAssigned'));
@@ -43,22 +45,14 @@
 	const previewChanges = $derived(recovery.autoChanges.slice(0, 2));
 	const extraChanges = $derived(Math.max(0, recovery.autoChanges.length - previewChanges.length));
 
-	$effect(() => {
-		if (!disabled) return;
+	onMount(() => () => {
 		open = false;
-		confirming = null;
-	});
-
-	$effect(() => {
-		return () => {
-			open = false;
-			queueMicrotask(() => {
-				const active = document.activeElement;
-				if (active === null || active === document.body || !active.isConnected) {
-					(firstVisible(['[data-fix-rta-action]']) ?? mainRegion())?.focus();
-				}
-			});
-		};
+		queueMicrotask(() => {
+			const active = document.activeElement;
+			if (active === null || active === document.body || !active.isConnected) {
+				(firstVisible(['[data-fix-rta-action]']) ?? mainRegion())?.focus();
+			}
+		});
 	});
 
 	async function restorePopoverFocus(removedIndex: number) {
@@ -145,7 +139,7 @@
 		const snapshot = snapshotPlan(view, 'Reset assigned to $0', resetPlan, true);
 		if (planNeedsConfirmation(resetPlan)) {
 			open = false;
-			confirming = snapshot;
+			confirming.current = snapshot;
 			return;
 		}
 		const ok = await commitPlanSnapshot(budget, view, snapshot);
@@ -306,8 +300,7 @@
 </Popover.Root>
 
 <ConfirmPlanDialog
-	bind:pending={confirming}
-	currentMonth={view.month}
+	bind:pending={confirming.current}
 	{disabled}
 	applying={budget.applyingPlan}
 	returnFocusFallback={() => firstVisible(['[data-fix-rta-action]']) ?? mainRegion()}

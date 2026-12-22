@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { ClerkProvider } from 'svelte-clerk';
 
 	import '../app.css';
@@ -9,7 +10,9 @@
 
 	let { children, data }: LayoutProps = $props();
 
-	setTheme(new Theme());
+	const theme = new Theme();
+	setTheme(theme);
+	onMount(() => theme.mount());
 </script>
 
 <ClerkProvider

@@ -12,7 +12,7 @@
 
 	const accounts = getAccounts();
 	const total = $derived(accounts.all.reduce((sum, account) => sum + account.balance, 0));
-	let addOpen = $state(false);
+	let accountDialog: { open: () => void } | undefined = $state();
 </script>
 
 <svelte:head>
@@ -20,7 +20,7 @@
 </svelte:head>
 
 {#snippet addAccount()}
-	<Button variant="outline" onclick={() => (addOpen = true)}>
+	<Button variant="outline" onclick={() => accountDialog?.open()}>
 		<PlusIcon aria-hidden="true" />
 		Add Account
 	</Button>
@@ -55,7 +55,9 @@
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content align="end">
 							{@render actions?.()}
-							<DropdownMenu.Item onSelect={() => (addOpen = true)}>Add Account</DropdownMenu.Item>
+							<DropdownMenu.Item onSelect={() => accountDialog?.open()}>
+								Add Account
+							</DropdownMenu.Item>
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
 				</div>
@@ -64,4 +66,4 @@
 	</TransactionTable>
 {/if}
 
-<AccountDialog bind:open={addOpen} />
+<AccountDialog bind:this={accountDialog} />

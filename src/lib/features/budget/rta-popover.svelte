@@ -13,6 +13,7 @@
 		snapshotPlan,
 		type PlanSnapshot
 	} from './confirm-plan-dialog.svelte';
+	import { HeldPerMonth } from './heldPerMonth.svelte';
 
 	let {
 		view,
@@ -25,17 +26,12 @@
 	} = $props();
 
 	const budget = getBudgetMonth();
-	let open = $state(false);
-	let confirming = $state<PlanSnapshot | null>(null);
+	const editableMonth = () => (disabled ? null : view.month);
+	const confirming = new HeldPerMonth<PlanSnapshot | null>(editableMonth, null);
+	const popover = new HeldPerMonth(editableMonth, false);
 	const ready = $derived(view.readyToAssign);
 	const breakdown = $derived(ready.breakdown);
 	const underfunded = $derived(planAutoAssign(view, 'underfunded'));
-
-	$effect(() => {
-		if (!disabled) return;
-		open = false;
-		confirming = null;
-	});
 
 	async function assignUnderfunded() {
 		if (
@@ -47,16 +43,16 @@
 			return;
 		const snapshot = snapshotPlan(view, 'Auto-Assign underfunded', underfunded, true);
 		if (planNeedsConfirmation(underfunded)) {
-			open = false;
-			confirming = snapshot;
+			popover.current = false;
+			confirming.current = snapshot;
 			return;
 		}
 		const ok = await commitPlanSnapshot(budget, view, snapshot);
-		if (ok) open = false;
+		if (ok) popover.current = false;
 	}
 </script>
 
-<Popover.Root bind:open>
+<Popover.Root bind:open={popover.current}>
 	<Popover.Trigger>
 		{#snippet child({ props })}
 			<button
@@ -118,7 +114,7 @@
 					size="sm"
 					{disabled}
 					onclick={() => {
-						open = false;
+						popover.current = false;
 						onfix();
 					}}
 				>
@@ -145,8 +141,7 @@
 </Popover.Root>
 
 <ConfirmPlanDialog
-	bind:pending={confirming}
-	currentMonth={view.month}
+	bind:pending={confirming.current}
 	{disabled}
 	applying={budget.applyingPlan}
 	returnFocusFallback={() => firstVisible(['[data-testid="ready-to-assign"]']) ?? mainRegion()}

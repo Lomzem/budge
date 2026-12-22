@@ -28,13 +28,15 @@
 	import { labelOf } from './categoryChoices';
 
 	let {
-		values = $bindable({ ...noFilters }),
+		values,
+		onchange,
 		showAccount,
 		payees,
 		submitSearch,
 		children
 	}: {
-		values?: TransactionFilterValues;
+		values: TransactionFilterValues;
+		onchange: (changed: Partial<TransactionFilterValues>) => void;
 		showAccount: boolean;
 		payees: PayeeOption[];
 		submitSearch: () => void;
@@ -69,9 +71,16 @@
 	);
 	const dateChoice = $derived(editingCustomDates ? 'custom' : dateRange);
 
+	function enter(filter: keyof TransactionFilterValues) {
+		return (value: string) => {
+			onchange({ [filter]: value });
+		};
+	}
+
 	function editDate(bound: 'from' | 'to', value: string) {
-		values = { ...values, [bound]: value };
-		customBounds = { from: values.from, to: values.to };
+		const bounds = { from: values.from, to: values.to, [bound]: value };
+		onchange(bounds);
+		customBounds = bounds;
 	}
 
 	function dateChoices(): Choices {
@@ -123,7 +132,7 @@
 
 	async function removeFilter(filter: ActiveFilter, index: number) {
 		if (filter.key === 'dates') customBounds = null;
-		values = { ...values, ...filter.cleared };
+		onchange(filter.cleared);
 		await tick();
 		const left = [...(activeFilterList?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
 		(
@@ -190,13 +199,13 @@
 				id="transaction-search"
 				bind:ref={searchInput}
 				type="search"
-				bind:value={values.search}
+				bind:value={() => values.search, enter('search')}
 				aria-keyshortcuts="/"
 				placeholder={roomy.current ? 'Payee, memo, or Bank Text' : 'Bank Text, Payee, memo'}
 				onkeydown={(event) => {
 					if (event.isComposing || (event.key !== 'Escape' && event.key !== 'Enter')) return;
 					event.preventDefault();
-					if (event.key === 'Escape') values.search = '';
+					if (event.key === 'Escape') onchange({ search: '' });
 					submitSearch();
 				}}
 				autocomplete="off"
@@ -209,7 +218,7 @@
 					variant="ghost"
 					onclick={() => {
 						customBounds = null;
-						values = { ...noFilters };
+						onchange(noFilters);
 						submitSearch();
 						searchInput?.focus();
 					}}
@@ -272,7 +281,7 @@
 				<SelectField
 					id="transaction-filter-account"
 					wrap
-					bind:value={values.accountId}
+					bind:value={() => values.accountId, enter('accountId')}
 					choices={[
 						{ value: '', label: 'All Accounts' },
 						...accounts.all.map((account) => ({ value: account._id, label: account.name }))
@@ -285,7 +294,7 @@
 			<CategoryPicker
 				id="transaction-filter-category"
 				wrap
-				bind:value={values.categoryId}
+				bind:value={() => values.categoryId, enter('categoryId')}
 				choices={categoryChoices()}
 			/>
 		</div>
@@ -294,7 +303,7 @@
 			<SelectField
 				id="transaction-filter-status"
 				wrap
-				bind:value={values.status}
+				bind:value={() => values.status, enter('status')}
 				choices={statusChoices}
 			/>
 		</div>
@@ -304,7 +313,7 @@
 				id="transaction-filter-payee"
 				wrap
 				searchLabel="Search Payees"
-				bind:value={values.payeeId}
+				bind:value={() => values.payeeId, enter('payeeId')}
 				choices={payeeChoices()}
 			/>
 		</div>
@@ -322,7 +331,7 @@
 						}
 						customBounds = null;
 						const preset = dateRanges.find((choice) => choice.value === range);
-						values = withDateRange(values, preset?.value ?? '', localToday());
+						onchange(withDateRange(values, preset?.value ?? '', localToday()));
 					}
 				}
 				choices={dateChoices()}

@@ -88,29 +88,22 @@
 
 	let {
 		pending = $bindable<PlanSnapshot | null>(null),
-		currentMonth,
 		disabled = false,
 		applying = false,
 		returnFocusFallback = mainRegion,
 		onconfirm
 	}: {
 		pending: PlanSnapshot | null;
-		currentMonth: string;
 		disabled?: boolean;
 		applying?: boolean;
 		returnFocusFallback?: FocusDestination;
 		onconfirm: (snapshot: PlanSnapshot) => void;
 	} = $props();
 
-	$effect(() => {
-		if (pending !== null && (disabled || currentMonth !== pending.month)) pending = null;
-	});
-
 	function confirm() {
 		if (pending === null || disabled || applying) return;
 		const snapshot = pending;
 		pending = null;
-		if (currentMonth !== snapshot.month) return;
 		onconfirm(snapshot);
 	}
 </script>

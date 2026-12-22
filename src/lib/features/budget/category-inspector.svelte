@@ -43,6 +43,7 @@
 		steps,
 		onstep,
 		onwaiting,
+		onmoved,
 		onclose,
 		focusAfterRemoval
 	}: {
@@ -57,6 +58,7 @@
 
 		steps?: { previous: Step; next: Step } | undefined;
 		onwaiting: (id: Id<'categories'>) => void;
+		onmoved: (id: Id<'categories'>) => void;
 		onstep?: (id: Id<'categories'>) => void;
 		onclose: () => void;
 
@@ -110,6 +112,11 @@
 
 	const menu = $derived(
 		categoryMenu(actions, openedForId, {
+			moved: (saved) => {
+				void saved.then((ok) => {
+					if (ok) onmoved(openedForId);
+				});
+			},
 			rename: () => {
 				renaming = true;
 			},

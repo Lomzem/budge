@@ -150,14 +150,15 @@ export class BankConnections {
 		);
 		this.#held = useQuery(api.bank.functions.listHeldAccounts, () => (enabled() ? {} : 'skip'));
 		this.#service = useQuery(api.bank.functions.service, () => (enabled() ? {} : 'skip'));
-		$effect(() => {
-			const timer = setInterval(() => {
-				this.tick();
-			}, MINUTE);
-			return () => {
-				clearInterval(timer);
-			};
-		});
+	}
+
+	mount(): () => void {
+		const timer = setInterval(() => {
+			this.tick();
+		}, MINUTE);
+		return () => {
+			clearInterval(timer);
+		};
 	}
 
 	tick() {

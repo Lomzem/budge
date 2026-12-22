@@ -43,28 +43,29 @@ export class RegisterFilters {
 	readonly #shell = getShellQueries();
 	readonly #accountId: () => Id<'accounts'> | undefined;
 	readonly #savedPayee: UseQueryReturn<typeof api.payees.functions.get>;
-	values: TransactionFilterValues = $state(filtersFromUrl(page.url));
-	byPayee = $state(groupedIn(page.url));
+	#entered: TransactionFilterValues = $state.raw(filtersFromUrl(page.url));
+	#byPayee = $state(groupedIn(page.url));
 	#search = $state('');
-	#arrivedAt = page.url;
+	#searchPause: ReturnType<typeof setTimeout> | undefined;
+	#keptUrl = page.url.href;
 
-	readonly typedSearch = $derived.by(() => this.values.search.trim());
+	readonly typedSearch = $derived.by(() => this.#entered.search.trim());
 	readonly #missingPayee = $derived.by(() => {
-		const { payeeId } = this.values;
+		const { payeeId } = this.#entered;
 		const known = this.#shell.payees.data;
 		return payeeId !== '' && known && !known.some((item) => item._id === payeeId)
 			? payeeId
 			: undefined;
 	});
 	readonly #payees = $derived.by(() =>
-		payeesForFilter(this.#shell.payees.data, this.values.payeeId, this.#savedPayee.data)
+		payeesForFilter(this.#shell.payees.data, this.#entered.payeeId, this.#savedPayee.data)
 	);
 	readonly payeeOptions: PayeeOption[] = $derived.by(
 		() => this.#payees ?? this.#shell.payees.data ?? []
 	);
 	readonly #offered = $derived.by(() => {
 		const categories = this.#shell.categories.data;
-		return offeredFilters(this.values, {
+		return offeredFilters(this.#entered, {
 			accountIds: this.#accounts.loaded
 				? this.#accounts.all.map((account) => account._id)
 				: undefined,
@@ -75,6 +76,7 @@ export class RegisterFilters {
 			payeeIds: this.#payees?.map((payee) => payee._id)
 		});
 	});
+	readonly values: TransactionFilterValues = $derived.by(() => this.#offered ?? this.#entered);
 	readonly #applied = $derived.by(() => this.#offered ?? noFilters);
 	readonly settled = $derived.by(() => this.#offered !== undefined);
 	readonly pending = $derived.by(() => !this.settled || this.typedSearch !== this.#search);
@@ -110,45 +112,64 @@ export class RegisterFilters {
 
 	constructor(accountId: () => Id<'accounts'> | undefined) {
 		this.#accountId = accountId;
-		this.#search = this.values.search.trim();
+		this.#search = this.typedSearch;
 		this.#savedPayee = useQuery(api.payees.functions.get, () =>
 			this.#missingPayee === undefined ? 'skip' : { payeeId: this.#missingPayee }
 		);
-		$effect(() => {
-			const url = page.url;
-			if (url === this.#arrivedAt) return;
-			this.#arrivedAt = url;
-			this.values = filtersFromUrl(url);
-			this.submitSearch();
-			this.byPayee = groupedIn(url);
-		});
-		$effect(() => {
-			if (this.typedSearch !== this.#search) return;
-			keepInUrl(urlGrouped(urlWithFilters(new URL(location.href), this.values), this.byPayee));
-		});
-		$effect(() => {
-			const offered = this.#offered;
-			if (offered === undefined) return;
-			const dropped = (['accountId', 'categoryId', 'payeeId'] as const).some(
-				(key) => offered[key] !== this.values[key]
-			);
-			if (dropped) this.values = offered;
-		});
-		$effect(() => {
-			const typed = this.typedSearch;
-			if (typed === this.#search) return;
-			if (typed === '') {
-				this.#search = '';
-				return;
-			}
-			const timer = setTimeout(() => (this.#search = typed), SEARCH_PAUSE_MS);
-			return () => {
-				clearTimeout(timer);
-			};
-		});
+	}
+
+	get byPayee() {
+		return this.#byPayee;
+	}
+
+	set byPayee(grouped: boolean) {
+		this.#byPayee = grouped;
+		this.#keepInUrl();
+	}
+
+	change(changed: Partial<TransactionFilterValues>) {
+		this.#entered = { ...this.values, ...changed };
+		if (changed.search !== undefined) this.#searchAfterPause();
+		this.#keepInUrl();
 	}
 
 	submitSearch() {
+		clearTimeout(this.#searchPause);
 		this.#search = this.typedSearch;
+		this.#keepInUrl();
+	}
+
+	arrive(url: URL) {
+		if (url.href === this.#keptUrl) return;
+		this.#keptUrl = url.href;
+		this.#entered = filtersFromUrl(url);
+		this.#byPayee = groupedIn(url);
+		this.submitSearch();
+	}
+
+	dropUnoffered() {
+		if (!this.settled) return;
+		this.#entered = this.values;
+		this.#keepInUrl();
+	}
+
+	destroy() {
+		clearTimeout(this.#searchPause);
+	}
+
+	#searchAfterPause() {
+		clearTimeout(this.#searchPause);
+		if (this.typedSearch === '') this.#search = '';
+		if (this.typedSearch === this.#search) return;
+		this.#searchPause = setTimeout(() => {
+			this.submitSearch();
+		}, SEARCH_PAUSE_MS);
+	}
+
+	#keepInUrl() {
+		if (this.typedSearch !== this.#search) return;
+		const url = urlGrouped(urlWithFilters(new URL(location.href), this.values), this.#byPayee);
+		this.#keptUrl = url.href;
+		keepInUrl(url);
 	}
 }

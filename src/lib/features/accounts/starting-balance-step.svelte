@@ -59,7 +59,7 @@
 	const suggesting = $derived(step.pending('suggest'));
 	const saving = $derived(step.pending('confirm'));
 	let draft = $state<string>();
-	let kept = $state<string>();
+	let firstConfirmed: string | undefined;
 	let field = $state<HTMLInputElement | null>(null);
 	let synced = $state(true);
 	let suggestion = $state('Asking the bank…');
@@ -68,14 +68,14 @@
 	let asked = $state<Extract<Suggestion, { kind: 'suggested' }> | null>(null);
 	let unasked = $state('Asking the bank…');
 	const estimate = $derived(asked === null ? '' : typed(shown(asked.startingBalance)));
+	const kept = $derived.by(() => {
+		if (firstConfirmed === undefined && confirmed && current.data != null)
+			firstConfirmed = typed(shown(current.data));
+		return firstConfirmed;
+	});
 	const balance = $derived(draft ?? kept ?? estimate);
 	const imported = $derived(asked?.imported ?? evidence.data?.imported);
 	const source = $derived(asked?.source ?? evidence.data?.source);
-
-	$effect(() => {
-		if (kept !== undefined || !confirmed || current.data == null) return;
-		kept = typed(shown(current.data));
-	});
 
 	onMount(() => {
 		step.open({});

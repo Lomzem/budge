@@ -7,10 +7,11 @@
 	import Undo2Icon from '@lucide/svelte/icons/undo-2';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { Result } from 'effect';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { on } from 'svelte/events';
 	import { MediaQuery, SvelteSet } from 'svelte/reactivity';
 
+	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
 	import { getShellQueries } from '$lib/features/shell';
@@ -34,6 +35,7 @@
 	import { getBudgetMonth, type BudgetView } from './budget.svelte';
 	import CategoryInspector from './category-inspector.svelte';
 	import FixRtaPopover from './fix-rta-popover.svelte';
+	import { HeldPerMonth } from './heldPerMonth.svelte';
 	import HiddenCategories from './hidden-categories.svelte';
 	import MonthPicker from './month-picker.svelte';
 	import RtaPopover from './rta-popover.svelte';
@@ -49,36 +51,37 @@
 		return returnedToAnEntry ? monthOf(budget.today) : budget.month;
 	};
 	budget.setMonth(monthAt(page.url, navigating.type === 'popstate'));
-	let arrivedAt = page.url;
-	$effect(() => {
-		const url = page.url;
-		if (url === arrivedAt) return;
-		arrivedAt = url;
-		untrack(() => {
-			budget.setMonth(monthAt(url, navigating.type === 'popstate'));
-		});
+	afterNavigate(({ to, type }) => {
+		if (to) budget.setMonth(monthAt(to.url, type === 'popstate'));
 	});
-	$effect(() =>
-		on(window, 'popstate', () => {
-			const shownWithoutNavigating = page.url.href === location.href;
-			if (shownWithoutNavigating) budget.setMonth(monthAt(page.url, true));
-		})
-	);
-	$effect(() => {
+
+	function returnWithoutNavigating() {
+		if (page.url.href === location.href) budget.setMonth(monthAt(page.url, true));
+	}
+
+	function keepMonthInUrl() {
 		const kept = new URL(location.href);
 		if (budget.month === monthOf(budget.today)) kept.searchParams.delete('month');
 		else kept.searchParams.set('month', budget.month);
 		keepInUrl(kept);
+	}
+
+	onMount(() => {
+		keepMonthInUrl();
+		const stopMonth = budget.onMonthChange(keepMonthInUrl);
+		const stopArrivals = budget.onArrival(followArrival);
+		return () => {
+			stopMonth();
+			stopArrivals();
+			upcomingRequest = null;
+			closing = null;
+		};
 	});
 	const { settings, unapprovedCount: unapproved, bankChangeCount: bankChanges } = getShellQueries();
 	const unapprovedCount = $derived(unapproved.data ?? 0);
 	const bankChangeCount = $derived(bankChanges.data ?? { count: 0, complete: true });
-	let addAccountOpen = $state(false);
-	let cutoverUnsetOnArrival = $state(false);
-
-	$effect(() => {
-		if (settings.data?.cutoverDate === null) cutoverUnsetOnArrival = true;
-	});
+	let accountDialog: { open: () => void } | undefined = $state();
+	const cutoverUnsetOnArrival = settings.data?.cutoverDate === null;
 	let adding: 'group' | 'category' = $state('group');
 	let addingOpen = $state(false);
 
@@ -142,9 +145,11 @@
 
 	const checkedIds = new SvelteSet<Id<'categories'>>();
 	let selectionMode = $state(false);
-	let fixRtaOpen = $state(false);
+	const fixRta = new HeldPerMonth(() => (navigatingMonth ? null : budget.month), false);
 
-	const checkedList = $derived([...checkedIds]);
+	const shownCategories = $derived(view?.groups.flatMap((group) => group.categories) ?? []);
+	const shownIds = $derived(new Set(shownCategories.map((category) => category.id)));
+	const checkedList = $derived([...checkedIds].filter((id) => shownIds.has(id)));
 
 	function toggleSelectionMode() {
 		if (selectionMode) {
@@ -173,66 +178,60 @@
 		checkedIds.clear();
 	}
 
-	const shownCategories = $derived(view?.groups.flatMap((group) => group.categories) ?? []);
-	$effect(() => {
-		if (budget.stale || view === undefined || checkedIds.size === 0) return;
-		const shown = new Set(shownCategories.map((category) => category.id));
-		untrack(() => {
-			for (const id of [...checkedIds]) {
-				if (!shown.has(id)) checkedIds.delete(id);
-			}
-		});
-	});
-	$effect.pre(() => {
-		if (selection?.hidden && !budget.stale && shownCategories.some((c) => c.id === selection?.id)) {
-			selection.hidden = false;
-		}
-	});
 	const selected = $derived(
 		shownCategories.find((c) => c.id === selectedId) ??
 			(selection?.hidden ? view?.hidden.find((c) => c.id === selectedId) : undefined)
 	);
 	const selectedHidden = $derived(view?.hidden.some((c) => c.id === selectedId) ?? false);
-	let inspection = $state<{
-		opening: NonNullable<typeof selection>;
-		category: NonNullable<typeof selected>;
-	}>();
-	$effect.pre(() => {
-		if (selection && selected) inspection = { opening: selection, category: selected };
+
+	interface Inspection {
+		readonly opening: NonNullable<typeof selection>;
+		readonly category: NonNullable<typeof selected>;
+		readonly beside: readonly string[];
+	}
+
+	let lastInspection: Inspection | undefined;
+	const inspection = $derived.by(() => {
+		if (selection && selected)
+			lastInspection = {
+				opening: selection,
+				category: selected,
+				beside: besideCategory(selected.id) ?? lastInspection?.beside ?? []
+			};
+		return lastInspection;
 	});
-	const selectedGroupId = $derived(
-		selectedId === null
-			? undefined
-			: view?.groups.find((group) => group.categories.some((c) => c.id === selectedId))?.id
-	);
-	let besideSelected: string[] = [];
-	$effect.pre(() => {
-		if (selected === undefined || view === undefined) return;
-		const group = view.groups.find((g) => g.categories.some((c) => c.id === selected.id));
-		if (group === undefined) return;
-		const at = group.categories.findIndex((c) => c.id === selected.id);
+
+	function besideCategory(id: Id<'categories'>) {
+		const group = view?.groups.find((g) => g.categories.some((c) => c.id === id));
+		if (group === undefined) return undefined;
+		const at = group.categories.findIndex((c) => c.id === id);
 		const neighbour = group.categories[at + 1] ?? group.categories[at - 1];
-		besideSelected = [
+		return [
 			...(neighbour === undefined ? [] : [`[data-category-id="${neighbour.id}"]`]),
 			`[data-group-id="${group.id}"]`
 		];
-	});
+	}
 
 	const besideTheLastSelected: FocusDestination = () =>
-		firstVisible(besideSelected) ?? mainRegion();
+		firstVisible(inspection?.beside ?? []) ?? mainRegion();
 
-	let selectedPlacement: { id: Id<'categories'>; group: Id<'categoryGroups'> } | null = null;
-	$effect.pre(() => {
-		const id = selectedId;
-		const group = selectedGroupId;
-		if (id === null || group === undefined) return;
-		const movedGroups = selectedPlacement?.id === id && selectedPlacement.group !== group;
-		selectedPlacement = { id, group };
-		if (movedGroups)
-			untrack(() => {
-				expandGroupOf(id);
-			});
-	});
+	function followArrival() {
+		if (budget.stale || view === undefined) return;
+		for (const id of [...checkedIds]) if (!shownIds.has(id)) checkedIds.delete(id);
+		if (selection?.hidden && shownIds.has(selection.id)) selection.hidden = false;
+		if (selection && selected === undefined) void leaveMissingCategory();
+	}
+
+	async function leaveMissingCategory() {
+		selection = null;
+		await tick();
+		if (document.activeElement === null || document.activeElement === document.body)
+			besideTheLastSelected()?.focus();
+	}
+
+	function followMove(id: Id<'categories'>) {
+		if (id === selectedId) expandGroupOf(id);
+	}
 
 	interface Need {
 		text: string;
@@ -295,10 +294,10 @@
 		return list;
 	});
 
-	let upcomingSelection = $state<{ month: string; id: Id<'categories'> } | null>(null);
+	let upcomingRequest: { readonly month: string } | null = null;
 
 	async function select(id: Id<'categories'>, source: SelectionSource = 'category') {
-		upcomingSelection = null;
+		upcomingRequest = null;
 		selection =
 			selectedId === id && source === 'category'
 				? null
@@ -307,6 +306,10 @@
 						source,
 						hidden: view?.hidden.some((c) => c.id === id) ?? false
 					};
+		if (selection && selected === undefined && !budget.stale) {
+			await leaveMissingCategory();
+			return;
+		}
 		if (selectedId !== null) expandGroupOf(selectedId);
 		if (selectedId !== null && (wide.current || source === 'waiting')) await focusInspector(id);
 	}
@@ -324,20 +327,13 @@
 		if (wide.current) inspector.firstElementChild?.scrollIntoView({ block: 'nearest' });
 	}
 
-	function openUpcoming(row: BudgetView['upcoming'][number]) {
+	async function openUpcoming(row: BudgetView['upcoming'][number]) {
 		budget.goTo(monthOf(row.overdue ? budget.today : row.dueDate));
-		upcomingSelection = { month: budget.month, id: row.id };
+		const request = { month: budget.month };
+		upcomingRequest = request;
+		const settled = await budget.whenSettled(request.month);
+		if (settled && upcomingRequest === request) await select(row.id, 'upcoming');
 	}
-
-	$effect(() => {
-		const request = upcomingSelection;
-		if (!request) return;
-		if (budget.month !== request.month) upcomingSelection = null;
-		else if (budget.view?.month === request.month) {
-			upcomingSelection = null;
-			untrack(() => void select(request.id, 'upcoming'));
-		}
-	});
 
 	async function stepOverspent(ids: Id<'categories'>[]) {
 		const at = selectedId === null ? -1 : ids.indexOf(selectedId);
@@ -369,37 +365,23 @@
 			event.preventDefault();
 	}
 
-	let focusAfterClose = $state<{ month: string; opening: NonNullable<typeof selection> }>();
+	let closing: { readonly month: string } | null = null;
 
 	async function closeInspector() {
 		if (!selection) return;
-		const request = { month: budget.month, opening: selection };
+		const { id, source } = selection;
+		const request = { month: budget.month };
+		closing = request;
 		selection = null;
 		await tick();
-		focusAfterClose = request;
-	}
-
-	$effect(() => {
-		const request = focusAfterClose;
-		if (!request) return;
-		function cancel() {
-			focusAfterClose = undefined;
-		}
-		if (selection || budget.month !== request.month || budget.error) {
-			cancel();
+		if (budget.stale && !(await settlesUntouched(request.month))) return;
+		if (
+			closing !== request ||
+			selectedId !== null ||
+			budget.month !== request.month ||
+			budget.error
+		)
 			return;
-		}
-		if (budget.stale) {
-			const listeners = new AbortController();
-			for (const type of ['pointerdown', 'keydown', 'focusin'] as const) {
-				on(window, type, cancel, { capture: true, signal: listeners.signal });
-			}
-			return () => {
-				listeners.abort();
-			};
-		}
-		cancel();
-		const { id, source } = request.opening;
 		const origin = firstVisible([
 			...(source === 'upcoming' ? [`[data-upcoming-category-id="${id}"]`] : []),
 			...(source === 'overspent' ? ['[data-overspent-action]'] : []),
@@ -407,18 +389,28 @@
 			`[data-category-id="${id}"]`
 		]);
 		(origin ?? mainRegion())?.focus();
-	});
+	}
 
-	$effect(() => {
-		if (selectedId === null || view === undefined || budget.stale || selected !== undefined) return;
-		void (async () => {
-			selection = null;
-			await tick();
-			if (document.activeElement === null || document.activeElement === document.body) {
-				besideTheLastSelected()?.focus();
-			}
-		})();
-	});
+	async function settlesUntouched(month: string) {
+		const touched = new AbortController();
+		const { signal } = touched;
+		for (const type of ['pointerdown', 'keydown', 'focusin'] as const) {
+			on(
+				window,
+				type,
+				() => {
+					touched.abort();
+				},
+				{ capture: true, signal }
+			);
+		}
+		const settled = await budget.whenSettled(month);
+		const untouched = !signal.aborted;
+		touched.abort();
+		if (!settled || !untouched) return false;
+		await tick();
+		return true;
+	}
 
 	function add(kind: 'group' | 'category', inGroup?: Id<'categoryGroups'>) {
 		adding = kind;
@@ -462,7 +454,7 @@
 	}
 </script>
 
-<svelte:window onkeydown={handleBudgetKeydown} />
+<svelte:window onkeydown={handleBudgetKeydown} onpopstate={returnWithoutNavigating} />
 
 <svelte:head>
 	<title>Budget · Budge</title>
@@ -540,7 +532,7 @@
 							{view}
 							disabled={navigatingMonth}
 							onfix={() => {
-								fixRtaOpen = true;
+								fixRta.current = true;
 							}}
 						/>
 					</div>
@@ -600,7 +592,7 @@
 				class="flex max-w-2xl flex-col items-start gap-3 rounded-lg border border-dashed border-input p-6"
 			>
 				<div class="flex flex-wrap gap-2">
-					<Button onclick={() => (addAccountOpen = true)}>
+					<Button onclick={() => accountDialog?.open()}>
 						<PlusIcon aria-hidden="true" />
 						Add Account
 					</Button>
@@ -616,7 +608,7 @@
 					today={budget.today}
 					hidden={view.hidden}
 					compact
-					onselect={openUpcoming}
+					onselect={(row) => void openUpcoming(row)}
 				/>
 			</div>
 		{/if}
@@ -773,6 +765,7 @@
 								disabled={navigatingMonth}
 								{collapsed}
 								onselect={(id) => void select(id)}
+								onmoved={followMove}
 								onwaiting={(id) => void select(id, 'waiting')}
 								ontoggle={toggleGroup}
 								ontoggleCheck={toggleCategoryCheck}
@@ -806,7 +799,7 @@
 						upcoming={view.upcoming}
 						today={budget.today}
 						hidden={view.hidden}
-						onselect={openUpcoming}
+						onselect={(row) => void openUpcoming(row)}
 					/>
 				</div>
 			{/if}
@@ -835,7 +828,7 @@
 	{#if need.fixRta}
 		<FixRtaPopover
 			{view}
-			bind:open={fixRtaOpen}
+			bind:open={fixRta.current}
 			disabled={navigatingMonth}
 			onCheckOtherMonth={() => {
 				if (budget.canGoBack) budget.previous();
@@ -951,6 +944,7 @@
 				onwaiting={(id) => void select(id, 'waiting')}
 				steps={selectedHidden ? undefined : stepsAround(inspected.id)}
 				onstep={(id) => void stepTo(id)}
+				onmoved={followMove}
 				onclose={() => void closeInspector()}
 				focusAfterRemoval={besideTheLastSelected}
 			/>
@@ -980,7 +974,7 @@
 	</Dialog.Root>
 {/if}
 
-<AccountDialog bind:open={addAccountOpen} />
+<AccountDialog bind:this={accountDialog} />
 <AddCategoryDialog
 	bind:this={addDialog}
 	bind:open={addingOpen}

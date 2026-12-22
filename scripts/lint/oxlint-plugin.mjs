@@ -5,6 +5,7 @@ import noEffectDefects from './rules/no-effect-defects.js';
 import shellQueries from './rules/shell-queries.js';
 import budgetMutationOwner from './rules/budget-mutation-owner.js';
 import featureBoundaries from './rules/feature-boundaries.js';
+import noSvelteEffect from './rules/no-svelte-effect.js';
 import noConvexReexports from './rules/no-convex-reexports.js';
 import convex from './rules/convex.mjs';
 const browser = new Set([
@@ -82,6 +83,7 @@ export default {
 		'budget-mutation-owner': budgetMutationOwner,
 		'feature-boundaries': featureBoundaries,
 		'no-convex-reexports': noConvexReexports,
+		'no-svelte-effect': noSvelteEffect,
 		'banned-copy': {
 			create: (context) =>
 				strings(context, (node, text) => {

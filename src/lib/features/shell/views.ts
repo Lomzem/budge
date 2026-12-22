@@ -10,6 +10,16 @@ export const SECTIONS = [
 	{ href: '/settings', label: 'Settings', icon: SettingsIcon }
 ] as const;
 
+export interface SectionCounts {
+	readonly bankChanges: { readonly count: number; readonly complete: boolean };
+	readonly unapproved: number;
+	readonly bankNeedsYou: number;
+	readonly bankBroken: boolean;
+}
+
+export const sidebarLink =
+	'group flex min-h-9 items-center rounded-md hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current]:bg-selected-tint aria-[current]:font-medium aria-[current]:text-primary';
+
 export type Section = (typeof SECTIONS)[number];
 
 export function sectionOf(pathname: string): Section | undefined {

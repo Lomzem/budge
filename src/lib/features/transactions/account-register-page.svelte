@@ -33,8 +33,8 @@
 	const bank = getBankConnections();
 	const feeders = $derived(connectionsForAccount(bank.all, accountId));
 	const feeds = $derived(feeders.flatMap((feeder) => feeder.feeds));
-	let renameOpen = $state(false);
-	let reconcileOpen = $state(false);
+	let renameDialog: { open: () => void } | undefined = $state();
+	let reconcileDialog: { open: () => void } | undefined = $state();
 	let moveError = $state('');
 	let startingBalance: { open: (account: Account) => void } | undefined = $state();
 
@@ -139,13 +139,15 @@
 									collisionPadding={{ top: 8, left: 8, right: 8, bottom: 80 }}
 								>
 									{#if actions}
-										<DropdownMenu.Item onSelect={() => (reconcileOpen = true)}>
+										<DropdownMenu.Item onSelect={() => reconcileDialog?.open()}>
 											Reconcile
 										</DropdownMenu.Item>
 										{@render actions()}
 										<DropdownMenu.Separator />
 									{/if}
-									<DropdownMenu.Item onSelect={() => (renameOpen = true)}>Rename</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => renameDialog?.open()}>
+										Rename
+									</DropdownMenu.Item>
 									<DropdownMenu.Item
 										disabled={!accounts.canMove(account._id, -1)}
 										onSelect={() => void move(-1)}
@@ -208,7 +210,7 @@
 								{/if}
 							</p>
 							<div class="hidden sm:block">
-								<Button variant="outline" onclick={() => (reconcileOpen = true)}>Reconcile</Button>
+								<Button variant="outline" onclick={() => reconcileDialog?.open()}>Reconcile</Button>
 							</div>
 						</div>
 					</div>
@@ -230,8 +232,12 @@
 			<Button variant="ghost" size="sm" onclick={dismiss}>Dismiss</Button>
 		{/if}
 	</div>
-	<RenameAccountDialog bind:open={renameOpen} accountId={account._id} currentName={account.name} />
-	<ReconcileDialog bind:open={reconcileOpen} {account} {onReconciled} />
+	<RenameAccountDialog
+		bind:this={renameDialog}
+		accountId={account._id}
+		currentName={account.name}
+	/>
+	<ReconcileDialog bind:this={reconcileDialog} {account} {onReconciled} />
 	<StartingBalanceDialog bind:this={startingBalance} returnFocus={{ fallback: mainRegion }} />
 {:else if accounts.loaded}
 	<h1 class="text-2xl font-bold tracking-tight">No such Account</h1>

@@ -213,7 +213,20 @@ export default defineConfig({
 			'max-nested-callbacks': ['error', 3]
 		},
 		'local/no-comments': 'error',
-		'local/no-try-catch': 'error'
+		'local/no-try-catch': 'error',
+		'local/no-svelte-effect': 'error',
+		'no-restricted-imports': [
+			'error',
+			{
+				paths: [
+					{
+						name: 'svelte/legacy',
+						importNames: ['run'],
+						message: 'It is $effect.pre under another name.'
+					}
+				]
+			}
+		]
 	},
 	overrides: [
 		{ files: ['**/*.svelte'], rules: { 'no-inner-declarations': 'error' } },

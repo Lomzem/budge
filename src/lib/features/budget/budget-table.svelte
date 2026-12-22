@@ -48,6 +48,7 @@
 		collapsed,
 		onselect,
 		onwaiting,
+		onmoved,
 		ontoggle,
 		ontoggleCheck,
 		ontoggleGroupCheck,
@@ -65,6 +66,7 @@
 		collapsed: ReadonlySet<Id<'categoryGroups'>>;
 
 		onwaiting: (id: Id<'categories'>) => void;
+		onmoved: (id: Id<'categories'>) => void;
 		onselect: (id: Id<'categories'>) => void;
 
 		ontoggle: (id: Id<'categoryGroups'>) => void;
@@ -146,7 +148,11 @@
 				]);
 			},
 			moved: (saved, groupId) => {
-				void focusOnceItLeaves(category.id, saved, [
+				const followed = saved.then((ok) => {
+					if (ok) onmoved(category.id);
+					return ok;
+				});
+				void focusOnceItLeaves(category.id, followed, [
 					`[data-category-id="${category.id}"]`,
 					`[data-group-id="${groupId}"]`
 				]);

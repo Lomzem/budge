@@ -1,49 +1,39 @@
-import { tick, untrack } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 
 import type { Id } from '$convex/_generated/dataModel';
 
 type TransactionId = Id<'transactions'>;
 
-export interface SelectionMark {
-	readonly generation: number;
+interface Visit {
 	readonly scope: string;
+}
+
+export interface SelectionMark extends Visit {
+	readonly generation: number;
+	readonly visit: Visit;
 }
 
 export class SelectionPerScope {
 	#generation = $state(0);
-	#settling = $state(false);
-	#unselected = $state<{ count: number; mark: SelectionMark } | null>(null);
+	#unselected = $state.raw<{ count: number; mark: SelectionMark } | null>(null);
 	readonly #ids = new SvelteSet<TransactionId>();
 	readonly #scopeOf: () => string;
+	readonly #visit: Visit = $derived.by(() => ({ scope: this.#scopeOf() }));
+	#settledIn: Visit | undefined;
 
-	constructor(scopeOf: () => string, shownOnceLoaded: () => readonly TransactionId[] | undefined) {
+	constructor(scopeOf: () => string) {
 		this.#scopeOf = scopeOf;
-		$effect.pre(() => {
-			scopeOf();
-			untrack(() => {
-				this.#generation += 1;
-				this.#settling = this.#ids.size > 0;
-			});
-		});
-		$effect(() => {
-			if (this.#settling && shownOnceLoaded() !== undefined)
-				void this.#keepOnlyShownOnceTheListQueryCaughtUp(shownOnceLoaded);
-		});
 	}
 
-	async #keepOnlyShownOnceTheListQueryCaughtUp(
-		shownOnceLoaded: () => readonly TransactionId[] | undefined
-	) {
-		await tick();
-		const shown = shownOnceLoaded();
-		if (!this.#settling || shown === undefined) return;
-		this.#settling = false;
+	settle(shown: readonly TransactionId[]): boolean {
+		if (this.#settledIn === this.#visit) return false;
+		this.#settledIn = this.#visit;
 		const left = [...this.#ids].filter((id) => !shown.includes(id));
-		if (left.length === 0) return;
+		if (left.length === 0) return false;
 		for (const id of left) this.#ids.delete(id);
 		this.#generation += 1;
 		this.#unselected = { count: left.length, mark: this.mark() };
+		return true;
 	}
 
 	get leftTheList(): { readonly count: number } | undefined {
@@ -56,6 +46,7 @@ export class SelectionPerScope {
 	}
 
 	set(ids: readonly TransactionId[], picked: boolean) {
+		if (this.#ids.size === 0) this.#settledIn = this.#visit;
 		this.#generation += 1;
 		for (const id of ids) {
 			if (picked) this.#ids.add(id);
@@ -65,16 +56,17 @@ export class SelectionPerScope {
 
 	clear() {
 		this.#generation += 1;
-		this.#settling = false;
+		this.#settledIn = this.#visit;
 		this.#ids.clear();
 	}
 
 	mark(): SelectionMark {
-		return { generation: this.#generation, scope: this.#scopeOf() };
+		const visit = this.#visit;
+		return { generation: this.#generation, scope: visit.scope, visit };
 	}
 
 	owns(mark: SelectionMark): boolean {
-		return mark.generation === this.#generation && mark.scope === this.#scopeOf();
+		return mark.generation === this.#generation && mark.visit === this.#visit;
 	}
 
 	of<Row extends { readonly _id: TransactionId }>(rows: readonly Row[]): Row[] {

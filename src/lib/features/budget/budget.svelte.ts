@@ -1,7 +1,8 @@
 import type { MutationOptions } from 'convex/browser';
 import type { FunctionArgs, FunctionReturnType } from 'convex/server';
 import { useConvexClient, useMutation, useQuery, type UseQueryReturn } from 'convex-svelte';
-import { createContext, untrack } from 'svelte';
+import { createContext } from 'svelte';
+import { on } from 'svelte/events';
 import { SvelteMap } from 'svelte/reactivity';
 
 import { api } from '$convex/_generated/api';
@@ -97,6 +98,11 @@ export class BudgetMonth {
 	readonly #queuedAssignments = new SvelteMap<string, AssignmentIntent>();
 	readonly #mutationEpoch = new SvelteMap<string, number>();
 	readonly #queuedRetries = new SvelteMap<string, ReturnType<typeof setTimeout>>();
+	readonly #arrivalListeners = new Set<() => void>();
+	readonly #monthListeners = new Set<() => void>();
+	readonly #settling = new Set<{ month: string; resolve: (settled: boolean) => void }>();
+	#stopWatching: (() => void) | undefined;
+	#mounted = false;
 	#destroyed = false;
 	#nextUndoId = 1;
 	readonly #undoStacks = new SvelteMap<string, BudgetUndoRecord[]>();
@@ -163,35 +169,111 @@ export class BudgetMonth {
 		return first !== null && this.month > first;
 	});
 
-	constructor(enabled: () => boolean, linkedMonth?: string) {
+	constructor(linkedMonth?: string) {
 		this.#month = linkedMonth ?? monthOf(localToday());
 		this.#query = useQuery(
 			api.budget.functions.month,
-			() => (enabled() ? { month: this.month, today: this.today } : 'skip'),
+			() => ({ month: this.month, today: this.today }),
 			{ keepPreviousData: true }
 		);
-		$effect(() => {
-			const timer = setInterval(() => {
-				this.refreshToday();
-			}, 60_000);
-			return () => {
-				this.#destroyed = true;
-				clearInterval(timer);
-				for (const retry of this.#queuedRetries.values()) clearTimeout(retry);
-				this.#queuedRetries.clear();
-			};
-		});
-		$effect(() => {
-			const view = this.view;
-			if (view === undefined) return;
-			untrack(() => {
-				const prefix = `${view.month}:`;
-				for (const key of [...this.#queuedAssignments.keys()]) {
-					if (!key.startsWith(prefix)) continue;
-					this.#flushQueued(view.month, key.slice(prefix.length) as Id<'categories'>, key);
-				}
+	}
+
+	mount(): () => void {
+		this.#mounted = true;
+		this.#watchMonth();
+		const refresh = () => {
+			this.refreshToday();
+		};
+		const timer = setInterval(refresh, 60_000);
+		const stopFocus = on(window, 'focus', refresh);
+		return () => {
+			clearInterval(timer);
+			stopFocus();
+			this.#destroy();
+		};
+	}
+
+	#destroy() {
+		this.#mounted = false;
+		this.#destroyed = true;
+		this.#stopWatching?.();
+		for (const retry of this.#queuedRetries.values()) clearTimeout(retry);
+		this.#queuedRetries.clear();
+		this.#settle(() => true, false);
+	}
+
+	onArrival(listener: () => void): () => void {
+		this.#arrivalListeners.add(listener);
+		return () => this.#arrivalListeners.delete(listener);
+	}
+
+	onMonthChange(listener: () => void): () => void {
+		this.#monthListeners.add(listener);
+		return () => this.#monthListeners.delete(listener);
+	}
+
+	whenSettled(month: string): Promise<boolean> {
+		if (this.view?.month === month) return Promise.resolve(true);
+		if (this.month !== month || this.error !== undefined || this.#destroyed)
+			return Promise.resolve(false);
+		return new Promise((resolve) => this.#settling.add({ month, resolve }));
+	}
+
+	#settle(waitsFor: (month: string) => boolean, settled: boolean) {
+		for (const waiting of [...this.#settling]) {
+			if (!waitsFor(waiting.month)) continue;
+			this.#settling.delete(waiting);
+			waiting.resolve(settled);
+		}
+	}
+
+	#watchMonth() {
+		if (!this.#mounted) return;
+		this.#stopWatching?.();
+		const { month, today } = this;
+		let watching = true;
+		const onceEveryListenerHasTheResult = (run: () => void) => {
+			queueMicrotask(() => {
+				if (watching) run();
 			});
-		});
+		};
+		const stop = this.#client.onUpdate(
+			api.budget.functions.month,
+			{ month, today },
+			(view) => {
+				onceEveryListenerHasTheResult(() => {
+					this.#arrive(view);
+				});
+			},
+			() => {
+				onceEveryListenerHasTheResult(() => {
+					this.#settle((waiting) => waiting === month, false);
+				});
+			}
+		);
+		this.#stopWatching = () => {
+			watching = false;
+			stop();
+		};
+	}
+
+	#arrive(view: BudgetView) {
+		this.#flushQueuedIn(view.month);
+		for (const listener of [...this.#arrivalListeners]) listener();
+		this.#settle((month) => month === view.month, true);
+	}
+
+	#flushQueuedIn(month: string) {
+		const prefix = `${month}:`;
+		for (const key of [...this.#queuedAssignments.keys()]) {
+			if (key.startsWith(prefix))
+				this.#flushQueued(month, key.slice(prefix.length) as Id<'categories'>, key);
+		}
+	}
+
+	#periodChanged() {
+		this.#watchMonth();
+		for (const listener of [...this.#monthListeners]) listener();
 	}
 
 	get month() {
@@ -206,6 +288,9 @@ export class BudgetMonth {
 		if (next === this.month) return;
 		this.#activeNoticeId = null;
 		this.#month = next;
+		this.#settle((month) => month !== next, false);
+		this.#periodChanged();
+		if (this.view !== undefined) this.#flushQueuedIn(next);
 	}
 
 	previous() {
@@ -228,7 +313,10 @@ export class BudgetMonth {
 	}
 
 	refreshToday() {
-		this.#today = localToday();
+		const today = localToday();
+		if (today === this.#today) return;
+		this.#today = today;
+		this.#periodChanged();
 	}
 
 	dismissUndoNotice() {

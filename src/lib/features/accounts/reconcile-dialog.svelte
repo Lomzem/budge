@@ -20,19 +20,18 @@
 	import { mainRegion } from '$lib/shared/focusReturn';
 
 	let {
-		open = $bindable(false),
 		account,
 		onReconciled
 	}: {
-		open?: boolean;
 		account: Account;
 
 		onReconciled: (adjustment: number) => void;
 	} = $props();
 
+	let shown = $state(false);
 	let retrying = $state(false);
 	const cleared = useQuery(api.accounts.functions.clearedBalance, () =>
-		open && !retrying ? { accountId: account._id } : 'skip'
+		shown && !retrying ? { accountId: account._id } : 'skip'
 	);
 	const reconcile = useMutation(api.accounts.functions.reconcile);
 
@@ -82,14 +81,13 @@
 			: `Reconcile with ${formatCents(difference)} adjustment`
 	);
 
-	$effect(() => {
-		if (open) {
-			dialog.open({});
-			balance = '';
-			date = localToday();
-			error = '';
-		}
-	});
+	export function open() {
+		dialog.open({});
+		balance = '';
+		date = localToday();
+		error = '';
+		shown = true;
+	}
 
 	async function retry() {
 		retrying = true;
@@ -121,12 +119,12 @@
 			error = reconciled.error?.message ?? "Budge couldn't reconcile the Account. Try again.";
 			return;
 		}
-		open = false;
+		shown = false;
 		onReconciled(reconciled.value);
 	}
 </script>
 
-<Dialog.Root bind:open>
+<Dialog.Root bind:open={shown}>
 	<Dialog.Content
 		returnFocus={{ fallback: mainRegion }}
 		onOpenAutoFocus={(event: Event) => {

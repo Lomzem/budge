@@ -17,33 +17,33 @@
 	import { mainRegion } from '$lib/shared/focusReturn';
 	import { getShellQueries } from '$lib/features/shell';
 
-	let { open = $bindable(false) }: { open?: boolean } = $props();
-
 	const { settings } = getShellQueries();
 	const createAccount = useMutation(api.accounts.functions.create);
 
+	let shown = $state(false);
 	let name = $state('');
 	let kind: 'cash' | 'creditCard' = $state('cash');
 	let balance = $state('');
 	let error = $state('');
 	let nameInput = $state<HTMLInputElement | null>(null);
+	let focusEntered = false;
 	const dialog = new DialogSession();
 
 	const cutoverDate = $derived(settings.data?.cutoverDate);
 
-	$effect(() => {
-		if (open) {
-			dialog.open({});
-			name = '';
-			kind = 'cash';
-			balance = '';
-			error = '';
-		}
-	});
+	export function open() {
+		dialog.open({});
+		name = '';
+		kind = 'cash';
+		balance = '';
+		error = '';
+		focusEntered = false;
+		shown = true;
+	}
 
-	$effect(() => {
-		if (open) nameInput?.focus();
-	});
+	function focusOnceTheCutoverIsSet(input: HTMLInputElement) {
+		if (focusEntered) input.focus();
+	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -58,13 +58,21 @@
 			error = added.error?.message ?? "Budge couldn't add the Account. Try again.";
 			return;
 		}
-		open = false;
+		shown = false;
 		await goto(resolve('/(app)/transactions/[accountId]', { accountId: added.value }));
 	}
 </script>
 
-<Dialog.Root bind:open>
-	<Dialog.Content returnFocus={{ fallback: mainRegion }}>
+<Dialog.Root bind:open={shown}>
+	<Dialog.Content
+		returnFocus={{ fallback: mainRegion }}
+		onOpenAutoFocus={(event: Event) => {
+			focusEntered = true;
+			if (nameInput === null) return;
+			event.preventDefault();
+			nameInput.focus();
+		}}
+	>
 		<Dialog.Header>
 			<Dialog.Title>Add Account</Dialog.Title>
 		</Dialog.Header>
@@ -78,6 +86,7 @@
 						id="account-name"
 						bind:ref={nameInput}
 						bind:value={name}
+						{@attach focusOnceTheCutoverIsSet}
 						required
 						autocomplete="off"
 					/>

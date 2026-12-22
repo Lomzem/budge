@@ -5,9 +5,10 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import UploadIcon from '@lucide/svelte/icons/upload';
 	import type { ClassValue } from 'svelte/elements';
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 
+	import { afterNavigate } from '$app/navigation';
 	import type { Id } from '$convex/_generated/dataModel';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -38,6 +39,7 @@
 	const register = new RegisterController(() => accountId, compact);
 	const { filters, focus } = register;
 
+	let importDialog: { open: () => void } | undefined = $state();
 	const allAccounts = $derived(accountId === undefined);
 	const memoFrom = $derived(allAccounts ? '8xl' : '6xl');
 	const linkButton =
@@ -84,15 +86,22 @@
 		}
 	};
 
-	let selectionBarHeight = $state(0);
-	$effect(() => {
-		if (!register.selecting) return;
+	onMount(() => register.mount());
+	afterNavigate(({ to }) => {
+		if (to) filters.arrive(to.url);
+	});
+
+	function publishesItsHeight(bar: HTMLElement) {
 		const root = document.documentElement;
-		root.style.setProperty('--selection-bar-height', `${String(selectionBarHeight)}px`);
+		const observer = new ResizeObserver(() => {
+			root.style.setProperty('--selection-bar-height', `${String(bar.clientHeight)}px`);
+		});
+		observer.observe(bar);
 		return () => {
+			observer.disconnect();
 			root.style.removeProperty('--selection-bar-height');
 		};
-	});
+	}
 
 	function shortcutBlocked(event: KeyboardEvent) {
 		if (
@@ -509,10 +518,7 @@
 {/snippet}
 
 {#snippet mobileActions()}
-	<DropdownMenu.Item
-		disabled={filters.accountPending}
-		onSelect={() => (register.importOpen = true)}
-	>
+	<DropdownMenu.Item disabled={filters.accountPending} onSelect={() => importDialog?.open()}>
 		Import file
 	</DropdownMenu.Item>
 	<DropdownMenu.CheckboxItem bind:checked={filters.byPayee} closeOnSelect>
@@ -523,7 +529,10 @@
 <div class="flex flex-col gap-3 sm:gap-5">
 	{@render header(compact.current ? mobileActions : undefined)}
 	<TransactionFilters
-		bind:values={filters.values}
+		values={filters.values}
+		onchange={(changed) => {
+			filters.change(changed);
+		}}
 		showAccount={allAccounts}
 		payees={filters.payeeOptions}
 		submitSearch={() => {
@@ -546,7 +555,7 @@
 			<Button
 				variant="outline"
 				disabled={filters.accountPending}
-				onclick={() => (register.importOpen = true)}
+				onclick={() => importDialog?.open()}
 			>
 				<UploadIcon aria-hidden="true" />
 				Import file
@@ -571,7 +580,7 @@
 	</p>
 	<div
 		data-selection-bar={register.selecting ? '' : undefined}
-		bind:clientHeight={selectionBarHeight}
+		{@attach publishesItsHeight}
 		class={['@container', register.selecting && 'sticky top-0 z-20 border-b bg-background py-2']}
 	>
 		<div
@@ -807,7 +816,7 @@
 </AlertDialog.Root>
 
 <TransactionDialog editor={register.editor} returnFocus={register.editorFocus} />
-<ImportDialog bind:open={register.importOpen} defaultAccountId={filters.scopeAccountId} />
+<ImportDialog bind:this={importDialog} defaultAccountId={filters.scopeAccountId} />
 
 <AlertDialog.Root
 	open={register.removal !== null}

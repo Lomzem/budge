@@ -23,8 +23,8 @@ export class Accounts {
 		].filter((group) => group.accounts.length > 0)
 	);
 
-	constructor(enabled: () => boolean) {
-		this.#query = useQuery(api.accounts.functions.list, () => (enabled() ? {} : 'skip'));
+	constructor() {
+		this.#query = useQuery(api.accounts.functions.list, () => ({}));
 	}
 
 	find(accountId: string): Account | undefined {

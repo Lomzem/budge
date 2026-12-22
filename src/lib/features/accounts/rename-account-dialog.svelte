@@ -10,34 +10,30 @@
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import { mainRegion } from '$lib/shared/focusReturn';
 
-	let {
-		open = $bindable(false),
-		accountId,
-		currentName
-	}: { open?: boolean; accountId: Id<'accounts'>; currentName: string } = $props();
+	let { accountId, currentName }: { accountId: Id<'accounts'>; currentName: string } = $props();
 
 	const rename = useMutation(api.accounts.functions.rename);
+	let shown = $state(false);
 	let name = $state('');
 	let error = $state('');
 	const dialog = new DialogSession();
 
-	$effect(() => {
-		if (open) {
-			dialog.open({});
-			name = currentName;
-			error = '';
-		}
-	});
+	export function open() {
+		dialog.open({});
+		name = currentName;
+		error = '';
+		shown = true;
+	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		const renamed = await dialog.run('save', () => rename({ accountId, name }));
-		if (renamed.ok) open = false;
+		if (renamed.ok) shown = false;
 		else error = renamed.error?.message ?? "Budge couldn't rename the Account. Try again.";
 	}
 </script>
 
-<Dialog.Root bind:open>
+<Dialog.Root bind:open={shown}>
 	<Dialog.Content returnFocus={{ fallback: mainRegion }}>
 		<Dialog.Header>
 			<Dialog.Title>Rename Account</Dialog.Title>

@@ -72,18 +72,6 @@ function props(node, file, warn) {
 			warn('no-unused-props', member, 'Remove the unused prop.');
 	}
 }
-function checkEffect(node, states, warn) {
-	const fn = node.arguments[0];
-	const statement = fn?.body?.body;
-	if (statement?.length !== 1) return;
-	const assignment = statement[0].expression;
-	if (
-		assignment?.operator === '=' &&
-		states.has(assignment.left.name) &&
-		assignment.right.type === 'Identifier'
-	)
-		warn('prefer-writable-derived', node, 'Use a writable $derived value.');
-}
 const factories = new Set(['writable', 'readable', 'derived']);
 function storeFactory(callee, variableOf) {
 	if (!callee) return false;
@@ -158,20 +146,16 @@ function access(node) {
 	);
 }
 export function reactivity(nodes, file, warn, variableOf) {
-	const states = new Set(),
-		stores = storesIn(nodes, variableOf, warn),
+	const stores = storesIn(nodes, variableOf, warn),
 		mutable = new Set();
 	for (const node of nodes) {
 		if (node.type !== 'VariableDeclarator') continue;
 		const name = node.init?.callee?.name;
 		if (name === '$props') props(node, file, warn);
-		if (name === '$state') states.add(node.id.name);
 		if (node.init?.type === 'NewExpression' && /^(Date|Set|Map|URL|URLSearchParams)$/.test(name))
 			mutable.add(node.id.name);
 	}
 	for (const node of nodes) {
 		if (access(node)) checkAccess(node, stores, mutable, variableOf, warn);
-		if (node.type === 'CallExpression' && node.callee.name === '$effect')
-			checkEffect(node, states, warn);
 	}
 }

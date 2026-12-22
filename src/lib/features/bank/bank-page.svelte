@@ -1,7 +1,8 @@
 <script lang="ts">
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick } from 'svelte';
 
+	import { afterNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { formatBankChangeCount } from '$lib/features/transactions/domain/bankChanges';
@@ -36,12 +37,8 @@
 		connectionAccountId: Id<'connectionAccounts'>;
 	} | null = null;
 	let landed = false;
-	let order: Id<'bankConnections'>[] = $state([]);
-	let cutoverUnsetOnArrival = $state(false);
-
-	$effect(() => {
-		if (settings.data?.cutoverDate === null) cutoverUnsetOnArrival = true;
-	});
+	const order: Id<'bankConnections'>[] = [];
+	const cutoverUnsetOnArrival = settings.data?.cutoverDate === null;
 
 	const ready = $derived(bank.loaded);
 	const blocker = $derived.by(() => {
@@ -61,33 +58,32 @@
 		return 4;
 	}
 
-	$effect(() => {
-		if (!bank.loaded) return;
-		const known = untrack(() => order);
-		const arrived = bank.all
-			.filter((connection) => !known.includes(connection._id))
+	function inOrderOfArrival(all: readonly BankConnection[]) {
+		const arrived = all
+			.filter((connection) => !order.includes(connection._id))
 			.sort((a, b) => urgency(a) - urgency(b))
 			.map((connection) => connection._id);
-		if (arrived.length > 0) order.push(...arrived);
-	});
+		order.push(...arrived);
+		return all.toSorted((a, b) => order.indexOf(a._id) - order.indexOf(b._id));
+	}
 
-	const connections = $derived(
-		bank.all.toSorted((a, b) => order.indexOf(a._id) - order.indexOf(b._id))
-	);
+	const connections = $derived(bank.loaded ? inOrderOfArrival(bank.all) : bank.all);
 
 	let shownHash = '';
-	$effect(() => {
+	async function showLinkedConnection() {
 		const { hash } = page.url;
-		if ((!ready && !bank.failed) || hash === shownHash) return;
+		if (hash === shownHash) return;
 		shownHash = hash;
 		if (!hash.startsWith('#connection-')) return;
-		void tick().then(() => {
-			if (page.url.hash !== hash) return;
-			const target = document.getElementById(hash.slice(1))?.closest('article') ?? connectButton;
-			target?.scrollIntoView({ block: 'start' });
-			target?.focus({ preventScroll: true });
-		});
-	});
+		await tick();
+		if (page.url.hash !== hash) return;
+		const target = document.getElementById(hash.slice(1))?.closest('article') ?? connectButton;
+		target?.scrollIntoView({ block: 'start' });
+		target?.focus({ preventScroll: true });
+	}
+
+	onMount(() => void showLinkedConnection());
+	afterNavigate(() => void showLinkedConnection());
 
 	async function removed(connectionId: Id<'bankConnections'>, report: string) {
 		const at = connections.findIndex((connection) => connection._id === connectionId);
@@ -153,6 +149,8 @@
 		landed = true;
 	}
 </script>
+
+<svelte:window onhashchange={() => void showLinkedConnection()} />
 
 <svelte:head>
 	<title>Bank · Budge</title>

@@ -533,11 +533,6 @@ test.each([
 		'<script>const m=new SvelteMap();m.set(0,1)</script>'
 	],
 	[
-		'prefer-writable-derived',
-		'<script>let x=$state(0);$effect(()=>{x=y})</script>',
-		'<script>let x=$derived(y)</script>'
-	],
-	[
 		'no-unused-props',
 		'<script lang="ts">let {x}:{x:string;y:string}=$props()</script>',
 		'<script lang="ts">let {x}:{x:string}=$props()</script>'

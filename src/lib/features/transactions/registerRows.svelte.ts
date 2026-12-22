@@ -1,6 +1,6 @@
 import type { FunctionReturnType } from 'convex/server';
 import { useQuery } from 'convex-svelte';
-import { tick, untrack } from 'svelte';
+import { tick } from 'svelte';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
@@ -20,8 +20,23 @@ export interface LoadedRows {
 	readonly button: EventTarget | null;
 }
 
+interface RowsEvents {
+	readonly onloaded: (loaded: LoadedRows) => void;
+	readonly onarrival: () => void;
+}
+
+class Visit {
+	readonly scope: string;
+	advances = $state(0);
+
+	constructor(scope: string) {
+		this.scope = scope;
+	}
+}
+
 export class RegisterRows {
 	readonly #filters: RegisterFilters;
+	readonly #events: RowsEvents;
 	readonly #shell = getShellQueries();
 	readonly #first;
 	readonly #second;
@@ -29,10 +44,10 @@ export class RegisterRows {
 	readonly #accountBankChanges;
 	#requested: {
 		before: Set<Id<'transactions'>>;
-		scope: string;
+		visit: Visit;
 		button: EventTarget | null;
 	} | null = null;
-	#advances = $state(0);
+	readonly #visit = $derived.by(() => new Visit(this.#filters.key));
 
 	readonly #hasSecond = $derived.by(() => {
 		const { filtering, args } = this.#filters;
@@ -56,7 +71,7 @@ export class RegisterRows {
 	readonly ready = $derived.by(() => !this.loading && !this.failed);
 	readonly #more = $derived.by(() => (this.#secondShown ? this.#second : this.#first));
 	readonly paging = $derived.by(() =>
-		registerPage(this.#more.status, this.#filters.filtering, this.all.length, this.#advances)
+		registerPage(this.#more.status, this.#filters.filtering, this.all.length, this.#visit.advances)
 	);
 	readonly loadingMore = $derived.by(() => this.#more.status === 'LoadingMore');
 	readonly canShowMore = $derived.by(
@@ -75,8 +90,16 @@ export class RegisterRows {
 		return count.data?.complete === false;
 	});
 
-	constructor(filters: RegisterFilters, onloaded: (loaded: LoadedRows) => void) {
+	constructor(filters: RegisterFilters, events: RowsEvents) {
 		this.#filters = filters;
+		this.#events = events;
+		const pages = {
+			initialNumItems: PAGE_SIZE,
+			visit: () => this.#visit,
+			onarrival: () => {
+				this.#arrive();
+			}
+		};
 		const list = api.transactions.functions.list;
 		this.#first = usePaginatedQuery(
 			list,
@@ -86,7 +109,7 @@ export class RegisterRows {
 					? { ...filters.scope, ...filters.args }
 					: { ...filters.scope, approval: 'unapproved' as const };
 			},
-			{ initialNumItems: PAGE_SIZE }
+			pages
 		);
 		this.#second = usePaginatedQuery(
 			list,
@@ -96,7 +119,7 @@ export class RegisterRows {
 					? { ...filters.scope, ...filters.args, splitLines: true }
 					: { ...filters.scope, approval: 'approved' as const };
 			},
-			{ initialNumItems: PAGE_SIZE }
+			pages
 		);
 		this.#accountUnapproved = useQuery(api.transactions.functions.unapprovedCount, () =>
 			!filters.settled || filters.scopeAccountId === undefined
@@ -108,27 +131,26 @@ export class RegisterRows {
 				? { accountId: filters.scopeAccountId }
 				: 'skip'
 		);
-		$effect.pre(() => {
-			if (this.#requested?.scope !== filters.key) this.#requested = null;
-			this.#advances = 0;
-		});
-		$effect(() => {
-			if (this.paging !== 'advance' || this.#more.error || filters.pending) return;
-			untrack(() => {
-				this.#advances++;
-				this.#more.loadMore(PAGE_SIZE);
-			});
-		});
-		$effect(() => {
-			const shown = this.all;
-			const request = this.#requested;
-			if (request === null || this.loadingMore || this.loading) return;
-			this.#requested = null;
-			const ids = shown.filter((row) => !request.before.has(row._id)).map((row) => row._id);
-			if (!ids.length) return;
-			void tick().then(() => {
-				if (request.scope === filters.key) onloaded({ ids, button: request.button });
-			});
+	}
+
+	#arrive() {
+		if (this.paging === 'advance' && !this.#more.error) {
+			this.#visit.advances++;
+			this.#more.loadMore(PAGE_SIZE);
+		}
+		this.#answerRequest();
+		this.#events.onarrival();
+	}
+
+	#answerRequest() {
+		const request = this.#requested;
+		if (request === null || this.loadingMore || this.loading) return;
+		this.#requested = null;
+		if (request.visit !== this.#visit) return;
+		const ids = this.all.filter((row) => !request.before.has(row._id)).map((row) => row._id);
+		if (ids.length === 0) return;
+		void tick().then(() => {
+			if (request.visit === this.#visit) this.#events.onloaded({ ids, button: request.button });
 		});
 	}
 
@@ -136,7 +158,7 @@ export class RegisterRows {
 		if (this.#more.status !== 'CanLoadMore') return;
 		this.#requested = {
 			before: new Set(this.all.map((row) => row._id)),
-			scope: this.#filters.key,
+			visit: this.#visit,
 			button
 		};
 		this.#more.loadMore(PAGE_SIZE);
