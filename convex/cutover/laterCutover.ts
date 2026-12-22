@@ -6,7 +6,7 @@ import { monthOf } from '../../src/lib/shared/domain/date';
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { saveStartingBalance, startingBalanceOf } from '../accounts/model';
-import { accountKind } from '../shared/validators';
+import { accountKind, errorDetail } from '../shared/validators';
 import {
 	deleteAssignments,
 	readBudgetInput,
@@ -16,7 +16,7 @@ import {
 } from '../budget/model';
 import { requireTodaySomewhere } from '../shared/input';
 import { MonthlyTally } from '../transactions/totals';
-import { publicError } from '../shared/errors';
+import { publicError, type Refusal } from '../shared/errors';
 import { readWithin, type LimitedReads, type ReadRows } from '../shared/db';
 import { readCutoverDate } from './model';
 import {
@@ -163,6 +163,7 @@ export const laterCutoverPreview = v.union(
 			v.literal('notYet'),
 			v.literal('tooMany')
 		),
+		error: errorDetail,
 		message: v.string()
 	}),
 	v.object({ kind: v.literal('nothingBefore'), from: v.string(), to: v.string() }),
@@ -254,21 +255,35 @@ export async function applyLaterCutover(
 	if (last?.to === to && last.fingerprint === fingerprint) return last._id;
 	requireTodaySomewhere(today, Date.now());
 	const planned = await planLaterCutover(ctx, to, today);
-	if (!('plan' in planned)) throw publicError('INVALID_INPUT', refusalOf(planned.preview));
-	if (planned.preview.fingerprint !== fingerprint) throw publicError('INVALID_INPUT', changedSince);
+	if (!('plan' in planned)) throw publicError(refusalOf(planned.preview));
+	if (planned.preview.fingerprint !== fingerprint)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'conflict',
+			field: 'preview',
+			message: changedSince
+		});
 	const { history, startingBalances, earlierAssignments } = planned.plan;
 	const reconciled =
 		history.some(({ transaction }) => transaction.cleared === 'reconciled') ||
 		startingBalances.some(({ existing }) => existing?.cleared === 'reconciled');
 	if (reconciled && !unlockReconciled) {
-		throw publicError(
-			'INVALID_INPUT',
-			'Some of this history is Reconciled. Confirm that you unlock it to fold it in.'
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'reconciled_locked',
+			field: 'history',
+			message: 'Some of this history is Reconciled. Confirm that you unlock it to fold it in.'
+		});
 	}
 
 	const settings = await ctx.db.query('settings').first();
-	if (settings === null) throw publicError('INVALID_INPUT', 'Set the cutover date first.');
+	if (settings === null)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'cutoverDate',
+			message: 'Set the cutover date first.'
+		});
 	await ctx.db.patch('settings', settings._id, { cutoverDate: to });
 	await removeTransactions(ctx, history);
 	const saved: Doc<'cutoverMoves'>['startingBalances'] = [];
@@ -313,7 +328,8 @@ async function moveStartingBalance(
 	}
 	const transactionId = await saveStartingBalance(ctx, account._id, amount);
 	const after = await ctx.db.get('transactions', transactionId);
-	if (after === null) throw publicError('NOT_FOUND');
+	if (after === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'transaction' });
 	return {
 		transactionId,
 		before: existing === null ? null : storedForm(existing),
@@ -336,17 +352,29 @@ const cannotUndo = "so the move can't be undone.";
 
 export async function undoLaterCutover(ctx: MutationCtx, moveId: Id<'cutoverMoves'>) {
 	const move = await ctx.db.get('cutoverMoves', moveId);
-	if (move === null) throw publicError('NOT_FOUND');
+	if (move === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'cutoverMove' });
 	if (move.state === 'undone') return;
 	if ((await lastCutoverMove(ctx))?._id !== moveId) {
-		throw publicError('INVALID_INPUT', `The cutover date has moved again since, ${cannotUndo}`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'stale_undo',
+			field: 'cutoverDate',
+			message: `The cutover date has moved again since, ${cannotUndo}`
+		});
 	}
 	const history = await historyOf(ctx, moveId);
 	const startingBalances = await startingBalancesToPutBack(ctx, move);
 	await requireStillThere(ctx, move, history);
 
 	const settings = await ctx.db.query('settings').first();
-	if (settings === null) throw publicError('INVALID_INPUT', 'Set the cutover date first.');
+	if (settings === null)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'cutoverDate',
+			message: 'Set the cutover date first.'
+		});
 	await ctx.db.patch('settings', settings._id, { cutoverDate: move.from });
 	await restoreTransactions(ctx, history);
 	for (const { current, before } of startingBalances) {
@@ -367,23 +395,32 @@ async function startingBalancesToPutBack(ctx: QueryCtx, move: Doc<'cutoverMoves'
 		const current = await ctx.db.get('transactions', transactionId);
 		const name = (await ctx.db.get('accounts', after.accountId))?.name ?? 'An Account';
 		if (current?.kind !== 'startingBalance') {
-			throw publicError(
-				'INVALID_INPUT',
-				`${name}'s Starting Balance was deleted since the move, ${cannotUndo}`
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'stale_undo',
+				field: 'startingBalance',
+				meta: { account: name },
+				message: `${name}'s Starting Balance was deleted since the move, ${cannotUndo}`
+			});
 		}
 		if (current.cleared === 'reconciled') {
-			throw publicError(
-				'INVALID_INPUT',
-				`${name}'s Starting Balance is Reconciled. Unlock it in its Account to undo the move.`
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'reconciled_locked',
+				field: 'startingBalance',
+				meta: { account: name },
+				message: `${name}'s Starting Balance is Reconciled. Unlock it in its Account to undo the move.`
+			});
 		}
 		const changed = changedSinceMove(storedForm(current), after);
 		if (changed.length > 0) {
-			throw publicError(
-				'INVALID_INPUT',
-				`${name}'s Starting Balance changed since the move (its ${listed(changed)}). Change it back to undo the move.`
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'stale_undo',
+				field: 'startingBalance',
+				meta: { account: name },
+				message: `${name}'s Starting Balance changed since the move (its ${listed(changed)}). Change it back to undo the move.`
+			});
 		}
 		found.push({ current, before });
 	}
@@ -462,10 +499,12 @@ async function requireStillThere(
 ) {
 	for (const categoryId of categoriesUsedBy(move, history)) {
 		if ((await ctx.db.get('categories', categoryId)) === null) {
-			throw publicError(
-				'INVALID_INPUT',
-				`A Category this history used was deleted since, ${cannotUndo}`
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'stale_undo',
+				field: 'category',
+				message: `A Category this history used was deleted since, ${cannotUndo}`
+			});
 		}
 	}
 	await requireBankRowsToPutBack(ctx, move, history);
@@ -474,10 +513,12 @@ async function requireStillThere(
 		.withIndex('by_month_category', (q) => q.lt('month', monthOf(move.to)))
 		.first();
 	if (assigned !== null) {
-		throw publicError(
-			'INVALID_INPUT',
-			`Amounts were assigned before ${monthOf(move.to)} since, ${cannotUndo}`
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'stale_undo',
+			field: 'assigned',
+			message: `Amounts were assigned before ${monthOf(move.to)} since, ${cannotUndo}`
+		});
 	}
 }
 
@@ -490,17 +531,21 @@ async function requireBankRowsToPutBack(
 		for (const { bankRowId } of bankRows) {
 			const bankRow = await ctx.db.get('imports', bankRowId);
 			if (bankRow === null || bankRow.transactionId !== undefined) {
-				throw publicError(
-					'INVALID_INPUT',
-					`A bank row behind this history has been matched again since, ${cannotUndo}`
-				);
+				throw publicError({
+					code: 'INVALID_INPUT',
+					reason: 'stale_undo',
+					field: 'bankRow',
+					message: `A bank row behind this history has been matched again since, ${cannotUndo}`
+				});
 			}
 			const removedOrMovedBeforeTheMove = bankRow.state === 'removed';
 			if (removedOrMovedBeforeTheMove) {
-				throw publicError(
-					'INVALID_INPUT',
-					`The bank removed ${bankRow.bankText} (${bankRow.date}) or moved it before ${move.to} since the move, ${cannotUndo}`
-				);
+				throw publicError({
+					code: 'INVALID_INPUT',
+					reason: 'stale_undo',
+					field: 'bankRow',
+					message: `The bank removed ${bankRow.bankText} (${bankRow.date}) or moved it before ${move.to} since the move, ${cannotUndo}`
+				});
 			}
 		}
 	}
@@ -517,10 +562,14 @@ function storedForm(transaction: Doc<'transactions'>): WithoutSystemFields<Doc<'
 const changedSince =
 	'What the preview shows has changed since you reviewed it. Look it over again, then confirm.';
 
-function refusalOf(preview: Exclude<LaterCutoverPreview, { kind: 'ready' }>) {
-	if (preview.kind === 'unsupported') return preview.message;
-	if (preview.kind === 'blocked') return `${changedSince} Some of it must be resolved first.`;
-	return changedSince;
+function refusalOf(preview: Exclude<LaterCutoverPreview, { kind: 'ready' }>): Refusal {
+	const code = 'INVALID_INPUT';
+	if (preview.kind === 'unsupported') return { code, ...preview.error, message: preview.message };
+	const message =
+		preview.kind === 'blocked'
+			? `${changedSince} Some of it must be resolved first.`
+			: changedSince;
+	return { code, reason: 'conflict', field: 'preview', message };
 }
 
 type Planned =
@@ -630,8 +679,18 @@ async function readEarlier(
 	| { from: string; earlier: Doc<'transactions'>[] }
 > {
 	const from = await readCutoverDate(ctx);
-	if (from === null) return unsupported('noCutoverDate', 'Set the cutover date first.');
-	if (to <= from) return unsupported('notLater', 'Pick a date after the current cutover date.');
+	if (from === null)
+		return unsupported(
+			'noCutoverDate',
+			{ reason: 'required', field: 'cutoverDate' },
+			'Set the cutover date first.'
+		);
+	if (to <= from)
+		return unsupported(
+			'notLater',
+			{ reason: 'out_of_range', field: 'date', meta: { after: from } },
+			'Pick a date after the current cutover date.'
+		);
 	const earlier = await limits.read(
 		'transactions',
 		ctx.db.query('transactions').withIndex('by_date', (q) => q.lt('date', to))
@@ -642,14 +701,19 @@ async function readEarlier(
 	if (to > today) {
 		return unsupported(
 			'notYet',
+			{ reason: 'date_in_future', field: 'date', meta: { max: today } },
 			'Pick today or an earlier date. Budge can only work out a Starting Balance for a day that has come.'
 		);
 	}
 	return { from, earlier };
 }
 
-function unsupported(reason: Unsupported['reason'], message: string): Unsupported {
-	return { kind: 'unsupported', reason, message };
+function unsupported(
+	reason: Unsupported['reason'],
+	error: Unsupported['error'],
+	message: string
+): Unsupported {
+	return { kind: 'unsupported', reason, error, message };
 }
 
 function tooManyRead(limits: LimitedReads<LaterCutoverRead>): Unsupported | null {
@@ -657,6 +721,7 @@ function tooManyRead(limits: LimitedReads<LaterCutoverRead>): Unsupported | null
 	if (reached === null) return null;
 	return unsupported(
 		'tooMany',
+		{ reason: 'limit_exceeded', field: reached.read, meta: { limit: reached.limit } },
 		`More than ${String(reached.limit)} ${tooManyOf[reached.read]} That is more than Budge can preview at once.`
 	);
 }
@@ -675,7 +740,8 @@ async function lookupsOf(
 	return {
 		accountOf: (accountId) => {
 			const account = accounts.get(accountId);
-			if (account === undefined) throw publicError('NOT_FOUND');
+			if (account === undefined)
+				throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 			return account;
 		},
 		payeeOf: (payeeId) => {

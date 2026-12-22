@@ -6,6 +6,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { attempt } from '$lib/shared/attempt';
+import { errorLabel } from '$lib/shared/errorLabel';
 import { labelOf } from './held';
 import { openPlaidLink, type LinkExit } from './plaidLink';
 
@@ -27,6 +28,12 @@ export function needsALook(connection: BankConnection) {
 
 export function feedNeedsYou(feed: Feed) {
 	return !feed.startingBalanceConfirmed;
+}
+
+export function storedSyncErrorLabel({
+	reason = 'sync_failed'
+}: NonNullable<BankConnection['lastError']>) {
+	return errorLabel({ reason }, 'Sync');
 }
 
 const shortDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
@@ -184,7 +191,7 @@ export class BankConnections {
 		this.linking = null;
 		this.tick();
 		if (!connected.ok) {
-			return connected.error?.message ?? "Budge couldn't connect the bank. Try again.";
+			return errorLabel(connected.error, 'Connect');
 		}
 		if (typeof connected.value === 'string') return linkFailure(connected.value)?.text ?? null;
 		return `Connected ${connected.value.name}. Choose where each bank Account's rows go.`;
@@ -204,7 +211,7 @@ export class BankConnections {
 		this.tick();
 		if (!reconnected.ok) {
 			return {
-				text: reconnected.error?.message ?? "Budge couldn't reconnect. Try again.",
+				text: errorLabel(reconnected.error, 'Reconnect'),
 				failed: true
 			};
 		}
@@ -220,7 +227,7 @@ export class BankConnections {
 		return removed.ok
 			? { text: 'Removed. Its Transactions stay in your Accounts.', failed: false }
 			: {
-					text: removed.error?.message ?? "Budge couldn't remove the connection. Try again.",
+					text: errorLabel(removed.error, 'Remove'),
 					failed: true
 				};
 	}
@@ -236,7 +243,7 @@ export class BankConnections {
 					failed: false
 				}
 			: {
-					text: stopped.error?.message ?? "Budge couldn't stop syncing. Try again.",
+					text: errorLabel(stopped.error, 'Stop syncing'),
 					failed: true
 				};
 	}
@@ -251,7 +258,7 @@ export class BankConnections {
 					failed: false
 				}
 			: {
-					text: restored.error?.message ?? "Budge couldn't bring it back. Try again.",
+					text: errorLabel(restored.error, 'Bring back'),
 					failed: true
 				};
 	}
@@ -265,7 +272,7 @@ export class BankConnections {
 		this.tick();
 		return synced.ok
 			? describeSync(synced.value)
-			: { text: synced.error?.message ?? "Budge couldn't sync. Try again.", failed: true };
+			: { text: errorLabel(synced.error, 'Sync'), failed: true };
 	}
 }
 

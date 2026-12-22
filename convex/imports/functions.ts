@@ -48,7 +48,8 @@ function describeTransactions(
 	};
 	return async (transactionId: Id<'transactions'>) => {
 		const transaction = await read(transactionId);
-		if (!transaction) throw publicError('NOT_FOUND');
+		if (!transaction)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'transaction' });
 		return {
 			_id: transaction._id,
 			date: transaction.date,
@@ -110,7 +111,12 @@ export const commit = mutation({
 		await requireOwner(ctx);
 		const { rows, decisions, candidates } = await planImport(ctx, accountId, source, input);
 		if (decisions.some((decision) => decision.kind === 'ask')) {
-			throw publicError('INVALID_INPUT', 'Pick a Match for every row that has more than one.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'required',
+				field: 'match',
+				message: 'Pick a Match for every row that has more than one.'
+			});
 		}
 		const { transactionIds, ...counts } = await applyBankRows(
 			ctx,
@@ -131,13 +137,24 @@ export const unmatch = mutation({
 	handler: async (ctx, { importId }) => {
 		await requireOwner(ctx);
 		const bankRow = await ctx.db.get('imports', importId);
-		if (bankRow === null) throw publicError('NOT_FOUND');
+		if (bankRow === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'bankRow' });
 		const matchedId = bankRow.transactionId;
 		if (!bankRow.matched || matchedId === undefined || bankRow.accountId === undefined) {
-			throw publicError('INVALID_INPUT', 'This bank row is not Matched.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'bankRow',
+				message: 'This bank row is not Matched.'
+			});
 		}
 		if (bankRow.state === 'removed') {
-			throw publicError('INVALID_INPUT', 'The bank removed this row. Resolve that instead.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'bankRow',
+				message: 'The bank removed this row. Resolve that instead.'
+			});
 		}
 		return await unmatchBankRow(
 			ctx,

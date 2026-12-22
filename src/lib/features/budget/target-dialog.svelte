@@ -13,6 +13,7 @@
 	import { isIsoDate, ordinal } from '$lib/shared/domain/date';
 	import { formatCents, parseCents } from '$lib/shared/domain/money';
 	import { mainRegion } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import type { TargetDefinition } from './status';
 
@@ -71,7 +72,7 @@
 	async function save(target: TargetDefinition | null) {
 		const saved = await dialog.run('save', () => budget.setTarget(category.id, target));
 		if (saved.ok) open = false;
-		else error = saved.error?.message ?? "Budge couldn't save the Target. Try again.";
+		else error = errorLabel(saved.error, 'Save');
 	}
 
 	async function submit(event: SubmitEvent) {

@@ -12,6 +12,7 @@
 	import { neededOf } from './domain/budget';
 	import { planRecoverReadyToAssign } from './domain/budgetPlan';
 	import { centsToInput, formatCents, parseCents } from '$lib/shared/domain/money';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import { HeldPerMonth } from './heldPerMonth.svelte';
 	import { availableStatus } from './status';
@@ -125,7 +126,7 @@
 		);
 		busy = false;
 		if (moved.ok) popover.current = false;
-		else error = moved.error?.message ?? "Couldn't move money.";
+		else error = errorLabel(moved.error, 'Move');
 	}
 
 	async function coverFromRta() {
@@ -135,7 +136,7 @@
 		const covered = await attempt(() => budget.cover(category.id));
 		busy = false;
 		if (covered.ok) popover.current = false;
-		else error = covered.error?.message ?? "Couldn't cover overspending.";
+		else error = errorLabel(covered.error, 'Cover');
 	}
 
 	async function coverFromDonor(donorId: Id<'categories'>, cents: number) {
@@ -145,7 +146,7 @@
 		const moved = await attempt(() => budget.moveMoney(donorId, category.id, cents));
 		busy = false;
 		if (moved.ok) popover.current = false;
-		else error = moved.error?.message ?? "Couldn't cover overspending.";
+		else error = errorLabel(moved.error, 'Cover');
 	}
 
 	async function assignTarget() {

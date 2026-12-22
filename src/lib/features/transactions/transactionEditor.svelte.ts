@@ -10,7 +10,7 @@ import { getShellQueries } from '$lib/features/shell';
 import type { Choices } from '$lib/shared/choices';
 import { DialogSession } from '$lib/shared/dialogSession.svelte';
 import { localIsoDate } from '$lib/shared/domain/date';
-import { readPublicError } from '$lib/shared/domain/errors';
+import { errorLabel, thrownErrorLabel } from '$lib/shared/errorLabel';
 
 import { categoryChoices, labelOf, rememberCopy, transferChoices } from './categoryChoices';
 import { SPLIT_LINE_LIMIT } from './domain/limits';
@@ -67,7 +67,6 @@ interface Problem {
 }
 
 const NO_PROBLEM: Problem = { message: '' };
-const DATE_PROBLEM = /\b(?:real date|cutover date)\b/i;
 
 export class TransactionEditor {
 	readonly #accounts = getAccounts();
@@ -212,7 +211,9 @@ export class TransactionEditor {
 			replacesImport: fields.transferTransactionId !== undefined
 		};
 	});
-	readonly transferError = $derived.by(() => readPublicError(this.#linkCandidates.error)?.message);
+	readonly transferError = $derived.by(() =>
+		thrownErrorLabel(this.#linkCandidates.error, 'Import match')
+	);
 
 	constructor(options: {
 		readonly live: (transactionId: Id<'transactions'>) => Row | undefined;
@@ -453,7 +454,7 @@ export class TransactionEditor {
 			work: async () => {
 				await ('transactionId' in fields ? this.#update(fields) : this.#create(fields));
 			},
-			failure: "Budge couldn't save the Transaction. Try again.",
+			operation: 'Save',
 			done: editing ? saved : 'Transaction added',
 			...(then === 'addAnother' && {
 				succeeded: () => {
@@ -467,14 +468,14 @@ export class TransactionEditor {
 
 	async #write<A>({
 		work,
-		failure,
+		operation,
 		done,
 		succeeded = () => {
 			this.#close();
 		}
 	}: {
 		readonly work: () => PromiseLike<A>;
-		readonly failure: string;
+		readonly operation: string;
 		readonly done: string;
 		readonly succeeded?: (value: A) => void;
 	}): Promise<Field | undefined> {
@@ -487,12 +488,8 @@ export class TransactionEditor {
 			this.#ondone(done);
 			return undefined;
 		}
-		const message = result.error?.message ?? failure;
-		const field =
-			result.error?.code === 'INVALID_INPUT' && DATE_PROBLEM.test(message)
-				? { kind: 'date' as const }
-				: undefined;
-		this.#problem = { message, field };
+		const field = result.error?.field === 'date' ? { kind: 'date' as const } : undefined;
+		this.#problem = { message: errorLabel(result.error, operation), field };
 		return field;
 	}
 
@@ -501,7 +498,7 @@ export class TransactionEditor {
 		const transactionId = this.transaction._id;
 		return this.#write({
 			work: () => this.#approve({ transactionId }),
-			failure: "Budge couldn't approve the Transaction. Try again.",
+			operation: 'Approve',
 			done: 'Transaction approved'
 		});
 	}
@@ -510,7 +507,7 @@ export class TransactionEditor {
 		if (this.locked || this.saving) return undefined;
 		return this.#write({
 			work: () => this.#unmatch({ importId }),
-			failure: "Budge couldn't Unmatch the row. Try again.",
+			operation: 'Unmatch',
 			done: 'Bank Row unmatched'
 		});
 	}
@@ -518,7 +515,7 @@ export class TransactionEditor {
 	resolveBankRow(importId: Id<'imports'>, keep: 'bank' | 'mine') {
 		return this.#write({
 			work: () => this.#resolveBankChange({ importId, keep }),
-			failure: "Budge couldn't resolve the bank's change. Try again.",
+			operation: 'Bank change',
 			done: keep === 'bank' ? "Took the bank's version" : 'Kept your version'
 		});
 	}
@@ -528,7 +525,7 @@ export class TransactionEditor {
 		if (!saved || this.saving) return undefined;
 		return this.#write({
 			work: () => this.#unlock(transactionUnlock(saved)),
-			failure: "Budge couldn't unlock the Transaction. Try again.",
+			operation: 'Unlock',
 			done: 'Transaction unlocked',
 			succeeded: (result) => {
 				const { filledFrom } = this.#draft;
@@ -546,7 +543,7 @@ export class TransactionEditor {
 		const transactionId = this.transaction._id;
 		return this.#write({
 			work: () => this.#remove({ transactionId }),
-			failure: "Budge couldn't delete the Transaction. Try again.",
+			operation: 'Delete',
 			done: 'Transaction deleted',
 			succeeded: () => {
 				this.#ondeleted(transactionId);

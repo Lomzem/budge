@@ -13,7 +13,7 @@ import {
 import { internal } from '../_generated/api';
 import type { DataModel, Id } from '../_generated/dataModel';
 import { bankImports, bankSource, type BankImports, type BankSource } from '../accounts/model';
-import { accountKind } from '../shared/validators';
+import { accountKind, bankErrorReason } from '../shared/validators';
 import { PlaidClient, type PlaidError } from './plaidClient';
 import { failureOf, type SyncFailure } from './syncFailure';
 import { TokenCipher, TokenCipherError } from './tokenCipher';
@@ -95,6 +95,7 @@ export const failArgs = {
 	lease: v.number(),
 	attempt: v.number(),
 	resumeFrom: v.optional(v.number()),
+	reason: v.optional(bankErrorReason),
 	message: v.string(),
 	status: v.union(v.literal('needsAttention'), v.literal('shortLived'), v.literal('failed'))
 };
@@ -445,7 +446,8 @@ function fetchBatch(
 
 function describeFailure(cause: Cause.Cause<SyncError>): SyncFailure {
 	const error = Cause.findErrorOption(cause);
-	if (Option.isNone(error)) return { status: 'failed', message: 'The sync stopped unexpectedly.' };
+	if (Option.isNone(error))
+		return { status: 'failed', reason: 'sync_failed', message: 'The sync stopped unexpectedly.' };
 	return failureOf(error.value);
 }
 

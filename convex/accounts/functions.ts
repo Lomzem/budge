@@ -58,7 +58,8 @@ export const rename = mutation({
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
 		const name = requireName(args.name);
-		if ((await ctx.db.get('accounts', args.accountId)) === null) throw publicError('NOT_FOUND');
+		if ((await ctx.db.get('accounts', args.accountId)) === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 		await ctx.db.patch('accounts', args.accountId, { name });
 		const cardPaymentCategory = await readPaymentCategory(ctx, args.accountId);
 		if (cardPaymentCategory !== null) {
@@ -81,7 +82,12 @@ export const reorder = mutation({
 			named.size !== existing.size ||
 			accountIds.some((id) => !existing.has(id))
 		) {
-			throw publicError('INVALID_INPUT', 'List every Account once.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'accounts',
+				message: 'List every Account once.'
+			});
 		}
 		for (const [position, accountId] of accountIds.entries()) {
 			await ctx.db.patch('accounts', accountId, { position });

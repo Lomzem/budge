@@ -6,6 +6,7 @@
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import { localToday } from '$lib/shared/domain/date';
 	import type { FocusReturn } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import LaterCutoverPreview from './later-cutover-preview.svelte';
 
@@ -36,7 +37,7 @@
 		error = '';
 		const moved = await dialog.run('move', () => setCutoverDate({ cutoverDate: session.to }));
 		if (!moved.ok) {
-			error = moved.error?.message ?? "Budge couldn't move the date. Try again.";
+			error = errorLabel(moved.error, 'Move');
 			return;
 		}
 		onmoved();
@@ -54,7 +55,7 @@
 			})
 		);
 		if (!applied.ok) {
-			error = applied.error?.message ?? "Budge couldn't move the date. Try again.";
+			error = errorLabel(applied.error, 'Move');
 			return;
 		}
 		onmoved();

@@ -3,6 +3,7 @@
 
 	import { attempt } from '$lib/shared/attempt';
 	import { keepRefusalInView } from '$lib/shared/refusalInView';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import InlineNameField from './inline-name-field.svelte';
 
@@ -38,7 +39,7 @@
 		if (ticket !== latest) return;
 		pending = null;
 		if (saved.ok) return;
-		const message = saved.error?.message ?? "Budge couldn't rename it. Try again.";
+		const message = errorLabel(saved.error, 'Rename');
 		if (editing && field) {
 			field.refuse(message);
 			return;

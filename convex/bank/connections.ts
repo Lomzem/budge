@@ -90,7 +90,7 @@ export async function flagBankItem(
 	await ctx.db.patch('bankConnections', connection._id, {
 		status: 'needsAttention',
 		attentionNotices: (connection.attentionNotices ?? 0) + 1,
-		lastError: { at: Date.now(), message: failure.message }
+		lastError: { at: Date.now(), message: failure.message, reason: failure.reason }
 	});
 	return null;
 }
@@ -201,7 +201,13 @@ export async function applySyncPage(
 		return { kind: 'stale' as const };
 	}
 	if (rows.length + modified.length + removed.length > MAX_SYNC_ROWS) {
-		throw publicError('INVALID_INPUT', `A sync batch holds at most ${String(MAX_SYNC_ROWS)} rows.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'limit_exceeded',
+			field: 'bankRows',
+			meta: { limit: MAX_SYNC_ROWS },
+			message: `A sync batch holds at most ${String(MAX_SYNC_ROWS)} rows.`
+		});
 	}
 	const cutoverDate = await requireCutoverDate(ctx);
 	const payees = new ImportedPayees();
@@ -404,7 +410,8 @@ export async function saveBankConnection(
 	}
 ) {
 	for (const { accountId } of accounts) {
-		if ((await ctx.db.get('accounts', accountId)) === null) throw publicError('NOT_FOUND');
+		if ((await ctx.db.get('accounts', accountId)) === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 	}
 	const existing = await ctx.db
 		.query('bankConnections')
@@ -423,7 +430,14 @@ export async function saveBankConnection(
 				: { accountsCheckRequestedAt })
 		});
 	} else {
-		if (await atConnectionLimit(ctx)) throw publicError('INVALID_INPUT', CONNECTION_LIMIT_REACHED);
+		if (await atConnectionLimit(ctx))
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'limit_exceeded',
+				field: 'bankConnections',
+				meta: { limit: MAX_BANK_CONNECTIONS },
+				message: CONNECTION_LIMIT_REACHED
+			});
 		connectionId = await ctx.db.insert('bankConnections', {
 			name,
 			status: 'ok',

@@ -78,9 +78,7 @@ export const payees = {
 					await expect(name).toHaveValue('Sample Landlord');
 					await name.fill('Sample Coffee Shop');
 					await name.press('Enter');
-					await expect(rename.getByRole('alert')).toHaveText(
-						'Another Payee already has this name.'
-					);
+					await expect(rename.getByRole('alert')).toHaveText('Duplicate name: Sample Coffee Shop');
 					await name.fill('Sample Rental Office');
 					await name.press('Enter');
 					await expect(rename).toBeHidden();

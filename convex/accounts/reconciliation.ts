@@ -43,10 +43,12 @@ export async function reconcileAccount(
 	await requireAccount(ctx, accountId);
 	const clearedBalance = await clearedBalanceOf(ctx, accountId);
 	if (expectedClearedBalance !== undefined && clearedBalance !== expectedClearedBalance) {
-		throw publicError(
-			'INVALID_INPUT',
-			'Cleared balance changed. Review the adjustment and try again.'
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'conflict',
+			field: 'clearedBalance',
+			message: 'Cleared balance changed. Review the adjustment and try again.'
+		});
 	}
 	const adjustment = requireCents(balance) - clearedBalance;
 	const fields = await transactionFields(ctx, {
@@ -73,7 +75,8 @@ export async function reconcileAccount(
 
 async function requireAccount(ctx: QueryCtx, accountId: Id<'accounts'>) {
 	const account = await ctx.db.get('accounts', accountId);
-	if (account === null) throw publicError('NOT_FOUND');
+	if (account === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 	return account;
 }
 

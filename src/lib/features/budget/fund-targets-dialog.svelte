@@ -6,6 +6,7 @@
 	import { formatMonth } from '$lib/shared/domain/date';
 	import { formatCents } from '$lib/shared/domain/money';
 	import { firstVisible, mainRegion } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	type Group = BudgetView['groups'][number];
 	const budget = getBudgetMonth();
@@ -53,7 +54,7 @@
 			})
 		);
 		if (saved.ok) dialog.dismiss();
-		else error = saved.error?.message ?? "Couldn't fund targets. Review the group and try again.";
+		else error = errorLabel(saved.error, 'Fund');
 	}
 </script>
 

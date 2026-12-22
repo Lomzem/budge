@@ -14,6 +14,7 @@
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import { formatDate } from '$lib/shared/domain/date';
 	import { formatCents, parseCents } from '$lib/shared/domain/money';
+	import { errorLabel } from '$lib/shared/errorLabel';
 	import { getShellQueries } from '$lib/features/shell';
 
 	type Evidence = FunctionReturnType<typeof api.bank.functions.startingBalanceEvidence>;
@@ -113,7 +114,7 @@
 			client.action(api.bank.functions.suggestStartingBalance, { accountId })
 		);
 		if (!answer.ok) {
-			const reason = answer.error?.message ?? "Budge couldn't ask the bank for a balance.";
+			const reason = errorLabel(answer.error, 'Bank balance lookup');
 			unasked = `Unknown. ${reason}`;
 			suggestion = reason;
 			return;
@@ -151,7 +152,7 @@
 			client.mutation(api.accounts.functions.setStartingBalance, { accountId, startingBalance })
 		);
 		if (!saved.ok) {
-			error = saved.error?.message ?? "Budge couldn't save the starting balance. Try again.";
+			error = errorLabel(saved.error, 'Save');
 			return;
 		}
 		onDone(true);

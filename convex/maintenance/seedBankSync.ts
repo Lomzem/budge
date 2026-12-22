@@ -141,7 +141,8 @@ async function seedCreditUnion(
 	);
 	for (const [bankText, change] of edits) {
 		const transaction = byBankText.get(bankText);
-		if (transaction === undefined) throw publicError('NOT_FOUND');
+		if (transaction === undefined)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'transaction' });
 		await editLikeTheOwner(ctx, checking, transaction, change);
 	}
 
@@ -208,7 +209,11 @@ async function requireSeededAccounts(
 	ctx: MutationCtx
 ): Promise<{ checking: Id<'accounts'>; savings: Id<'accounts'> }> {
 	if (env.BUDGE_PRODUCTION !== undefined) {
-		throw publicError('FORBIDDEN', 'The seed never runs on production.');
+		throw publicError({
+			code: 'FORBIDDEN',
+			reason: 'forbidden',
+			message: 'The seed never runs on production.'
+		});
 	}
 	let checking: Id<'accounts'> | undefined;
 	let savings: Id<'accounts'> | undefined;
@@ -217,10 +222,11 @@ async function requireSeededAccounts(
 		if (account.name === 'Savings') savings = account._id;
 	}
 	if (checking === undefined || savings === undefined) {
-		throw publicError(
-			'INVALID_INPUT',
-			'Run maintenance/seed:run before maintenance/seedBankSync:run.'
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			message: 'Run maintenance/seed:run before maintenance/seedBankSync:run.'
+		});
 	}
 	return { checking, savings };
 }
@@ -237,7 +243,11 @@ async function nameWithoutKind(
 		)
 		.unique();
 	if (held?.state !== 'held' || held.kind !== undefined) {
-		throw publicError('INVALID_INPUT', `${account.externalId} was not held without a kind.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			message: `${account.externalId} was not held without a kind.`
+		});
 	}
 	await ctx.db.patch('connectionAccounts', held._id, { name: account.name, mask: account.mask });
 }
@@ -258,7 +268,12 @@ async function sync(
 		resume: false,
 		discover: page.discover
 	});
-	if (taken.kind !== 'taken') throw publicError('INVALID_INPUT', `The sync was ${taken.kind}.`);
+	if (taken.kind !== 'taken')
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			message: `The sync was ${taken.kind}.`
+		});
 	if (page.recordAccounts !== undefined) {
 		await recordBankAccounts(ctx, {
 			connectionId,
@@ -278,7 +293,12 @@ async function sync(
 		release: true,
 		attentionNotices: taken.attentionNotices
 	});
-	if (applied.kind !== 'applied') throw publicError('INVALID_INPUT', 'The sync went stale.');
+	if (applied.kind !== 'applied')
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			message: 'The sync went stale.'
+		});
 	return taken.lease;
 }
 

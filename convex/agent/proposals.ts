@@ -160,7 +160,12 @@ async function createNamed(
 	for (const { name, group } of newCategories) {
 		const groupId = 'groupId' in group ? group.groupId : groupIdOf(group.newGroup);
 		if (groupId === undefined) {
-			throw publicError('INVALID_INPUT', `${name} names a new Group the proposal does not list.`);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'not_found',
+				field: 'categoryGroup',
+				message: `${name} names a new Group the proposal does not list.`
+			});
 		}
 		categories.push({ id: await order.createCategory(groupId, name), name });
 	}
@@ -177,7 +182,12 @@ function targetOf({ to, ...change }: ResolvedChange, created: Created<'categorie
 	const name = to.newCategory.toLowerCase();
 	const category = created.find((candidate) => candidate.name.toLowerCase() === name);
 	if (category === undefined) {
-		throw publicError('INVALID_INPUT', `${name} is a new Category the proposal does not list.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_found',
+			field: 'category',
+			message: `${name} is a new Category the proposal does not list.`
+		});
 	}
 	return { ...change, toCategoryId: category.id };
 }

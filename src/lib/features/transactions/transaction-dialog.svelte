@@ -519,7 +519,7 @@
 			{#if transfer.kind === 'failed'}
 				<div class="flex items-center justify-between gap-2">
 					<p role="alert" class="text-sm text-destructive">
-						{editor.transferError ?? "Couldn't check for matching imports."}
+						{editor.transferError}
 					</p>
 					<Button type="button" variant="outline" onclick={() => editor.retryTransfer()}>
 						Retry

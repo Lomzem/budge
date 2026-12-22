@@ -1,8 +1,7 @@
 import { Layer } from 'effect';
 
-import type { PublicError } from '../../src/lib/shared/domain/errors';
 import { type ActionCtx, env } from '../_generated/server';
-import { publicError } from '../shared/errors';
+import { publicError, type Refusal } from '../shared/errors';
 import { PlaidClient } from './plaidClient';
 import { type SyncError, SyncStore } from './sync';
 import { failureOf } from './syncFailure';
@@ -28,12 +27,12 @@ function plaidEnvironment() {
 
 export const syncUnavailable = {
 	code: 'BANK_SYNC_UNAVAILABLE',
+	reason: 'plaid_unconfigured',
 	message: "Bank sync isn't set up on this server."
-} as const satisfies PublicError;
+} as const satisfies Refusal;
 
 export function requireBankSync() {
-	if (!bankSyncService().available)
-		throw publicError(syncUnavailable.code, syncUnavailable.message);
+	if (!bankSyncService().available) throw publicError(syncUnavailable);
 }
 
 export const livePlaid = Layer.suspend(() =>
@@ -50,11 +49,16 @@ export function liveLayer(ctx: ActionCtx) {
 
 export const needsLogin = {
 	code: 'BANK_CONNECTION_NEEDS_LOGIN',
+	reason: 'plaid_reconnect_required',
 	message: 'Reconnect this bank first.'
-} as const satisfies PublicError;
+} as const satisfies Refusal;
 
-export function toPublicError(error: SyncError): PublicError {
+export function toRefusal(error: SyncError): Refusal {
 	if (failureOf(error).status === 'needsAttention') return needsLogin;
 	if (!bankSyncService().available) return syncUnavailable;
-	return { code: 'BANK_UNAVAILABLE', message: "Couldn't reach the bank; try again later." };
+	return {
+		code: 'BANK_UNAVAILABLE',
+		reason: 'bank_unavailable',
+		message: "Couldn't reach the bank; try again later."
+	};
 }

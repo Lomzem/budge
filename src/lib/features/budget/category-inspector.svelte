@@ -23,6 +23,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { formatCents, parseCents } from '$lib/shared/domain/money';
 	import type { FocusDestination } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import ActivityLink from './activity-link.svelte';
 	import AssignNeededButton from './assign-needed-button.svelte';
@@ -194,7 +195,7 @@
 		const moved = await attempt(() => budget.moveMoney(from.id, to.id, sentCents));
 		moving = false;
 		if (!moved.ok) {
-			moveError = moved.error?.message ?? "Budge couldn't move the money. Try again.";
+			moveError = errorLabel(moved.error, 'Move');
 			return;
 		}
 		if (amount === sentAmount) {
@@ -245,7 +246,7 @@
 		const covered = await attempt(() => budget.cover(openedForId));
 		covering = false;
 		if (!covered.ok) {
-			coverError = covered.error?.message ?? "Budge couldn't cover the Category. Try again.";
+			coverError = errorLabel(covered.error, 'Cover');
 			return;
 		}
 		done = `Covered ${formatCents(covered.value)} for ${name} from Ready to Assign.`;

@@ -2,7 +2,6 @@ import { type Infer, v } from 'convex/values';
 import { Effect } from 'effect';
 
 import { isSyncOverdue, renewalDue } from '../../src/lib/features/bank/domain/freshness';
-import type { PublicError } from '../../src/lib/shared/domain/errors';
 import { api, internal } from '../_generated/api';
 import type { Id } from '../_generated/dataModel';
 import {
@@ -23,9 +22,9 @@ import {
 	startingBalanceSource
 } from '../accounts/model';
 import { readCutoverDate, requireCutoverDate } from '../cutover/model';
-import { publicError, runEffect } from '../shared/errors';
+import { publicError, type Refusal, runEffect } from '../shared/errors';
 import { requireOwner } from '../shared/owner';
-import { accountKind } from '../shared/validators';
+import { accountKind, bankLastError } from '../shared/validators';
 import { dropHeldBankRow } from '../transactions/ledger';
 import {
 	applySyncPage,
@@ -60,7 +59,7 @@ import {
 	plaidWebhookUrl,
 	requireBankSync,
 	syncUnavailable,
-	toPublicError
+	toRefusal
 } from './service';
 import {
 	applyArgs,
@@ -98,7 +97,7 @@ export const list = query({
 			lastSyncedAt: v.union(v.number(), v.null()),
 			overdue: v.boolean(),
 			consentEndsAt: v.union(v.number(), v.null()),
-			lastError: v.union(v.object({ at: v.number(), message: v.string() }), v.null()),
+			lastError: v.union(bankLastError, v.null()),
 			bankLogin: v.boolean(),
 			feeds: v.array(
 				v.object({
@@ -279,11 +278,17 @@ export const reconnect = action({
 		await requireOwner(ctx);
 		const result = await runEffect(
 			reconnectLinkToken(connectionId).pipe(Effect.provide(liveLayer(ctx))),
-			toPublicError
+			toRefusal
 		);
-		if (result.kind === 'missing') throw publicError('NOT_FOUND');
+		if (result.kind === 'missing')
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'bankConnection' });
 		if (result.kind === 'noToken') {
-			throw publicError('INVALID_INPUT', 'This Bank Connection has no bank login to reconnect.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'bank_login_missing',
+				field: 'bankConnection',
+				message: 'This Bank Connection has no bank login to reconnect.'
+			});
 		}
 		return { linkToken: result.linkToken };
 	}
@@ -304,14 +309,16 @@ export const remove = action({
 
 const bankUnreachableOnRemove = {
 	code: 'BANK_UNAVAILABLE',
+	reason: 'bank_unavailable',
 	message: "Couldn't reach the bank to remove this connection; try again later."
-} as const satisfies PublicError;
+} as const satisfies Refusal;
 
 const bankSyncNeededToRemove = {
 	code: 'BANK_SYNC_UNAVAILABLE',
+	reason: 'plaid_unconfigured',
 	message:
 		"Bank sync isn't set up on this server, so Budge can't sign out of this bank yet. Set it up, then remove the connection."
-} as const satisfies PublicError;
+} as const satisfies Refusal;
 
 export const forget = internalMutation({
 	args: { connectionId: v.id('bankConnections'), cursor: v.union(v.string(), v.null()) },
@@ -360,16 +367,17 @@ async function ownerSync(
 	if (!bankSyncService().available) {
 		const paused = await ctx.runQuery(internal.bank.functions.needsReconnect, { connectionId });
 		const refusal = paused ? needsLogin : syncUnavailable;
-		throw publicError(refusal.code, refusal.message);
+		throw publicError(refusal);
 	}
 	const outcome = await runEffect(
 		syncConnection(connectionId, { refresh, resume, discover }).pipe(
 			Effect.provide(liveLayer(ctx))
 		),
-		toPublicError
+		toRefusal
 	);
-	if (outcome.kind === 'missing') throw publicError('NOT_FOUND');
-	if (outcome.kind === 'paused') throw publicError(needsLogin.code, needsLogin.message);
+	if (outcome.kind === 'missing')
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'bankConnection' });
+	if (outcome.kind === 'paused') throw publicError(needsLogin);
 	return outcome;
 }
 
@@ -392,9 +400,21 @@ export const connect = action({
 		await requireOwner(ctx);
 		requireBankSync();
 		const { cutoverDate } = await ctx.runQuery(api.cutover.functions.get, {});
-		if (cutoverDate === null) throw publicError('INVALID_INPUT', 'Set the cutover date first.');
+		if (cutoverDate === null)
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'required',
+				field: 'cutoverDate',
+				message: 'Set the cutover date first.'
+			});
 		if (await ctx.runQuery(internal.bank.functions.atLimit, {}))
-			throw publicError('INVALID_INPUT', CONNECTION_LIMIT_REACHED);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'limit_exceeded',
+				field: 'bankConnections',
+				meta: { limit: MAX_BANK_CONNECTIONS },
+				message: CONNECTION_LIMIT_REACHED
+			});
 		const linkToken = await runEffect(
 			PlaidClient.use((plaid) =>
 				plaid.linkTokenCreate({
@@ -403,7 +423,7 @@ export const connect = action({
 					clientUserId: OWNER_CLIENT_USER_ID
 				})
 			).pipe(Effect.provide(livePlaid)),
-			toPublicError
+			toRefusal
 		);
 		return { linkToken };
 	}
@@ -426,7 +446,7 @@ export const finishConnect = action({
 				publicToken,
 				webhook: plaidWebhookUrl()
 			}).pipe(Effect.provide(liveLayer(ctx))),
-			toPublicError
+			toRefusal
 		);
 		await ctx.scheduler.runAfter(0, internal.bank.functions.sync, { connectionId });
 		return connectionId;
@@ -448,7 +468,7 @@ export const setup = internalAction({
 				accessToken,
 				webhook: plaidWebhookUrl()
 			}).pipe(Effect.provide(liveLayer(ctx))),
-			toPublicError
+			toRefusal
 		);
 		await ctx.scheduler.runAfter(0, internal.bank.functions.sync, {
 			connectionId: setUp.connectionId
@@ -539,7 +559,7 @@ export const renewLease = internalMutation({
 export const fail = internalMutation({
 	args: failArgs,
 	returns: v.null(),
-	handler: async (ctx, { connectionId, lease, attempt, resumeFrom, message, status }) => {
+	handler: async (ctx, { connectionId, lease, attempt, resumeFrom, reason, message, status }) => {
 		const connection = await ctx.db.get('bankConnections', connectionId);
 		if (connection?.syncLeaseUntil !== lease) return null;
 		const delay = status === 'shortLived' ? RETRY_DELAYS_MS[attempt] : undefined;
@@ -554,7 +574,7 @@ export const fail = internalMutation({
 		}
 		await ctx.db.patch('bankConnections', connectionId, {
 			syncLeaseUntil: undefined,
-			lastError: { at: Date.now(), message },
+			lastError: { at: Date.now(), message, ...(reason === undefined ? {} : { reason }) },
 			...(status === 'needsAttention'
 				? { status, attentionNotices: (connection.attentionNotices ?? 0) + 1 }
 				: {})
@@ -619,7 +639,8 @@ export const mapHeldAccount = mutation({
 	handler: async (ctx, { connectionAccountId, accountId }) => {
 		await requireOwner(ctx);
 		const held = await requireHeld(ctx, connectionAccountId);
-		if ((await ctx.db.get('accounts', accountId)) === null) throw publicError('NOT_FOUND');
+		if ((await ctx.db.get('accounts', accountId)) === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 		await mapTo(ctx, held, accountId);
 		return null;
 	}
@@ -659,9 +680,15 @@ export const stopSyncing = mutation({
 	handler: async (ctx, { connectionAccountId }) => {
 		await requireOwner(ctx);
 		const mapped = await ctx.db.get('connectionAccounts', connectionAccountId);
-		if (mapped === null) throw publicError('NOT_FOUND');
+		if (mapped === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'bankAccount' });
 		if (mapped.state !== 'mapped') {
-			throw publicError('INVALID_INPUT', "This bank Account doesn't feed a Budge Account.");
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'bankAccount',
+				message: "This bank Account doesn't feed a Budge Account."
+			});
 		}
 		await setAside(ctx, mapped, 'ignored');
 		return null;
@@ -674,9 +701,15 @@ export const restoreIgnoredAccount = mutation({
 	handler: async (ctx, { connectionAccountId }) => {
 		await requireOwner(ctx);
 		const ignored = await ctx.db.get('connectionAccounts', connectionAccountId);
-		if (ignored === null) throw publicError('NOT_FOUND');
+		if (ignored === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'bankAccount' });
 		if (ignored.state !== 'ignored') {
-			throw publicError('INVALID_INPUT', "This bank Account isn't ignored.");
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'bankAccount',
+				message: "This bank Account isn't ignored."
+			});
 		}
 		await setAside(ctx, ignored, 'held');
 		return null;
@@ -721,7 +754,7 @@ export const suggestStartingBalance = action({
 			now: Date.now()
 		});
 		if (unfinished) return { kind: 'importing' as const };
-		return await runEffect(suggest(accountId).pipe(Effect.provide(liveLayer(ctx))), toPublicError);
+		return await runEffect(suggest(accountId).pipe(Effect.provide(liveLayer(ctx))), toRefusal);
 	}
 });
 
@@ -734,7 +767,8 @@ export const startingBalanceEvidence = query({
 	}),
 	handler: async (ctx, { accountId }) => {
 		await requireOwner(ctx);
-		if ((await ctx.db.get('accounts', accountId)) === null) throw publicError('NOT_FOUND');
+		if ((await ctx.db.get('accounts', accountId)) === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 		const since = await requireCutoverDate(ctx);
 		const source = await startingBalanceSource(ctx, accountId);
 		return {
@@ -767,7 +801,7 @@ export const discover = internalAction({
 			syncConnection(connectionId, { refresh: false, discover: true }).pipe(
 				Effect.provide(liveLayer(ctx))
 			),
-			toPublicError
+			toRefusal
 		);
 		return null;
 	}

@@ -16,7 +16,7 @@
 	import { formatCents } from '$lib/shared/domain/money';
 	import { mainRegion } from '$lib/shared/focusReturn';
 	import { readBankFile } from './readBankFile';
-	import { readPublicError } from '$lib/shared/domain/errors';
+	import { errorLabel, thrownErrorLabel } from '$lib/shared/errorLabel';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import { getShellQueries } from '$lib/features/shell';
 
@@ -93,7 +93,7 @@
 		error = '';
 		if (chosen === undefined || cutoverDate === null) return;
 		const opened = await dialog.run('read', () => readBankFile(chosen, cutoverDate));
-		if (!opened.ok) error = "Budge couldn't read this file.";
+		if (!opened.ok) error = 'File read failed';
 		else if (opened.value.ok) file = opened.value.file;
 		else error = opened.value.message;
 	}
@@ -120,7 +120,7 @@
 		if (committed.ok) {
 			receipt = committed.value;
 			shown = false;
-		} else error = committed.error?.message ?? "Budge couldn't save the import. Try again.";
+		} else error = errorLabel(committed.error, 'Import');
 	}
 
 	const submitLabel = $derived.by(() => {
@@ -219,7 +219,7 @@
 						<p role="status">{summary}</p>
 					{:else if preview.error}
 						<p role="alert" class="text-destructive">
-							{readPublicError(preview.error)?.message ?? "Budge couldn't check these rows."}
+							{thrownErrorLabel(preview.error, 'Preview')}
 						</p>
 					{:else}
 						<p role="status" class="text-muted-foreground">Checking for Matches…</p>

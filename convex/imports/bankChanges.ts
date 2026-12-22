@@ -114,10 +114,16 @@ export async function resolveBankChange(
 	keep: 'bank' | 'mine'
 ) {
 	const bankRow = await ctx.db.get('imports', importId);
-	if (bankRow === null) throw publicError('NOT_FOUND');
+	if (bankRow === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'bankRow' });
 	const transaction = await linkedTransaction(ctx, bankRow);
 	if (transaction === null || (bankRow.state !== 'changed' && bankRow.state !== 'removed')) {
-		throw publicError('INVALID_INPUT', 'The bank has no change here to resolve.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_found',
+			field: 'bankChange',
+			message: 'The bank has no change here to resolve.'
+		});
 	}
 	if (bankRow.state === 'removed') {
 		if (keep === 'bank') {
@@ -140,10 +146,12 @@ async function takeBankValues(
 ) {
 	const lines = transaction.split === true ? await splitLinesOf(ctx, transaction._id) : [];
 	if (lines.length > 0 && bankRow.amount !== transaction.amount) {
-		throw publicError(
-			'INVALID_INPUT',
-			"This split's lines add up to your amount. Edit the split to the bank's amount, then keep your version."
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'split_mismatch',
+			message:
+				"This split's lines add up to your amount. Edit the split to the bank's amount, then keep your version."
+		});
 	}
 	const counterpart =
 		transaction.transferTransactionId === undefined
@@ -178,10 +186,12 @@ async function requireNoOtherBacking(ctx: MutationCtx, transaction: Doc<'transac
 		sides.push(transaction.transferTransactionId);
 	for (const side of sides) {
 		if (await hasBankRow(ctx, side)) {
-			throw publicError(
-				'INVALID_INPUT',
-				'Another bank row still shows this Transaction, so keep your version instead.'
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'bank_row_present',
+				field: 'bankRow',
+				message: 'Another bank row still shows this Transaction, so keep your version instead.'
+			});
 		}
 	}
 }

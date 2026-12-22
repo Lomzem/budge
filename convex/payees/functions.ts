@@ -46,12 +46,25 @@ export const rename = mutation({
 	handler: async (ctx, { payeeId, name }) => {
 		await requireOwner(ctx);
 		const payee = await ctx.db.get('payees', payeeId);
-		if (payee === null) throw publicError('NOT_FOUND');
+		if (payee === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'payee' });
 		const trimmed = name.trim();
-		if (trimmed === '') throw publicError('INVALID_INPUT', 'A Payee needs a name.');
+		if (trimmed === '')
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'required',
+				field: 'name',
+				message: 'A Payee needs a name.'
+			});
 		if (trimmed === payee.name) return null;
 		if ((await findPayeeNamed(ctx, trimmed)) !== null) {
-			throw publicError('INVALID_INPUT', 'Another Payee already has this name.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'duplicate_name',
+				field: 'payee',
+				meta: { name: trimmed },
+				message: 'Another Payee already has this name.'
+			});
 		}
 		await ctx.db.patch('payees', payeeId, { name: trimmed });
 		await refreshPayeeSearchText(ctx, payeeId, null);

@@ -1,3 +1,4 @@
+import type { BankErrorReason } from '../../src/lib/shared/domain/errors';
 import type { PlaidError } from './plaidClient';
 import type { TokenCipherError } from './tokenCipher';
 
@@ -5,6 +6,7 @@ export type FailureStatus = 'needsAttention' | 'shortLived' | 'failed';
 
 export interface SyncFailure {
 	status: FailureStatus;
+	reason: BankErrorReason;
 	message: string;
 }
 
@@ -25,12 +27,20 @@ const SHORT_LIVED = new Set([
 
 export function failureOfPlaidCode(code: string, httpStatus = 400): SyncFailure {
 	if (NEEDS_ATTENTION.has(code)) {
-		return { status: 'needsAttention', message: `The bank needs you to reconnect (${code}).` };
+		return {
+			status: 'needsAttention',
+			reason: 'plaid_reconnect_required',
+			message: `The bank needs you to reconnect (${code}).`
+		};
 	}
 	if (SHORT_LIVED.has(code) || httpStatus >= 500 || httpStatus === 429) {
-		return { status: 'shortLived', message: `The bank is unavailable for now (${code}).` };
+		return {
+			status: 'shortLived',
+			reason: 'bank_unavailable',
+			message: `The bank is unavailable for now (${code}).`
+		};
 	}
-	return { status: 'failed', message: `Plaid refused the sync (${code}).` };
+	return { status: 'failed', reason: 'sync_failed', message: `Plaid refused the sync (${code}).` };
 }
 
 export function failureOf(error: PlaidError | TokenCipherError): SyncFailure {
@@ -38,12 +48,24 @@ export function failureOf(error: PlaidError | TokenCipherError): SyncFailure {
 		case 'PlaidApi':
 			return failureOfPlaidCode(error.error_code, error.status);
 		case 'PlaidTransport':
-			return { status: 'shortLived', message: "Couldn't reach Plaid." };
+			return { status: 'shortLived', reason: 'bank_unavailable', message: "Couldn't reach Plaid." };
 		case 'PlaidTimeout':
-			return { status: 'shortLived', message: "Plaid didn't answer in time." };
+			return {
+				status: 'shortLived',
+				reason: 'bank_unavailable',
+				message: "Plaid didn't answer in time."
+			};
 		case 'PlaidDecode':
-			return { status: 'failed', message: "Plaid sent a response Budge couldn't read." };
+			return {
+				status: 'failed',
+				reason: 'sync_failed',
+				message: "Plaid sent a response Budge couldn't read."
+			};
 		case 'TokenCipherError':
-			return { status: 'failed', message: "Budge couldn't open the stored bank login." };
+			return {
+				status: 'failed',
+				reason: 'bank_login_unreadable',
+				message: "Budge couldn't open the stored bank login."
+			};
 	}
 }

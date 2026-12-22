@@ -44,20 +44,45 @@ export type StoredTarget = Infer<typeof targetValidator>;
 
 export function requireTarget(target: StoredTarget): StoredTarget {
 	const amount = requireCents(target.amount);
-	if (amount <= 0) throw publicError('INVALID_INPUT', 'Enter an amount above zero.');
+	if (amount <= 0)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_amount',
+			field: 'amount',
+			meta: { aboveCents: 0 },
+			message: 'Enter an amount above zero.'
+		});
 	if (target.kind === 'monthly') {
 		const { dueDay } = target;
 		if (dueDay !== undefined && !(Number.isInteger(dueDay) && dueDay >= 1 && dueDay <= 31)) {
-			throw publicError('INVALID_INPUT', 'Pick a due day from 1 to 31.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'out_of_range',
+				field: 'dueDay',
+				meta: { min: 1, max: 31 },
+				message: 'Pick a due day from 1 to 31.'
+			});
 		}
 		return dueDay === undefined
 			? { kind: 'monthly', amount, mode: target.mode }
 			: { kind: 'monthly', amount, mode: target.mode, dueDay };
 	}
-	if (!isIsoDate(target.firstDate)) throw publicError('INVALID_INPUT', 'Pick a date.');
+	if (!isIsoDate(target.firstDate))
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_date',
+			field: 'date',
+			message: 'Pick a date.'
+		});
 	const { everyMonths } = target;
 	if (everyMonths !== undefined && !isRepeatInterval(everyMonths)) {
-		throw publicError('INVALID_INPUT', `Repeat every 1 to ${String(MAX_REPEAT_MONTHS)} months.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'out_of_range',
+			field: 'repeatMonths',
+			meta: { min: 1, max: MAX_REPEAT_MONTHS },
+			message: `Repeat every 1 to ${String(MAX_REPEAT_MONTHS)} months.`
+		});
 	}
 	return everyMonths === undefined
 		? { kind: 'byDate', amount, firstDate: target.firstDate }
@@ -267,9 +292,22 @@ export async function readShortfall(ctx: QueryCtx, at: CategoryMonth) {
 }
 
 export async function requireBudgetMonth(ctx: QueryCtx, month: string) {
-	if (!isIsoMonth(month)) throw publicError('INVALID_INPUT', 'Pick a month.');
-	if (month < monthOf(await requireCutoverDate(ctx))) {
-		throw publicError('INVALID_INPUT', 'Budge starts in the cutover month.');
+	if (!isIsoMonth(month))
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_date',
+			field: 'month',
+			message: 'Pick a month.'
+		});
+	const firstMonth = monthOf(await requireCutoverDate(ctx));
+	if (month < firstMonth) {
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'date_before_cutover',
+			field: 'month',
+			meta: { min: firstMonth },
+			message: 'Budge starts in the cutover month.'
+		});
 	}
 }
 
@@ -278,9 +316,15 @@ export async function requireAssignable(
 	categoryId: Id<'categories'>
 ): Promise<Doc<'categories'>> {
 	const category = await ctx.db.get('categories', categoryId);
-	if (category === null) throw publicError('NOT_FOUND');
+	if (category === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'category' });
 	if (category.kind === 'readyToAssign') {
-		throw publicError('INVALID_INPUT', 'Ready to Assign takes no Assigned amount.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'system_managed',
+			field: 'category',
+			message: 'Ready to Assign takes no Assigned amount.'
+		});
 	}
 	return category;
 }
@@ -373,9 +417,20 @@ interface FundingPlan {
 
 function assignableAt(inputs: BudgetInputs, text: string, where: string): CategoryId {
 	const category = inputs.categories.find((c) => c.id === text);
-	if (category === undefined) throw publicError('INVALID_INPUT', `${where} names no Category.`);
+	if (category === undefined)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_found',
+			field: 'category',
+			message: `${where} names no Category.`
+		});
 	if (category.kind === 'readyToAssign') {
-		throw publicError('INVALID_INPUT', `${where} names Ready to Assign, which takes no Assigned.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'system_managed',
+			field: 'category',
+			message: `${where} names Ready to Assign, which takes no Assigned.`
+		});
 	}
 	return category.id;
 }
@@ -545,10 +600,13 @@ export function planFunding(
 		for (const categoryId of namedCategories([result])) {
 			if (Math.abs(assigned.get(categoryId) ?? 0) <= MAX_CENTS) continue;
 			const name = inputs.categories.find((c) => c.id === categoryId)?.name ?? categoryId;
-			throw publicError(
-				'INVALID_INPUT',
-				`${where} would take ${name}'s Assigned past $10 billion. Nothing changed.`
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'invalid_amount',
+				field: 'assigned',
+				meta: { atMostCents: MAX_CENTS },
+				message: `${where} would take ${name}'s Assigned past $10 billion. Nothing changed.`
+			});
 		}
 	};
 
@@ -568,7 +626,11 @@ export function planFunding(
 		...availableRefusals(inputs, changedAssigned, initial)
 	];
 	if (refusals.length > 0) {
-		throw publicError('INVALID_INPUT', `${refusals.join(' ')} Nothing changed.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'insufficient_funds',
+			message: `${refusals.join(' ')} Nothing changed.`
+		});
 	}
 	return {
 		changedAssigned,

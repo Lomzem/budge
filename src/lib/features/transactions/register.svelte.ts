@@ -10,6 +10,7 @@ import { attempt } from '$lib/shared/attempt';
 import type { Choices } from '$lib/shared/choices';
 import { DialogSession } from '$lib/shared/dialogSession.svelte';
 import { mainRegion, type FocusReturn } from '$lib/shared/focusReturn';
+import { errorLabel } from '$lib/shared/errorLabel';
 
 import { categoryChoices, labelOf, rememberCopy, transferChoices } from './categoryChoices';
 import { BANK_CHANGE_LIMIT } from './domain/bankChanges';
@@ -608,7 +609,7 @@ export class RegisterController {
 		this.#picked.delete(row._id);
 		if (!operation.inView()) return;
 		if (!saved.ok) {
-			this.#problem = saved.error?.message ?? "Budge couldn't change the Category. Try again.";
+			this.#problem = errorLabel(saved.error, 'Category change');
 			return;
 		}
 		const payee = payeeOf(row);
@@ -634,7 +635,7 @@ export class RegisterController {
 		this.#clearing.delete(row._id);
 		if (!operation.inView()) return;
 		if (changed.ok) this.#receipt(`${cleared ? 'Cleared' : 'Uncleared'} ${payeeOf(row)}`);
-		else this.#problem = changed.error?.message ?? "Budge couldn't change Cleared. Try again.";
+		else this.#problem = errorLabel(changed.error, 'Cleared change');
 	}
 
 	async approve(row: Row) {
@@ -731,8 +732,7 @@ export class RegisterController {
 		this.#bulkCategorization = null;
 		this.bulkPick = NOTHING_PICKED;
 		if (!saved.ok) {
-			if (operation.inView())
-				this.#problem = saved.error?.message ?? "Budge couldn't change the Categories. Try again.";
+			if (operation.inView()) this.#problem = errorLabel(saved.error, 'Category change');
 			return;
 		}
 		operation.retireOverlapping(saved.value.changes.map((change) => change.transactionId));
@@ -800,8 +800,7 @@ export class RegisterController {
 		const resolved = await attempt(() => this.#resolveBankChange({ importId, keep }));
 		this.#resolving = false;
 		if (!resolved.ok) {
-			this.#problem =
-				resolved.error?.message ?? "Budge couldn't resolve the bank's change. Try again.";
+			this.#problem = errorLabel(resolved.error, 'Bank change');
 			return undefined;
 		}
 		retire([row._id]);

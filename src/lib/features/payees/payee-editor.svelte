@@ -10,6 +10,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	interface Payee {
 		readonly _id: Id<'payees'>;
@@ -91,7 +92,7 @@
 		const nextName = proposed.trim();
 		const result = await dialog.run('save', () => rename({ payeeId, name: nextName }));
 		if (!result.ok) {
-			error = result.error?.message ?? "Couldn't rename the Payee. Try again.";
+			error = errorLabel(result.error, 'Rename');
 			return;
 		}
 		onrename(payeeId, nextName);

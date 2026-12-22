@@ -17,6 +17,7 @@ describe('a failed sync maps to a provider-neutral status', () => {
 	])('%s needs the owner', (_, error) => {
 		expect(failureOf(error)).toEqual({
 			status: 'needsAttention',
+			reason: 'plaid_reconnect_required',
 			message: `The bank needs you to reconnect (${error.error_code}).`
 		});
 	});
@@ -46,18 +47,29 @@ describe('a failed sync maps to a provider-neutral status', () => {
 			'The bank is unavailable for now (PRODUCT_NOT_READY).'
 		]
 	])('%s is short-lived', (_, error, message) => {
-		expect(failureOf(error)).toEqual({ status: 'shortLived', message });
+		expect(failureOf(error)).toEqual({ status: 'shortLived', reason: 'bank_unavailable', message });
 	});
 
 	it.each([
-		['another refusal', refused('INVALID_FIELD'), 'Plaid refused the sync (INVALID_FIELD).'],
-		['an unreadable answer', new PlaidDecode(), "Plaid sent a response Budge couldn't read."],
+		[
+			'another refusal',
+			refused('INVALID_FIELD'),
+			'sync_failed',
+			'Plaid refused the sync (INVALID_FIELD).'
+		],
+		[
+			'an unreadable answer',
+			new PlaidDecode(),
+			'sync_failed',
+			"Plaid sent a response Budge couldn't read."
+		],
 		[
 			'a sealed token Budge cannot open',
 			new TokenCipherError(),
+			'bank_login_unreadable',
 			"Budge couldn't open the stored bank login."
 		]
-	])('%s is a plain failure', (_, error, message) => {
-		expect(failureOf(error)).toEqual({ status: 'failed', message });
+	])('%s is a plain failure', (_, error, reason, message) => {
+		expect(failureOf(error)).toEqual({ status: 'failed', reason, message });
 	});
 });

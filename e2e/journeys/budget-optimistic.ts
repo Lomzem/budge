@@ -321,8 +321,8 @@ export const optimisticBudget = {
 				await totals(145000);
 				await expect(button).toBeVisible();
 				await expect(error).toBeVisible();
-				await expect(error).toContainText(/couldn't assign/i);
-				await expect(button).toHaveAccessibleDescription(/couldn't assign/i);
+				await expect(error).toContainText('Assign failed');
+				await expect(button).toHaveAccessibleDescription('Assign failed');
 				await expect(button).toBeFocused();
 			});
 			await step('Retry with Enter and reload with exactly $25 more assigned', async () => {

@@ -16,7 +16,7 @@ import {
 } from './totals';
 import { payeeNamed, rememberCategory, rememberRename } from '../payees/model';
 import { requireCutoverDate } from '../cutover/model';
-import { publicError } from '../shared/errors';
+import { publicError, type Refusal } from '../shared/errors';
 
 type TransactionFields = Omit<Doc<'transactions'>, '_id' | '_creationTime' | 'approved'> & {
 	approved: boolean;
@@ -51,10 +51,18 @@ export async function transactionFields(
 	ctx: MutationCtx,
 	input: Omit<TransactionInput, 'transferAccountId' | 'transferTransactionId' | 'splits'>
 ): Promise<Omit<TransactionFields, 'cleared' | 'approved'>> {
-	if ((await ctx.db.get('accounts', input.accountId)) === null) throw publicError('NOT_FOUND');
+	if ((await ctx.db.get('accounts', input.accountId)) === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 	requireIsoDate(input.date);
-	if (input.date < (await requireCutoverDate(ctx))) {
-		throw publicError('INVALID_INPUT', 'Budge starts on the cutover date; pick a later date.');
+	const cutoverDate = await requireCutoverDate(ctx);
+	if (input.date < cutoverDate) {
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'date_before_cutover',
+			field: 'date',
+			meta: { min: cutoverDate },
+			message: 'Budge starts on the cutover date; pick a later date.'
+		});
 	}
 	if (input.categoryId !== undefined) {
 		await requireCategoryFor(ctx, input.categoryId, input.accountId);
@@ -77,9 +85,15 @@ async function requireCategoryFor(
 	accountId: Id<'accounts'>
 ) {
 	const category = await ctx.db.get('categories', categoryId);
-	if (category === null) throw publicError('NOT_FOUND');
+	if (category === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'category' });
 	if (category.kind === 'creditCardPayment' && category.accountId !== accountId) {
-		throw publicError('INVALID_INPUT', "A Payment Category takes only its card's starting debt.");
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_allowed',
+			field: 'category',
+			message: "A Payment Category takes only its card's starting debt."
+		});
 	}
 }
 
@@ -89,10 +103,21 @@ async function splitLines(
 ): Promise<SplitLine[]> {
 	if (input.splits === undefined || input.splits.length === 0) return [];
 	if (input.categoryId !== undefined) {
-		throw publicError('INVALID_INPUT', 'A split Transaction takes its Categories on its lines.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_allowed',
+			field: 'category',
+			message: 'A split Transaction takes its Categories on its lines.'
+		});
 	}
 	if (input.splits.length < 2 || input.splits.length > SPLIT_LINE_LIMIT) {
-		throw publicError('INVALID_INPUT', `A split takes 2 to ${String(SPLIT_LINE_LIMIT)} lines.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'out_of_range',
+			field: 'splitLines',
+			meta: { min: 2, max: SPLIT_LINE_LIMIT },
+			message: `A split takes 2 to ${String(SPLIT_LINE_LIMIT)} lines.`
+		});
 	}
 	const lines: SplitLine[] = [];
 	let sum = 0;
@@ -104,7 +129,11 @@ async function splitLines(
 		lines.push({ categoryId: split.categoryId, amount, ...(memo === '' ? {} : { memo }) });
 	}
 	if (sum !== requireCents(input.amount)) {
-		throw publicError('INVALID_INPUT', "The split lines must add up to the Transaction's amount.");
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'split_mismatch',
+			message: "The split lines must add up to the Transaction's amount."
+		});
 	}
 	return lines;
 }
@@ -115,12 +144,14 @@ export function requireUnlocked(
 	otherSide = false
 ) {
 	if (transaction.cleared === 'reconciled') {
-		throw publicError(
-			'INVALID_INPUT',
-			otherSide
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'reconciled_locked',
+			field: otherSide ? 'otherSide' : 'transaction',
+			message: otherSide
 				? `The other side of this Transfer is Reconciled. Unlock it in its Account ${action}.`
 				: `This Transaction is Reconciled. Unlock it ${action}.`
-		);
+		});
 	}
 }
 
@@ -163,26 +194,36 @@ function requireStartingBalanceEditable(
 	input: Pick<TransactionInput, 'accountId' | 'payee' | 'splits' | 'transferAccountId'>
 ) {
 	const payee = input.payee.trim();
-	const refusals: readonly (readonly [boolean, string])[] = [
+	const refusals: readonly (readonly [boolean, NonNullable<Refusal['field']>, string])[] = [
 		[
 			input.accountId !== existing.accountId,
+			'account',
 			"A starting balance stays in its Account. Set the other Account's starting balance instead."
 		],
 		[
 			(input.splits ?? []).length > 0,
+			'category',
 			'A starting balance takes one Category. Record the rest as its own Transaction.'
 		],
 		[
 			input.transferAccountId !== undefined,
+			'transferAccount',
 			'A starting balance cannot be a Transfer. Record the Transfer as its own Transaction.'
 		],
 		[
 			payee !== '' && payee !== STARTING_BALANCE_LABEL,
+			'payee',
 			'A starting balance has no Payee. Record a Transaction with that Payee instead.'
 		]
 	];
 	const refused = refusals.find(([applies]) => applies);
-	if (refused !== undefined) throw publicError('INVALID_INPUT', refused[1]);
+	if (refused !== undefined)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'starting_balance_locked',
+			field: refused[1],
+			message: refused[2]
+		});
 }
 
 function editableInput(
@@ -229,10 +270,12 @@ async function matchesTransfer(
 }
 
 function transferChanged(): never {
-	throw publicError(
-		'INVALID_INPUT',
-		'The Transfer changed. Close and reopen this Transaction to review it before saving.'
-	);
+	throw publicError({
+		code: 'INVALID_INPUT',
+		reason: 'conflict',
+		field: 'transfer',
+		message: 'The Transfer changed. Close and reopen this Transaction to review it before saving.'
+	});
 }
 
 export async function reviewedCounterpart(
@@ -301,7 +344,12 @@ export async function saveTransaction(
 	await rememberPayee(ctx, existing, fields, rememberCategory);
 	if (transferAccountId === undefined) {
 		if (transferTransactionId !== undefined || expectedCandidateRevision !== undefined) {
-			throw publicError('INVALID_INPUT', 'Pick the Account to transfer with.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'required',
+				field: 'transferAccount',
+				message: 'Pick the Account to transfer with.'
+			});
 		}
 		if (counterpart !== null) await deleteOtherSide(ctx, counterpart);
 		if (existing === null) return await insertWithLines(ctx, fields, lines);
@@ -343,7 +391,12 @@ export async function categorizeTransaction(
 	replaceTransfer?: Infer<typeof transferSnapshot>
 ) {
 	if (existing.split === true) {
-		throw publicError('INVALID_INPUT', 'A split Transaction takes its Categories on its lines.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_allowed',
+			field: 'category',
+			message: 'A split Transaction takes its Categories on its lines.'
+		});
 	}
 	const kept = await keptFields(ctx, existing);
 	await saveTransaction(
@@ -393,7 +446,12 @@ async function rememberPayee(
 	const { payeeId, categoryId } = fields;
 	if (rememberItsCategory) {
 		if (payeeId === undefined || categoryId === undefined) {
-			throw publicError('INVALID_INPUT', 'Only a Category given to a Payee can be remembered.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'required',
+				field: 'payee',
+				message: 'Only a Category given to a Payee can be remembered.'
+			});
 		}
 		await rememberCategory(ctx, payeeId, categoryId);
 	}
@@ -408,14 +466,28 @@ function transferAccountsProblem(
 	firstAccount: Pick<Doc<'accounts'>, '_id' | 'kind'>,
 	secondAccount: Pick<Doc<'accounts'>, '_id' | 'kind'>,
 	firstAmount: number
-): string | null {
-	if (secondAccount._id === firstAccount._id) return 'Pick another Account to transfer with.';
+): Pick<Refusal, 'reason' | 'field' | 'message'> | null {
+	if (secondAccount._id === firstAccount._id) {
+		return {
+			reason: 'same_account_transfer',
+			field: 'transferAccount',
+			message: 'Pick another Account to transfer with.'
+		};
+	}
 	if (firstAccount.kind !== 'cash' && secondAccount.kind !== 'cash') {
-		return 'A Transfer needs a Cash Account on one side.';
+		return {
+			reason: 'cash_account_required',
+			field: 'transferAccount',
+			message: 'A Transfer needs a Cash Account on one side.'
+		};
 	}
 	const cashSideAmount = firstAccount.kind === 'cash' ? firstAmount : -firstAmount;
 	if ((firstAccount.kind !== 'cash' || secondAccount.kind !== 'cash') && cashSideAmount > 0) {
-		return 'A card payment moves money from a Cash Account.';
+		return {
+			reason: 'card_payment_direction',
+			field: 'amount',
+			message: 'A card payment moves money from a Cash Account.'
+		};
 	}
 	return null;
 }
@@ -427,13 +499,20 @@ async function requireTransfer(
 	lines: SplitLine[]
 ) {
 	const otherAccount = await ctx.db.get('accounts', transferAccountId);
-	if (otherAccount === null) throw publicError('NOT_FOUND');
+	if (otherAccount === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 	const account = await ctx.db.get('accounts', fields.accountId);
-	if (account === null) throw publicError('NOT_FOUND');
+	if (account === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 	const problem = transferAccountsProblem(account, otherAccount, fields.amount);
-	if (problem !== null) throw publicError('INVALID_INPUT', problem);
+	if (problem !== null) throw publicError({ code: 'INVALID_INPUT', ...problem });
 	if (fields.categoryId !== undefined || fields.payeeId !== undefined || lines.length > 0) {
-		throw publicError('INVALID_INPUT', 'A Transfer has no Category or Payee.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_allowed',
+			field: 'category',
+			message: 'A Transfer has no Category or Payee.'
+		});
 	}
 }
 
@@ -452,23 +531,40 @@ async function otherSideOf(
 ): Promise<OtherSide> {
 	if (transferTransactionId === undefined || transferTransactionId === counterpart?._id) {
 		if (expectedCandidateRevision !== undefined) {
-			throw publicError('INVALID_INPUT', 'Choose the import to link.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'required',
+				field: 'import',
+				message: 'Choose the import to link.'
+			});
 		}
 		return { existing: counterpart, linking: false };
 	}
 	if (transferTransactionId === existing?._id) {
-		throw publicError('INVALID_INPUT', 'A Transfer cannot link a Transaction to itself.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_allowed',
+			field: 'import',
+			message: 'A Transfer cannot link a Transaction to itself.'
+		});
 	}
 	const candidates = await transferCandidatesOf(ctx, transferAccountId, date, amount);
 	const linked = candidates.find((candidate) => candidate._id === transferTransactionId);
 	if (linked === undefined) {
-		throw publicError(
-			'INVALID_INPUT',
-			'Link an imported Transaction with the opposite amount, within 10 days.'
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_found',
+			field: 'import',
+			message: 'Link an imported Transaction with the opposite amount, within 10 days.'
+		});
 	}
 	if (expectedCandidateRevision !== (await transactionRevisionOf(ctx, linked))) {
-		throw publicError('INVALID_INPUT', 'The import changed. Review it before saving again.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'conflict',
+			field: 'import',
+			message: 'The import changed. Review it before saving again.'
+		});
 	}
 	if (counterpart !== null) await deleteOtherSide(ctx, counterpart);
 	return { existing: linked, linking: true };
@@ -629,7 +725,8 @@ export async function linkImportedTransfer(
 	);
 	const linkedFirst = await ctx.db.get('transactions', first._id);
 	const linkedSecond = await ctx.db.get('transactions', second._id);
-	if (linkedFirst === null || linkedSecond === null) throw publicError('NOT_FOUND');
+	if (linkedFirst === null || linkedSecond === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'transaction' });
 	return {
 		firstRevision: await transactionRevisionOf(ctx, linkedFirst),
 		secondRevision: await transactionRevisionOf(ctx, linkedSecond)
@@ -707,7 +804,12 @@ async function writeTransfer(ctx: MutationCtx, first: Side, second: Side) {
 	for (const { existing } of [first, second]) {
 		if (existing === null) continue;
 		if (existing.transferTransactionId === undefined && !isPlainUnlinked(existing)) {
-			throw publicError('INVALID_INPUT', 'A split or starting balance cannot become a Transfer.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'not_allowed',
+				field: 'transfer',
+				message: 'A split or starting balance cannot become a Transfer.'
+			});
 		}
 		await takeOut(ctx, existing);
 	}
@@ -1083,7 +1185,12 @@ export async function removeTransactions(ctx: MutationCtx, history: readonly Who
 			transferTransactionId !== undefined && !removed.has(transferTransactionId)
 	);
 	if (oneSided) {
-		throw publicError('INVALID_INPUT', 'Both sides of a Transfer must be removed together.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'conflict',
+			field: 'transfer',
+			message: 'Both sides of a Transfer must be removed together.'
+		});
 	}
 	await countTransactions(
 		ctx,
@@ -1121,7 +1228,12 @@ export async function restoreTransactions(
 			transferTransactionId !== undefined && !restored.has(transferTransactionId)
 	);
 	if (oneSided) {
-		throw publicError('INVALID_INPUT', 'Both sides of a Transfer must be restored together.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'conflict',
+			field: 'transfer',
+			message: 'Both sides of a Transfer must be restored together.'
+		});
 	}
 	const newIdOf = new Map<Id<'transactions'>, Id<'transactions'>>();
 	for (const { transactionId, transaction } of history) {

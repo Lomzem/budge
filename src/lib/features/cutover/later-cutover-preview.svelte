@@ -12,6 +12,7 @@
 	import * as Table from '$lib/components/ui/table';
 	import { formatDate, formatMonth } from '$lib/shared/domain/date';
 	import { formatCents } from '$lib/shared/domain/money';
+	import { errorLabel, thrownErrorLabel } from '$lib/shared/errorLabel';
 
 	type Preview = FunctionReturnType<typeof api.cutover.functions.previewLaterCutover>;
 	type Folding = Extract<Preview, { kind: 'blocked' | 'ready' }>;
@@ -163,11 +164,13 @@
 </Dialog.Header>
 
 {#if preview.error}
-	<p role="alert" class="text-destructive">Budge couldn't work out the preview. Try again.</p>
+	<p role="alert" class="text-destructive">
+		{thrownErrorLabel(preview.error, 'Preview')}
+	</p>
 {:else if shown === undefined}
 	<p role="status" class="text-muted-foreground">Working it out…</p>
 {:else if shown.kind === 'unsupported'}
-	<p data-testid="preview-unsupported">{shown.message}</p>
+	<p data-testid="preview-unsupported">{errorLabel(shown.error, 'Preview')}</p>
 {:else if shown.kind === 'nothingBefore'}
 	<p>Balances and Transactions stay the same.</p>
 	{#if to > today}

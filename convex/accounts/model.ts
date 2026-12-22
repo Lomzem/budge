@@ -65,7 +65,8 @@ export async function saveStartingBalance(
 	startingBalance: number
 ) {
 	const account = await ctx.db.get('accounts', accountId);
-	if (account === null) throw publicError('NOT_FOUND');
+	if (account === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 	const amount = requireCents(startingBalance);
 	const cutoverDate = await requireCutoverDate(ctx);
 	const existing = await startingBalanceOf(ctx, accountId);

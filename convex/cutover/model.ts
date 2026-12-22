@@ -8,6 +8,12 @@ export async function readCutoverDate(ctx: QueryCtx): Promise<string | null> {
 
 export async function requireCutoverDate(ctx: QueryCtx): Promise<string> {
 	const cutoverDate = await readCutoverDate(ctx);
-	if (cutoverDate === null) throw publicError('INVALID_INPUT', 'Set the cutover date first.');
+	if (cutoverDate === null)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'cutoverDate',
+			message: 'Set the cutover date first.'
+		});
 	return cutoverDate;
 }

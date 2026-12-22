@@ -6,6 +6,7 @@ import {
 	type BankConnection,
 	describeReconnect,
 	describeSync,
+	storedSyncErrorLabel,
 	type Report,
 	type SyncOutcome
 } from './bankConnections.svelte';
@@ -61,6 +62,13 @@ describe('describeSync', () => {
 	] satisfies [SyncOutcome, Expected][])('reports %j as %j', (outcome, expected: Expected) => {
 		expect(describeSync(outcome)).toEqual({ failed: false, ...expected });
 	});
+});
+
+test('a stored sync error reads by its reason, and one stored before reasons existed reads as a failed sync', () => {
+	const legacy = { at: 0, message: 'The bank said no (ITEM_LOGIN_REQUIRED).' };
+
+	expect(storedSyncErrorLabel(legacy)).toBe('Sync failed');
+	expect(storedSyncErrorLabel({ ...legacy, reason: 'bank_unavailable' })).toBe('Bank: Unavailable');
 });
 
 describe('describeReconnect', () => {

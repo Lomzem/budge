@@ -1,15 +1,17 @@
 import { ConvexError } from 'convex/values';
 import { Cause, Effect, Exit, Option } from 'effect';
 
-import type { PublicError, PublicErrorCode } from '../../src/lib/shared/domain/errors';
+import type { ErrorField, PublicError } from '../../src/lib/shared/domain/errors';
 
-export function publicError(code: PublicErrorCode, message?: string): ConvexError<PublicError> {
-	return new ConvexError(message === undefined ? { code } : { code, message });
+export type Refusal = Omit<PublicError, 'field'> & { readonly field?: ErrorField };
+
+export function publicError(refusal: Refusal): ConvexError<Refusal> {
+	return new ConvexError(refusal);
 }
 
 export async function runEffect<A, E>(
 	program: Effect.Effect<A, E>,
-	toPublicError: (error: E) => PublicError
+	toRefusal: (error: E) => Refusal
 ): Promise<A> {
 	const exit = await Effect.runPromiseExit(program);
 	if (Exit.isSuccess(exit)) return exit.value;
@@ -17,6 +19,5 @@ export async function runEffect<A, E>(
 	if (Option.isNone(failure)) {
 		return Effect.runPromise(Effect.failCause(exit.cause));
 	}
-	const { code, message } = toPublicError(failure.value);
-	throw publicError(code, message);
+	throw publicError(toRefusal(failure.value));
 }

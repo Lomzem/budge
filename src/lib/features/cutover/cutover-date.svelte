@@ -9,6 +9,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { dayOfMonth, formatDate, localToday, monthOf } from '$lib/shared/domain/date';
 	import { mainRegion } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import LaterCutoverDialog from './later-cutover-dialog.svelte';
 
@@ -58,7 +59,7 @@
 		if (dateInput !== input) return;
 		if (saved.ok) await stopChange();
 		else {
-			error = saved.error?.message ?? "Budge couldn't save the date. Try again.";
+			error = errorLabel(saved.error, 'Save');
 			await tick();
 			dateInput?.focus();
 		}

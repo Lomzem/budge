@@ -4,20 +4,37 @@ import { publicError } from './errors';
 
 export function requireName(name: string): string {
 	const trimmed = name.trim();
-	if (trimmed === '') throw publicError('INVALID_INPUT', 'Enter a name.');
+	if (trimmed === '')
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'name',
+			message: 'Enter a name.'
+		});
 	return trimmed;
 }
 
 export function requireSafeCents(amount: number): number {
 	if (!Number.isSafeInteger(amount))
-		throw publicError('INVALID_INPUT', 'Enter an amount in cents.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_amount',
+			field: 'amount',
+			message: 'Enter an amount in cents.'
+		});
 	return amount;
 }
 
 export function requireCents(amount: number): number {
 	requireSafeCents(amount);
 	if (Math.abs(amount) > MAX_CENTS)
-		throw publicError('INVALID_INPUT', 'Enter an amount under $10 billion.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_amount',
+			field: 'amount',
+			meta: { atMostCents: MAX_CENTS },
+			message: 'Enter an amount under $10 billion.'
+		});
 	return amount;
 }
 
@@ -33,10 +50,21 @@ export function requireTodaySomewhere(
 ): void {
 	const dateAt = (time: number) => new Date(time).toISOString().slice(0, 10);
 	if (today < dateAt(now - 12 * HOUR) || today > dateAt(now + 14 * HOUR)) {
-		throw publicError('INVALID_INPUT', refusal);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_date',
+			field: 'deviceDate',
+			message: refusal
+		});
 	}
 }
 
 export function requireIsoDate(date: string) {
-	if (!isIsoDate(date)) throw publicError('INVALID_INPUT', 'Enter a real date.');
+	if (!isIsoDate(date))
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_date',
+			field: 'date',
+			message: 'Enter a real date.'
+		});
 }

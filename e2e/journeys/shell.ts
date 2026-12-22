@@ -250,19 +250,24 @@ export const shell = {
 
 			await step('Budge reports the failure in place of every Section', async () => {
 				await page.goto('/');
-				await expect(page.getByRole('alert')).toHaveText(
-					"Budge couldn't reach its server. Try reloading the page."
-				);
+				await expect(page.getByRole('alert')).toHaveText('Server: Unreachable');
 				await expect(page.getByRole('status').filter({ hasText: /^Loading/ })).toHaveCount(0);
 			});
 
-			await step('a failure the server explains shows its explanation', async () => {
-				const explanation = "Budge couldn't find your Settings. Try reloading the page.";
-				settings.withErrorData({ code: 'NOT_FOUND', message: explanation });
-				await page.goto('/bank');
-				await expect(page.getByRole('alert')).toHaveText(explanation);
-				await expect(page.getByRole('heading', { name: 'Bank' })).toHaveCount(0);
-			});
+			await step(
+				'a failure the server explains names its cause without the server prose',
+				async () => {
+					settings.withErrorData({
+						code: 'NOT_FOUND',
+						reason: 'not_found',
+						field: 'budget',
+						message: 'Server prose that stays on the wire.'
+					});
+					await page.goto('/bank');
+					await expect(page.getByRole('alert')).toHaveText('Budget: Not found');
+					await expect(page.getByRole('heading', { name: 'Bank' })).toHaveCount(0);
+				}
+			);
 		}
 	},
 	'phone-pages': {

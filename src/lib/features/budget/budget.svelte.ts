@@ -7,7 +7,7 @@ import { SvelteMap } from 'svelte/reactivity';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
-import { attempt } from '$lib/shared/attempt';
+import { attempt, type CallError } from '$lib/shared/attempt';
 import {
 	applyAssignedBatch,
 	applyAssignedDelta,
@@ -22,6 +22,7 @@ import {
 	MAX_CENTS,
 	type AssignmentIntent
 } from '$lib/shared/domain/money';
+import { errorLabel } from '$lib/shared/errorLabel';
 
 export type BudgetView = FunctionReturnType<typeof api.budget.functions.month>;
 
@@ -760,7 +761,7 @@ export class BudgetMonth {
 		this.#fundingRefusals.set(key, {
 			source,
 			goal: fundingGoal(row),
-			message: assigned.error?.message ?? "Budge couldn't assign the money. Try again."
+			message: errorLabel(assigned.error, 'Assign')
 		});
 	}
 
@@ -871,7 +872,7 @@ export class BudgetMonth {
 		);
 		this.#applyingPlanCount -= 1;
 		if (!saved.ok) {
-			this.#actionError = saved.error?.message ?? "Couldn't update the budget. Try again.";
+			this.#actionError = errorLabel(saved.error, 'Save');
 			return false;
 		}
 		this.#recordUndo(options.label, month, saved.value.applied, true);
@@ -936,15 +937,13 @@ export class BudgetMonth {
 		sourceMap: SvelteMap<string, BudgetUndoRecord[]>,
 		record: BudgetUndoRecord,
 		direction: 'undo' | 'redo',
-		error: { readonly code: string; readonly message?: string } | undefined
+		error: CallError | undefined
 	) {
 		if (error?.code === 'INVALID_INPUT' || error?.code === 'NOT_FOUND') {
 			this.#discardStaleHistory(sourceMap, record, direction);
 			return;
 		}
-		this.#actionError =
-			error?.message ??
-			(direction === 'undo' ? "Couldn't undo. Try again." : "Couldn't redo. Try again.");
+		this.#actionError = errorLabel(error, direction === 'undo' ? 'Undo' : 'Redo');
 	}
 
 	async #stepHistory(direction: 'undo' | 'redo'): Promise<boolean> {

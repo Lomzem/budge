@@ -8,6 +8,7 @@
 	import SelectField from '$lib/shared/select-field.svelte';
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import { mainRegion } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import type { ManagedGroup } from './categoryActions.svelte';
 
@@ -54,7 +55,7 @@
 			})
 		);
 		if (removed.ok) open = false;
-		else error = removed.error?.message ?? "Budge couldn't delete the group. Try again.";
+		else error = errorLabel(removed.error, 'Delete');
 	}
 </script>
 

@@ -251,10 +251,17 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		expect(harness.calls[0]?.options?.optimisticUpdate).toBeTypeOf('function');
 		expect(harness.data?.readyToAssign.amount).toBe(55_000);
 
-		pending.reject(publicError('INVALID_INPUT', 'Budget changed since this action was prepared.'));
+		pending.reject(
+			publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'budget',
+				message: 'Budget changed since this action was prepared.'
+			})
+		);
 		expect(await run).toBe(false);
 		expect(budget.applyingPlan).toBe(false);
-		expect(budget.actionError).toBe('Budget changed since this action was prepared.');
+		expect(budget.actionError).toBe('Budget: Changed elsewhere');
 		expect(budget.canUndo).toBe(false);
 		expect(budget.undoNotice).toBeNull();
 	});
@@ -373,7 +380,12 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 
 		handle(api.budget.functions.applyPlan, () =>
 			Promise.reject(
-				publicError('INVALID_INPUT', 'Assigned amounts changed. Review and try again.')
+				publicError({
+					code: 'INVALID_INPUT',
+					reason: 'conflict',
+					field: 'assignments',
+					message: 'Assigned amounts changed.'
+				})
 			)
 		);
 
@@ -530,7 +542,14 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		expect(budget.assignment('2026-04', catA).pending).toBe(true);
 		expect(budget.assignment('2026-04', catB).pending).toBe(true);
 
-		pending.reject(publicError('INVALID_INPUT', 'Budget changed.'));
+		pending.reject(
+			publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'budget',
+				message: 'Budget changed.'
+			})
+		);
 		await expect(moving).rejects.toThrow();
 		expect(budget.assignment('2026-04', catA).pending).toBe(false);
 		expect(budget.canUndo).toBe(false);

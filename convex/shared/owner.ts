@@ -14,7 +14,7 @@ export async function requireOwner(ctx: { auth: Auth }): Promise<UserIdentity> {
 		identity.subject !== ownerSubject ||
 		identity.issuer !== issuer
 	) {
-		throw publicError('FORBIDDEN');
+		throw publicError({ code: 'FORBIDDEN', reason: 'forbidden' });
 	}
 	return identity;
 }

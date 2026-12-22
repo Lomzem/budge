@@ -9,6 +9,7 @@
 	import SelectField from '$lib/shared/select-field.svelte';
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import { mainRegion } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	interface Group {
 		id: Id<'categoryGroups'>;
@@ -80,7 +81,7 @@
 			open = false;
 			return;
 		}
-		error = added.error?.message ?? "Budge couldn't add it. Try again.";
+		error = errorLabel(added.error, 'Add');
 		open = true;
 	}
 </script>

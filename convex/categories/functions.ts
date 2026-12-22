@@ -44,9 +44,15 @@ export const create = mutation({
 		await requireOwner(ctx);
 		const name = requireName(args.name);
 		const group = await ctx.db.get('categoryGroups', args.groupId);
-		if (group === null) throw publicError('NOT_FOUND');
+		if (group === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'categoryGroup' });
 		if (group.kind !== 'normal') {
-			throw publicError('INVALID_INPUT', 'Budge manages that group.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'system_managed',
+				field: 'categoryGroup',
+				message: 'Budge manages that group.'
+			});
 		}
 		return await insertCategory(ctx, group._id, name);
 	}

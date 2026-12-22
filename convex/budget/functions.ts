@@ -33,7 +33,8 @@ export const month = query({
 	returns: budgetMonth,
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
-		if (!isIsoMonth(args.month) || !isIsoDate(args.today)) throw publicError('INVALID_INPUT');
+		if (!isIsoMonth(args.month) || !isIsoDate(args.today))
+			throw publicError({ code: 'INVALID_INPUT', reason: 'invalid_date', field: 'month' });
 		return await readBudget(ctx, args.month, args.today);
 	}
 });
@@ -81,9 +82,21 @@ export const moveMoney = mutation({
 	handler: async (ctx, args) => {
 		await requireOwner(ctx);
 		const amount = requireCents(args.amount);
-		if (amount <= 0) throw publicError('INVALID_INPUT', 'Enter an amount above zero.');
+		if (amount <= 0)
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'invalid_amount',
+				field: 'amount',
+				meta: { aboveCents: 0 },
+				message: 'Enter an amount above zero.'
+			});
 		if (args.fromCategoryId === args.toCategoryId) {
-			throw publicError('INVALID_INPUT', 'Pick another Category.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'same_destination',
+				field: 'category',
+				message: 'Pick another Category.'
+			});
 		}
 		await requireBudgetMonth(ctx, args.month);
 		await requireAssignable(ctx, args.fromCategoryId);
@@ -172,17 +185,21 @@ export const fundTargets = mutation({
 		requireTodaySomewhere(today, Date.now());
 		const inputs = await readBudgetInput(ctx, month, today);
 		const group = computeBudget(inputs).groups.find((row) => row.id === groupId);
-		if (!group) throw publicError('NOT_FOUND');
+		if (!group)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'categoryGroup' });
 		const targets = group.categories.flatMap(({ id, assigned, target }) =>
 			target !== null && target.needed > 0
 				? [{ categoryId: id, assigned, needed: target.needed }]
 				: []
 		);
 		if (targets.length > MAX_ASSIGN_OPERATIONS) {
-			throw publicError(
-				'INVALID_INPUT',
-				`Fund at most ${String(MAX_ASSIGN_OPERATIONS)} Targets at once.`
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'limit_exceeded',
+				field: 'targets',
+				meta: { limit: MAX_ASSIGN_OPERATIONS },
+				message: `Fund at most ${String(MAX_ASSIGN_OPERATIONS)} Targets at once.`
+			});
 		}
 		const total = targets.reduce((sum, row) => sum + row.needed, 0);
 		const preview = new Map(expectedTargets?.map((row) => [row.categoryId, row.needed]));
@@ -192,7 +209,12 @@ export const fundTargets = mutation({
 				(expectedTargets.length !== targets.length ||
 					targets.some(({ categoryId, needed }) => preview.get(categoryId) !== needed)))
 		) {
-			throw publicError('INVALID_INPUT', 'Targets changed. Review the group and try again.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'targets',
+				message: 'Targets changed. Review the group and try again.'
+			});
 		}
 		if (total === 0) return { added: 0, applied: [] };
 		const plan = planFunding(
@@ -233,15 +255,23 @@ function validatePlanChanges(
 	changes: readonly { categoryId: Id<'categories'>; amount: number }[]
 ): { categoryId: Id<'categories'>; amount: number }[] {
 	if (changes.length < 1 || changes.length > MAX_PLAN_CHANGES) {
-		throw publicError(
-			'INVALID_INPUT',
-			`Apply between 1 and ${String(MAX_PLAN_CHANGES)} Category changes at once.`
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'out_of_range',
+			field: 'categories',
+			meta: { min: 1, max: MAX_PLAN_CHANGES },
+			message: `Apply between 1 and ${String(MAX_PLAN_CHANGES)} Category changes at once.`
+		});
 	}
 	const seen = new Set<Id<'categories'>>();
 	return changes.map(({ categoryId, amount }) => {
 		if (seen.has(categoryId)) {
-			throw publicError('INVALID_INPUT', 'Each Category may appear only once.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'duplicate_entry',
+				field: 'category',
+				message: 'Each Category may appear only once.'
+			});
 		}
 		seen.add(categoryId);
 		return { categoryId, amount: requireCents(amount) };
@@ -253,13 +283,23 @@ function validateExpectedAssignments(
 	changes: readonly { categoryId: Id<'categories'>; amount: number }[]
 ): { categoryId: Id<'categories'>; assigned: number }[] {
 	if (expected.length !== changes.length) {
-		throw publicError('INVALID_INPUT', 'Expected assignments must match each changed Category.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			field: 'assigned',
+			message: 'Expected assignments must match each changed Category.'
+		});
 	}
 	const changedIds = new Set<Id<'categories'>>(changes.map(({ categoryId }) => categoryId));
 	const seen = new Set<Id<'categories'>>();
 	return expected.map(({ categoryId, assigned }) => {
 		if (seen.has(categoryId) || !changedIds.has(categoryId)) {
-			throw publicError('INVALID_INPUT', 'Expected assignments must match each changed Category.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'invalid_request',
+				field: 'assigned',
+				message: 'Expected assignments must match each changed Category.'
+			});
 		}
 		seen.add(categoryId);
 		return { categoryId, assigned: requireCents(assigned) };
@@ -271,15 +311,23 @@ function validateExpectedAvailable(
 ): { categoryId: Id<'categories'>; available: number }[] | undefined {
 	if (expectedAvailable === undefined || expectedAvailable.length === 0) return undefined;
 	if (expectedAvailable.length > MAX_PLAN_CHANGES) {
-		throw publicError(
-			'INVALID_INPUT',
-			`Check at most ${String(MAX_PLAN_CHANGES)} expected Categories at once.`
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'limit_exceeded',
+			field: 'categories',
+			meta: { limit: MAX_PLAN_CHANGES },
+			message: `Check at most ${String(MAX_PLAN_CHANGES)} expected Categories at once.`
+		});
 	}
 	const seen = new Set<Id<'categories'>>();
 	return expectedAvailable.map(({ categoryId, available }) => {
 		if (seen.has(categoryId)) {
-			throw publicError('INVALID_INPUT', 'Each expected Category may appear only once.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'duplicate_entry',
+				field: 'category',
+				message: 'Each expected Category may appear only once.'
+			});
 		}
 		seen.add(categoryId);
 		return { categoryId, available: requireSafeCents(available) };
@@ -298,17 +346,21 @@ async function requireMatchingBudgetState(
 		expectedReadyToAssign !== undefined &&
 		budget.readyToAssign.amount !== expectedReadyToAssign
 	) {
-		throw publicError(
-			'INVALID_INPUT',
-			'Budget changed since this action was prepared. Refresh and try again.'
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'conflict',
+			field: 'budget',
+			message: 'Budget changed since this action was prepared. Refresh and try again.'
+		});
 	}
 	for (const item of expectedAvailable ?? []) {
 		if (categoryIn(budget, item.categoryId)?.available !== item.available) {
-			throw publicError(
-				'INVALID_INPUT',
-				'Budget changed since this action was prepared. Refresh and try again.'
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'budget',
+				message: 'Budget changed since this action was prepared. Refresh and try again.'
+			});
 		}
 	}
 }
@@ -348,7 +400,12 @@ export const applyPlan = mutation({
 		const existing = await readExistingAssignments(ctx, args.month, categoryIds);
 		for (const item of expected) {
 			if ((existing.get(item.categoryId)?.amount ?? 0) !== item.assigned) {
-				throw publicError('INVALID_INPUT', 'Assigned amounts changed. Review and try again.');
+				throw publicError({
+					code: 'INVALID_INPUT',
+					reason: 'conflict',
+					field: 'assigned',
+					message: 'Assigned amounts changed. Review and try again.'
+				});
 			}
 		}
 		if (expectedAvailable !== undefined || expectedReadyToAssign !== undefined) {

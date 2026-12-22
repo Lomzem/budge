@@ -119,7 +119,12 @@ export const approveTransactions = internalMutation({
 	returns: approval,
 	handler: async (ctx, { body }): Promise<Approval> => {
 		const request = parseApprovalRequest(body);
-		if ('refused' in request) throw publicError('INVALID_INPUT', request.refused);
+		if ('refused' in request)
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'invalid_request',
+				message: request.refused
+			});
 		const { approved } = request;
 		const transactions: Doc<'transactions'>[] = [];
 		for (const [index, text] of request.transactionIds.entries()) {
@@ -127,12 +132,19 @@ export const approveTransactions = internalMutation({
 			const id = ctx.db.normalizeId('transactions', text);
 			const transaction = id === null ? null : await ctx.db.get('transactions', id);
 			if (transaction === null)
-				throw publicError('INVALID_INPUT', `${where} names no Transaction.`);
+				throw publicError({
+					code: 'INVALID_INPUT',
+					reason: 'not_found',
+					field: 'transaction',
+					message: `${where} names no Transaction.`
+				});
 			if (!approved && !canUnapprove(transaction)) {
-				throw publicError(
-					'INVALID_INPUT',
-					`${where} names a Reconciled Transaction, which cannot be unapproved.`
-				);
+				throw publicError({
+					code: 'INVALID_INPUT',
+					reason: 'reconciled_locked',
+					field: 'transaction',
+					message: `${where} names a Reconciled Transaction, which cannot be unapproved.`
+				});
 			}
 			transactions.push(transaction);
 		}

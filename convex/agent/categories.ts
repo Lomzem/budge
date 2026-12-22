@@ -59,10 +59,12 @@ async function referencedGroup(
 	if ('id' in reference) return await normalGroup(ctx, reference.id, `${where}.${idField}`);
 	const group = created.groups.find(({ name }) => sameName(name, reference.newName));
 	if (group === undefined) {
-		throw publicError(
-			'INVALID_INPUT',
-			`${where}.${nameField} names no Group an earlier operation created.`
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_found',
+			field: 'categoryGroup',
+			message: `${where}.${nameField} names no Group an earlier operation created.`
+		});
 	}
 	return await normalGroup(ctx, group.id, `${where}.${nameField}`);
 }
@@ -77,10 +79,12 @@ async function referencedCategory(
 	if ('id' in reference) return await normalCategory(ctx, reference.id, `${where}.${idField}`);
 	const category = created.categories.find(({ name }) => sameName(name, reference.newName));
 	if (category === undefined) {
-		throw publicError(
-			'INVALID_INPUT',
-			`${where}.${nameField} names no Category an earlier operation created.`
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_found',
+			field: 'category',
+			message: `${where}.${nameField} names no Category an earlier operation created.`
+		});
 	}
 	return await normalCategory(ctx, category.id, `${where}.${nameField}`);
 }
@@ -92,7 +96,13 @@ function requireNameNoOtherItemHas(
 	self?: Id<'categoryGroups'> | Id<'categories'>
 ) {
 	const taken = names.clashOf(name, self);
-	if (taken !== null) throw publicError('INVALID_INPUT', `${where}: ${taken}`);
+	if (taken !== null)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'duplicate_name',
+			meta: { name },
+			message: `${where}: ${taken}`
+		});
 }
 
 async function removeGroup(
@@ -107,10 +117,20 @@ async function removeGroup(
 		operation.destination &&
 		(await referencedGroup(ctx, created, operation.destination, fields, where));
 	if (destination?._id === group._id) {
-		throw publicError('INVALID_INPUT', `${where} moves the Group's Categories into itself.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'same_destination',
+			field: 'categoryGroup',
+			message: `${where} moves the Group's Categories into itself.`
+		});
 	}
 	if (destination === undefined && (await order.hasCategories(group._id))) {
-		throw publicError('INVALID_INPUT', `${where} needs ${fields.join(' or ')}: it has Categories.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'categoryGroup',
+			message: `${where} needs ${fields.join(' or ')}: it has Categories.`
+		});
 	}
 	await order.removeGroup(group._id, destination?._id);
 	names.remove(group._id, group.name);
@@ -194,7 +214,12 @@ async function applyCategoryOperation(
 				where
 			);
 			if (destination._id === category._id) {
-				throw publicError('INVALID_INPUT', `${where} merges the Category into itself.`);
+				throw publicError({
+					code: 'INVALID_INPUT',
+					reason: 'same_destination',
+					field: 'category',
+					message: `${where} merges the Category into itself.`
+				});
 			}
 			await order.dropCategory(category);
 			await mergeCategory(ctx, { categoryId: category._id, destinationId: destination._id });
@@ -228,7 +253,12 @@ export async function applyCategoryOperations(
 	body: string
 ): Promise<ManagedCategories> {
 	const operations = parseCategoryOperations(body);
-	if ('refused' in operations) throw publicError('INVALID_INPUT', operations.refused);
+	if ('refused' in operations)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			message: operations.refused
+		});
 	const batch: Batch = {
 		created: { groups: [], categories: [] },
 		names: await loadNameIndex(ctx),
@@ -252,23 +282,43 @@ export type SetTargets = Infer<typeof targetsAnswer>;
 
 async function requireVisible(ctx: MutationCtx, category: Doc<'categories'>, where: string) {
 	if (category.hidden === true) {
-		throw publicError('INVALID_INPUT', `${where} names a hidden Category.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_allowed',
+			field: 'category',
+			message: `${where} names a hidden Category.`
+		});
 	}
 	const group = await ctx.db.get('categoryGroups', category.groupId);
 	if (group?.hidden === true) {
-		throw publicError('INVALID_INPUT', `${where} names a Category in a hidden Group.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_allowed',
+			field: 'category',
+			message: `${where} names a Category in a hidden Group.`
+		});
 	}
 }
 
 export async function applyTargetChanges(ctx: MutationCtx, body: string): Promise<SetTargets> {
 	const changes = parseTargetChanges(body);
-	if ('refused' in changes) throw publicError('INVALID_INPUT', changes.refused);
+	if ('refused' in changes)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			message: changes.refused
+		});
 	const targets: SetTargets['targets'] = [];
 	for (const [index, { categoryId, target }] of changes.entries()) {
 		const where = `targets[${String(index)}].categoryId`;
 		const category = await normalCategory(ctx, categoryId, where);
 		if (targets.some((earlier) => earlier.categoryId === category._id)) {
-			throw publicError('INVALID_INPUT', `${where} names a Category listed earlier.`);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'duplicate_entry',
+				field: 'category',
+				message: `${where} names a Category listed earlier.`
+			});
 		}
 		if (target !== null) await requireVisible(ctx, category, where);
 		await ctx.db.patch('categories', category._id, { target: target ?? undefined });

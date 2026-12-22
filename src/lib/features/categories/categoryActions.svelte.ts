@@ -7,8 +7,7 @@ import { api } from '$convex/_generated/api';
 import { getShellQueries } from '$lib/features/shell';
 import type { Id } from '$convex/_generated/dataModel';
 import { attempt } from '$lib/shared/attempt';
-
-const refused = "Budge couldn't save that. Try again.";
+import { errorLabel } from '$lib/shared/errorLabel';
 
 function moveInList<T>(items: readonly T[], from: number, to: number): T[] {
 	const moved = [...items];
@@ -148,7 +147,7 @@ export class CategoryActions {
 		if (this.failure?.id === id) this.failure = null;
 		const saved = await attempt(save);
 		if (saved.ok || this.#latest.get(id) !== ticket) return saved.ok;
-		this.failure = { id, message: saved.error?.message ?? refused };
+		this.failure = { id, message: errorLabel(saved.error, 'Save') };
 		return false;
 	}
 }

@@ -17,10 +17,15 @@ export async function assignFromRequest(
 ): Promise<AssignedMoney> {
 	const fingerprint = env.BUDGE_AGENT_KEY_SHA256;
 	if (!fingerprint || keyId !== (await assignmentKeyId(fingerprint))) {
-		throw publicError('FORBIDDEN');
+		throw publicError({ code: 'FORBIDDEN', reason: 'forbidden' });
 	}
 	const request = parseAssignRequest(body);
-	if ('refused' in request) throw publicError('INVALID_INPUT', request.refused);
+	if ('refused' in request)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			message: request.refused
+		});
 	const { month, today, operations, requestId } = request;
 	const now = Date.now();
 	const receipt =
@@ -37,7 +42,12 @@ export async function assignFromRequest(
 			.unique();
 		if (previous !== null && previous.expiresAt > now) {
 			if (previous.argsHash !== receipt.argsHash) {
-				throw publicError('INVALID_INPUT', 'requestId already used with different arguments.');
+				throw publicError({
+					code: 'INVALID_INPUT',
+					reason: 'conflict',
+					field: 'requestId',
+					message: 'requestId already used with different arguments.'
+				});
 			}
 			return previous.result;
 		}

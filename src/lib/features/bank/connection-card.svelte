@@ -15,6 +15,7 @@
 	import {
 		feedNeedsYou,
 		getBankConnections,
+		storedSyncErrorLabel,
 		type BankConnection,
 		type Feed,
 		type HeldAccount,
@@ -71,8 +72,6 @@
 		return false;
 	}
 
-	const withoutCode = (message: string) => message.replace(/ \([A-Z_]+\)(?=\.?$)/, '');
-
 	const exactTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 	const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
@@ -101,7 +100,7 @@
 		} else if (connection.lastError !== null) {
 			found.push({
 				tone: 'bad',
-				text: `The sync at ${String(failedAt)} failed: ${withoutCode(connection.lastError.message)}`
+				text: `${storedSyncErrorLabel(connection.lastError)}, ${String(failedAt)}`
 			});
 		}
 		if (connection.consentEndsAt !== null) {

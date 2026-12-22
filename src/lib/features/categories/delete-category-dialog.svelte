@@ -9,6 +9,7 @@
 	import SelectField from '$lib/shared/select-field.svelte';
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import type { FocusDestination, FocusReturn } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import MergeHistory from './merge-history.svelte';
 	import type { ManagedGroup } from './categoryActions.svelte';
@@ -70,7 +71,7 @@
 		if (removed.ok) {
 			deleted = true;
 			open = false;
-		} else error = removed.error?.message ?? "Budge couldn't merge the Category. Try again.";
+		} else error = errorLabel(removed.error, 'Merge');
 	}
 
 	const afterDelete: FocusReturn = {

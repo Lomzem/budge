@@ -174,7 +174,7 @@ export const categories = {
 						.getByLabel('Name', { exact: true })
 						.fill(spacesPassTheFormButNotTheServer);
 					await addCategory.getByRole('button', { name: 'Add' }).click();
-					await expect(addCategory.getByRole('alert')).toHaveText('Enter a name.');
+					await expect(addCategory.getByRole('alert')).toHaveText('Name: Required');
 					await expect(addCategory.getByLabel('Category Group')).toHaveText('Smoke Test Group');
 					await addCategory.getByLabel('Name', { exact: true }).fill('Smoke Test Category');
 					await addCategory.getByRole('button', { name: 'Add' }).click();
@@ -608,7 +608,7 @@ export const categories = {
 		run: async (page, { step }) => {
 			const server = await failFirstCallTo(page, 'categories/functions:rename');
 			const field = page.getByRole('textbox', { name: 'Category name' });
-			const failure = "Budge couldn't rename it. Try again.";
+			const failure = 'Rename failed';
 
 			await step('rename Groceries; when the save fails the name reopens with it', async () => {
 				await openBudget(page);

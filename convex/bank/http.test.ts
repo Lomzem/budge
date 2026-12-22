@@ -885,6 +885,9 @@ describe('connecting a bank from the app', () => {
 	}
 	const full = {
 		code: 'INVALID_INPUT',
+		reason: 'limit_exceeded',
+		field: 'bankConnections',
+		meta: { limit: MAX_BANK_CONNECTIONS },
 		message: `Budge holds at most ${String(MAX_BANK_CONNECTIONS)} Bank Connections. Remove one first.`
 	};
 
@@ -922,6 +925,8 @@ describe('connecting a bank from the app', () => {
 		const { owner } = newBackend();
 		expect(await publicErrorOf(owner.action(api.bank.functions.connect, {}))).toEqual({
 			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'cutoverDate',
 			message: 'Set the cutover date first.'
 		});
 		expect(plaid.paths).toEqual([]);
@@ -938,6 +943,7 @@ describe('connecting a bank from the app', () => {
 			});
 			expect(await publicErrorOf(owner.action(api.bank.functions.connect, {}))).toEqual({
 				code: 'BANK_SYNC_UNAVAILABLE',
+				reason: 'plaid_unconfigured',
 				message: "Bank sync isn't set up on this server."
 			});
 			expect(plaid.paths).toEqual([]);
@@ -954,6 +960,7 @@ describe('connecting a bank from the app', () => {
 				await publicErrorOf(owner.action(api.bank.functions.syncNow, { connectionId }))
 			).toEqual({
 				code: 'BANK_SYNC_UNAVAILABLE',
+				reason: 'plaid_unconfigured',
 				message: "Bank sync isn't set up on this server."
 			});
 			expect(plaid.paths).toHaveLength(called);

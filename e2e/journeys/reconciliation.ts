@@ -18,14 +18,14 @@ export const reconciliation = {
 				const dialog = page.getByRole('dialog');
 				const bank = dialog.getByLabel('Balance, per the bank');
 				await bank.fill('15.00');
-				await expect(dialog.getByText("Couldn't load the Cleared balance.")).toBeVisible();
+				await expect(dialog.getByText('Cleared balance lookup failed')).toBeVisible();
 				const submit = dialog.getByRole('button', { name: 'Reconcile', exact: true });
 				await expect(submit).toBeDisabled();
 				await expect(dialog.getByRole('button', { name: /^The bank shows the same/ })).toHaveCount(
 					0
 				);
-				const message = 'This Account is no longer available.';
-				preview.withErrorData({ code: 'NOT_FOUND', message });
+				const message = 'Account: Not found';
+				preview.withErrorData({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 				await dialog.getByRole('button', { name: 'Retry' }).click();
 				await expect(dialog.getByText(message)).toBeVisible();
 				await expect(bank).toHaveValue('15.00');

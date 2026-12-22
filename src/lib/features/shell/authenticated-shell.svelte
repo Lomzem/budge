@@ -9,8 +9,10 @@
 	import { SignOutButton } from '$lib/features/auth';
 	import { BankConnections, setBankConnections } from '$lib/features/bank';
 	import { BudgetMonth, setBudgetMonth } from '$lib/features/budget';
+	import { Button } from '$lib/components/ui/button';
+	import { readCallError } from '$lib/shared/attempt';
 	import { isIsoMonth } from '$lib/shared/domain/date';
-	import { readPublicError } from '$lib/shared/domain/errors';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import ShellFrame from './shell-frame.svelte';
 	import ShellNotice from './shell-notice.svelte';
@@ -40,7 +42,7 @@
 	onMount(() => budget.mount());
 
 	const failure = $derived(whoami.error ?? accounts.error ?? shell.error);
-	const explained = $derived(readPublicError(failure));
+	const refusal = $derived(readCallError(failure));
 	const settled = $derived(
 		!whoami.isLoading &&
 			accounts.loaded &&
@@ -62,13 +64,20 @@
 
 {#if failure}
 	<ShellNotice>
-		{#if explained?.code === 'FORBIDDEN'}
-			<p role="alert">This account can't open Budge.</p>
+		<p role="alert">
+			{refusal === undefined ? 'Server: Unreachable' : errorLabel(refusal, 'Load')}
+		</p>
+		{#if refusal?.reason === 'forbidden'}
 			<SignOutButton />
 		{:else}
-			<p role="alert">
-				{explained?.message ?? "Budge couldn't reach its server. Try reloading the page."}
-			</p>
+			<Button
+				variant="outline"
+				onclick={() => {
+					location.reload();
+				}}
+			>
+				Reload
+			</Button>
 		{/if}
 	</ShellNotice>
 {:else}

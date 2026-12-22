@@ -57,12 +57,16 @@ export async function planImport(
 	source: FileSource,
 	input: FileRow[]
 ): Promise<ImportPlan> {
-	if ((await ctx.db.get('accounts', accountId)) === null) throw publicError('NOT_FOUND');
+	if ((await ctx.db.get('accounts', accountId)) === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 	if (input.length > MAX_FILE_ROWS) {
-		throw publicError(
-			'INVALID_INPUT',
-			`Import at most ${String(MAX_FILE_ROWS)} rows at a time; download a shorter date range.`
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'limit_exceeded',
+			field: 'fileRows',
+			meta: { limit: MAX_FILE_ROWS },
+			message: `Import at most ${String(MAX_FILE_ROWS)} rows at a time; download a shorter date range.`
+		});
 	}
 	const cutoverDate = await requireCutoverDate(ctx);
 	const rows = input.map((row) => requireFileRow(row, source, cutoverDate));
@@ -203,11 +207,22 @@ export async function importedFields(
 export function requireBankRow<R extends BankRow>(row: R, cutoverDate: string): R {
 	requireIsoDate(row.date);
 	if (row.date < cutoverDate) {
-		throw publicError('INVALID_INPUT', 'Budge starts on the cutover date; drop earlier rows.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'date_before_cutover',
+			field: 'date',
+			meta: { min: cutoverDate },
+			message: 'Budge starts on the cutover date; drop earlier rows.'
+		});
 	}
 	const bankText = row.bankText.replace(/\s+/g, ' ').trim();
 	if (bankText === '' || bankText.length > MAX_BANK_TEXT) {
-		throw publicError('INVALID_INPUT', 'Each row needs a bank description.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'bankText',
+			message: 'Each row needs a bank description.'
+		});
 	}
 	return { ...row, amount: requireCents(row.amount), bankText };
 }
@@ -216,10 +231,20 @@ function requireFileRow(input: FileRow, source: FileSource, cutoverDate: string)
 	const row = requireBankRow(input, cutoverDate);
 	const sourceId = row.sourceId?.trim();
 	if (source === 'qfx' && (sourceId === undefined || sourceId === '')) {
-		throw publicError('INVALID_INPUT', 'Each QFX row needs its import ID.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'importId',
+			message: 'Each QFX row needs its import ID.'
+		});
 	}
 	if (source === 'csv' && sourceId !== undefined) {
-		throw publicError('INVALID_INPUT', 'CSV rows have no import ID.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_allowed',
+			field: 'importId',
+			message: 'CSV rows have no import ID.'
+		});
 	}
 	return {
 		date: row.date,

@@ -16,8 +16,8 @@
 		formatUnapprovedCount,
 		UNAPPROVED_COUNT_LIMIT
 	} from '$lib/features/transactions/domain/unapproved';
-	import { readPublicError } from '$lib/shared/domain/errors';
 	import { mainRegion } from '$lib/shared/focusReturn';
+	import { errorLabel, thrownErrorLabel } from '$lib/shared/errorLabel';
 
 	let {
 		account,
@@ -116,7 +116,7 @@
 			reconcile({ accountId: account._id, balance, date, expectedClearedBalance })
 		);
 		if (!reconciled.ok) {
-			error = reconciled.error?.message ?? "Budge couldn't reconcile the Account. Try again.";
+			error = errorLabel(reconciled.error, 'Reconcile');
 			return;
 		}
 		shown = false;
@@ -142,7 +142,7 @@
 			{#if cleared.error}
 				<div class="flex items-center justify-between gap-2">
 					<p role="alert" class="text-sm text-destructive">
-						{readPublicError(cleared.error)?.message ?? "Couldn't load the Cleared balance."}
+						{thrownErrorLabel(cleared.error, 'Cleared balance lookup')}
 					</p>
 					<Button type="button" variant="outline" onclick={retry}>Retry</Button>
 				</div>

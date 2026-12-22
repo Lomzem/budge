@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
-import { accountKind } from './shared/validators';
+import { accountKind, bankLastError } from './shared/validators';
 import { proposalOutcome, transferOutcome, assignedMoney } from './agent/parsers';
 import { webhookKeyValidator } from './bank/plaidWebhook';
 import { targetValidator } from './budget/model';
@@ -153,7 +153,7 @@ export default defineSchema({
 		status: v.union(v.literal('ok'), v.literal('needsAttention')),
 		lastSyncedAt: v.optional(v.number()),
 
-		lastError: v.optional(v.object({ at: v.number(), message: v.string() })),
+		lastError: v.optional(bankLastError),
 
 		syncLeaseUntil: v.optional(v.number()),
 		syncRequestedDuringLease: v.optional(v.boolean()),

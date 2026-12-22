@@ -219,6 +219,9 @@ describe('setting up a Bank Connection', () => {
 			await publicErrorOf(save('sealed-token-synthetic-3', 'item-synthetic-one-too-many'))
 		).toEqual({
 			code: 'INVALID_INPUT',
+			reason: 'limit_exceeded',
+			field: 'bankConnections',
+			meta: { limit: MAX_BANK_CONNECTIONS },
 			message: `Budge holds at most ${String(MAX_BANK_CONNECTIONS)} Bank Connections. Remove one first.`
 		});
 		const connections = await t.run((ctx) => ctx.db.query('bankConnections').collect());
@@ -533,7 +536,10 @@ describe('syncing a Bank Connection', () => {
 		const saved = await connection();
 		expect(saved).toMatchObject({
 			status: 'needsAttention',
-			lastError: { message: 'The bank needs you to reconnect (ITEM_LOGIN_REQUIRED).' }
+			lastError: {
+				reason: 'plaid_reconnect_required',
+				message: 'The bank needs you to reconnect (ITEM_LOGIN_REQUIRED).'
+			}
 		});
 		expect(saved?.syncLeaseUntil).toBeUndefined();
 	});
@@ -547,7 +553,10 @@ describe('syncing a Bank Connection', () => {
 			{
 				_id: connectionId,
 				status: 'needsAttention',
-				lastError: { message: 'The bank needs you to reconnect (ITEM_LOGIN_REQUIRED).' }
+				lastError: {
+					reason: 'plaid_reconnect_required',
+					message: 'The bank needs you to reconnect (ITEM_LOGIN_REQUIRED).'
+				}
 			}
 		]);
 	});
@@ -559,6 +568,7 @@ describe('syncing a Bank Connection', () => {
 		expect(await publicErrorOf(owner.action(api.bank.functions.syncNow, { connectionId }))).toEqual(
 			{
 				code: 'BANK_CONNECTION_NEEDS_LOGIN',
+				reason: 'plaid_reconnect_required',
 				message: 'Reconnect this bank first.'
 			}
 		);
@@ -617,7 +627,10 @@ describe('syncing a Bank Connection', () => {
 
 		expect(await connection()).toMatchObject({
 			status: 'ok',
-			lastError: { message: 'The bank is unavailable for now (INSTITUTION_NOT_RESPONDING).' }
+			lastError: {
+				reason: 'bank_unavailable',
+				message: 'The bank is unavailable for now (INSTITUTION_NOT_RESPONDING).'
+			}
 		});
 		expect(await retries(t)).toEqual([]);
 	});
@@ -685,7 +698,10 @@ describe("Plaid's notice that a Bank Connection needs the owner", () => {
 		expect(await owner.query(api.bank.functions.list, { now: Date.now() })).toMatchObject([
 			{
 				status: 'needsAttention',
-				lastError: { message: 'The bank needs you to reconnect (PENDING_DISCONNECT).' }
+				lastError: {
+					reason: 'plaid_reconnect_required',
+					message: 'The bank needs you to reconnect (PENDING_DISCONNECT).'
+				}
 			}
 		]);
 	});

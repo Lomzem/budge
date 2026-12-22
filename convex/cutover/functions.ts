@@ -32,7 +32,13 @@ export const setCutoverDate = mutation({
 		requireIsoDate(cutoverDate);
 		const earliest = await ctx.db.query('transactions').withIndex('by_date').first();
 		if (earliest !== null && earliest.date < cutoverDate) {
-			throw publicError('INVALID_INPUT', 'A Transaction is dated before that.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'earlier_transaction',
+				field: 'cutoverDate',
+				meta: { date: earliest.date },
+				message: 'A Transaction is dated before that.'
+			});
 		}
 		const settings = await ctx.db.query('settings').first();
 		await ensureReadyToAssign(ctx);

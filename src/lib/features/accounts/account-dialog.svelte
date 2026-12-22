@@ -15,6 +15,7 @@
 	import { formatDate } from '$lib/shared/domain/date';
 	import { parseCents } from '$lib/shared/domain/money';
 	import { mainRegion } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 	import { getShellQueries } from '$lib/features/shell';
 
 	const { settings } = getShellQueries();
@@ -55,7 +56,7 @@
 		const startingBalance = kind === 'creditCard' ? -cents : cents;
 		const added = await dialog.run('save', () => createAccount({ name, kind, startingBalance }));
 		if (!added.ok) {
-			error = added.error?.message ?? "Budge couldn't add the Account. Try again.";
+			error = errorLabel(added.error, 'Add');
 			return;
 		}
 		shown = false;

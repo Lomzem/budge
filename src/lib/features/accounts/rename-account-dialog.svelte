@@ -9,6 +9,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import { mainRegion } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	let { accountId, currentName }: { accountId: Id<'accounts'>; currentName: string } = $props();
 
@@ -29,7 +30,7 @@
 		event.preventDefault();
 		const renamed = await dialog.run('save', () => rename({ accountId, name }));
 		if (renamed.ok) shown = false;
-		else error = renamed.error?.message ?? "Budge couldn't rename the Account. Try again.";
+		else error = errorLabel(renamed.error, 'Rename');
 	}
 </script>
 

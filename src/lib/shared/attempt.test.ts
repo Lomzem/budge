@@ -8,15 +8,37 @@ describe('attempting a call', () => {
 		expect(await attempt(() => Promise.resolve(42))).toEqual({ ok: true, value: 42 });
 	});
 
-	test('a call that fails with a public error gives that error', async () => {
+	test('a call that fails with a public error gives its structure without its message', async () => {
 		const failed = attempt(() =>
-			Promise.reject(new ConvexError({ code: 'INVALID_INPUT', message: 'Enter a name.' }))
+			Promise.reject(
+				new ConvexError({
+					code: 'INVALID_INPUT',
+					reason: 'required',
+					field: 'name',
+					message: 'Enter a name.'
+				})
+			)
 		);
 
 		expect(await failed).toEqual({
 			ok: false,
-			error: { code: 'INVALID_INPUT', message: 'Enter a name.' }
+			error: { code: 'INVALID_INPUT', reason: 'required', field: 'name' }
 		});
+	});
+
+	test.each([
+		{ code: 'FORBIDDEN', reason: 'forbidden' },
+		{ code: 'NOT_FOUND', reason: 'not_found' },
+		{ code: 'INVALID_INPUT', reason: 'unknown' },
+		{ code: 'BANK_CONNECTION_NEEDS_LOGIN', reason: 'plaid_reconnect_required' }
+	])('a $code from a server without known reasons reads as $reason', async ({ code, reason }) => {
+		for (const sent of [{}, { reason: 'from_a_newer_server' }]) {
+			const failed = await attempt(() =>
+				Promise.reject(new ConvexError({ code, message: 'Server prose.', ...sent }))
+			);
+
+			expect(failed).toEqual({ ok: false, error: { code, reason } });
+		}
 	});
 
 	test.each([

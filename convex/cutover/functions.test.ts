@@ -378,10 +378,22 @@ describe('previewing a later cutover date', () => {
 
 describe('a later cutover date preview it cannot work out', () => {
 	test.each([
-		{ cutoverDate: '2026-09-01', today, reason: 'notLater' },
-		{ cutoverDate: '2026-08-20', today, reason: 'notLater' },
-		{ cutoverDate: '2026-11-14', today, reason: 'notYet' }
-	] as const)('$cutoverDate on $today is $reason', async ({ cutoverDate, reason }) => {
+		{
+			cutoverDate: '2026-09-01',
+			reason: 'notLater',
+			error: { reason: 'out_of_range', meta: { after: '2026-09-01' } }
+		},
+		{
+			cutoverDate: '2026-08-20',
+			reason: 'notLater',
+			error: { reason: 'out_of_range', meta: { after: '2026-09-01' } }
+		},
+		{
+			cutoverDate: '2026-11-14',
+			reason: 'notYet',
+			error: { reason: 'date_in_future', meta: { max: today } }
+		}
+	] as const)('$cutoverDate is $reason', async ({ cutoverDate, reason, error }) => {
 		const { owner } = await startBudget({
 			cutoverDate: '2026-09-01',
 			accounts: { Checking: ['cash', 100_000] }
@@ -394,6 +406,7 @@ describe('a later cutover date preview it cannot work out', () => {
 
 		assert(preview.kind === 'unsupported', `expected an unsupported preview, got ${preview.kind}`);
 		expect(preview.reason).toBe(reason);
+		expect(preview.error).toMatchObject(error);
 		expect(preview.message).not.toBe('');
 	});
 
@@ -405,7 +418,11 @@ describe('a later cutover date preview it cannot work out', () => {
 				cutoverDate: '2026-11-01',
 				today
 			})
-		).toMatchObject({ kind: 'unsupported', reason: 'noCutoverDate' });
+		).toMatchObject({
+			kind: 'unsupported',
+			reason: 'noCutoverDate',
+			error: { reason: 'required', field: 'cutoverDate' }
+		});
 	});
 
 	test.each([
@@ -498,6 +515,7 @@ describe('a later cutover date preview it cannot work out', () => {
 				`expected an unsupported preview, got ${preview.kind}`
 			);
 			expect(preview.reason).toBe('tooMany');
+			expect(preview.error).toMatchObject({ reason: 'limit_exceeded', meta: { limit } });
 			expect(preview.message).toContain(`More than ${String(limit)} ${named}`);
 		}
 	);

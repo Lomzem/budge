@@ -13,6 +13,7 @@
 	import * as RadioGroup from '$lib/components/ui/radio-group';
 	import { DialogSession } from '$lib/shared/dialogSession.svelte';
 	import type { FocusReturn } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
 
 	import { labelOf, rowsOf } from './held';
 
@@ -146,7 +147,7 @@
 		session.error = '';
 		const saved = await dialog.run('save', () => saveChoice(request));
 		if (!saved.ok) {
-			session.error = saved.error?.message ?? "Budge couldn't save that. Try again.";
+			session.error = errorLabel(saved.error, 'Save');
 			return;
 		}
 		if (saved.value === 'ignored') {

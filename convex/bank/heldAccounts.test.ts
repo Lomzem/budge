@@ -871,6 +871,7 @@ describe('a removed Bank Connection', () => {
 				await publicErrorOf(owner.action(api.bank.functions.remove, { connectionId }))
 			).toEqual({
 				code: 'BANK_SYNC_UNAVAILABLE',
+				reason: 'plaid_unconfigured',
 				message:
 					"Bank sync isn't set up on this server, so Budge can't sign out of this bank yet. Set it up, then remove the connection."
 			});

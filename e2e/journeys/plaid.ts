@@ -12,7 +12,7 @@ import {
 	type Journey
 } from './journey';
 
-const notSetUp = "Bank sync isn't set up on this server.";
+const notSetUp = 'Plaid: Unconfigured';
 const syncThatHeldRowsForSetup = { kind: 'synced', added: 1, matched: 0, held: 2 };
 const largestReconnect = { kind: 'synced', added: 1000, matched: 1, held: 199 };
 const PLAID_LINK_SCRIPT = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
@@ -303,7 +303,8 @@ export const plaid = {
 				async () => {
 					await bank.refuse('bank/functions:syncNow', {
 						code: 'BANK_SYNC_UNAVAILABLE',
-						message: notSetUp
+						reason: 'plaid_unconfigured',
+						message: 'Server prose that stays on the wire.'
 					});
 					await expect(syncNow).toHaveText('Sync now');
 					await expect(status).toHaveText(broughtBack);
@@ -520,9 +521,7 @@ export const plaid = {
 				'without bank sync set up, a connection with a bank login stays and says why',
 				async () => {
 					await removeConnection('Sample Community Bank');
-					await expect(communityBank.getByRole('status')).toHaveText(
-						"Bank sync isn't set up on this server, so Budge can't sign out of this bank yet. Set it up, then remove the connection."
-					);
+					await expect(communityBank.getByRole('status')).toHaveText('Plaid: Unconfigured');
 					await expect(communityBank).toBeVisible();
 					await expect(communityBank.getByRole('link', { name: 'Savings' })).toBeVisible();
 				}

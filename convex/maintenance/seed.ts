@@ -288,16 +288,21 @@ export async function runSeed(ctx: MutationCtx) {
 
 async function requireEmptyBackend(ctx: MutationCtx) {
 	if (env.BUDGE_PRODUCTION !== undefined) {
-		throw publicError('FORBIDDEN', 'The seed never runs on production.');
+		throw publicError({
+			code: 'FORBIDDEN',
+			reason: 'forbidden',
+			message: 'The seed never runs on production.'
+		});
 	}
 	const started =
 		(await ctx.db.query('accounts').first()) !== null ||
 		(await ctx.db.query('settings').first()) !== null;
 	if (started) {
-		throw publicError(
-			'INVALID_INPUT',
-			'The seed runs only on an empty backend, before any Account or cutover date.'
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			message: 'The seed runs only on an empty backend, before any Account or cutover date.'
+		});
 	}
 }
 

@@ -417,9 +417,7 @@ export const settings = {
 				await region.getByRole('button', { name: 'Change' }).click();
 				await saveCutover(page, tomorrow);
 				const unsupported = previewDialog(page, tomorrow);
-				await expect(unsupported).toContainText(
-					'Pick today or an earlier date. Budge can only work out a Starting Balance for a day that has come.'
-				);
+				await expect(unsupported).toContainText(`Date: up to ${formatDate(today)}`);
 				await unsupported.getByRole('button', { name: 'Cancel' }).click();
 				await expect(unsupported).toBeHidden();
 				await page.keyboard.press('Escape');

@@ -29,10 +29,13 @@ export async function recordBankAccounts(
 	}
 ) {
 	if (accounts.length > MAX_CONNECTION_ACCOUNTS) {
-		throw publicError(
-			'INVALID_INPUT',
-			`A Bank Connection has at most ${String(MAX_CONNECTION_ACCOUNTS)} Accounts.`
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'limit_exceeded',
+			field: 'accounts',
+			meta: { limit: MAX_CONNECTION_ACCOUNTS },
+			message: `A Bank Connection has at most ${String(MAX_CONNECTION_ACCOUNTS)} Accounts.`
+		});
 	}
 	const connection = await ctx.db.get('bankConnections', connectionId);
 	if (connection === null) return null;
@@ -61,9 +64,15 @@ export async function recordBankAccounts(
 
 export async function requireHeld(ctx: MutationCtx, connectionAccountId: Id<'connectionAccounts'>) {
 	const held = await ctx.db.get('connectionAccounts', connectionAccountId);
-	if (held === null) throw publicError('NOT_FOUND');
+	if (held === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'bankAccount' });
 	if (held.state !== 'held') {
-		throw publicError('INVALID_INPUT', 'This bank Account is already mapped or ignored.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'conflict',
+			field: 'bankAccount',
+			message: 'This bank Account is already mapped or ignored.'
+		});
 	}
 	return held;
 }

@@ -325,7 +325,7 @@ export const splits = {
 					const confirm = remove.getByRole('button', { name: 'Save' });
 					await expect(remove).toContainText('2 split lines and their memos');
 					await confirm.click();
-					await expect(editing.getByRole('alert')).toContainText('split lines changed');
+					await expect(editing.getByRole('alert')).toHaveText('Transaction: Changed elsewhere');
 					await save.click();
 					await expect(remove).toContainText('2 split lines and their memos');
 					await remove.getByRole('button', { name: 'Keep editing' }).click();

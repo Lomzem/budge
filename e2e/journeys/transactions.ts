@@ -190,7 +190,7 @@ export const transactions = {
 					await expect(page.getByRole('listbox')).toBeHidden();
 				}
 				split.release();
-				await expect(date).toHaveAccessibleDescription(/cutover date/);
+				await expect(date).toHaveAccessibleDescription(/^Date: from /);
 				await expect(date).toBeFocused();
 				await expect(date).toHaveValue('2000-01-01');
 				await expect(amount).toBeEditable();
@@ -592,7 +592,7 @@ export const transactions = {
 				await expect(cleared).toBeDisabled();
 				failed.failWithServerError('transactions/functions:setCleared');
 				await expect(cleared).toBeChecked();
-				await expect(page.getByRole('alert')).toContainText("couldn't change Cleared");
+				await expect(page.getByRole('alert')).toHaveText('Cleared change failed');
 				await cleared.click();
 				await expect(
 					page.getByRole('status').filter({ hasText: 'Uncleared SAMPLE BOOKSHOP 0193' })

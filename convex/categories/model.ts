@@ -122,9 +122,15 @@ export async function requireOwnCategory(
 	categoryId: Id<'categories'>
 ): Promise<Doc<'categories'>> {
 	const category = await ctx.db.get('categories', categoryId);
-	if (category === null) throw publicError('NOT_FOUND');
+	if (category === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'category' });
 	if (category.kind !== 'normal')
-		throw publicError('INVALID_INPUT', 'Budge manages that Category.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'system_managed',
+			field: 'category',
+			message: 'Budge manages that Category.'
+		});
 	return category;
 }
 
@@ -133,8 +139,15 @@ export async function requireOwnGroup(
 	groupId: Id<'categoryGroups'>
 ): Promise<Doc<'categoryGroups'>> {
 	const group = await ctx.db.get('categoryGroups', groupId);
-	if (group === null) throw publicError('NOT_FOUND');
-	if (group.kind !== 'normal') throw publicError('INVALID_INPUT', 'Budge manages that group.');
+	if (group === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'categoryGroup' });
+	if (group.kind !== 'normal')
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'system_managed',
+			field: 'categoryGroup',
+			message: 'Budge manages that group.'
+		});
 	return group;
 }
 
@@ -145,9 +158,20 @@ export async function normalGroup(
 ): Promise<Doc<'categoryGroups'>> {
 	const id = ctx.db.normalizeId('categoryGroups', text);
 	const group = id === null ? null : await ctx.db.get('categoryGroups', id);
-	if (group === null) throw publicError('INVALID_INPUT', `${where} names no Category Group.`);
+	if (group === null)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_found',
+			field: 'categoryGroup',
+			message: `${where} names no Category Group.`
+		});
 	if (group.kind !== 'normal') {
-		throw publicError('INVALID_INPUT', `${where} names a Group Budge manages.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'system_managed',
+			field: 'categoryGroup',
+			message: `${where} names a Group Budge manages.`
+		});
 	}
 	return group;
 }
@@ -159,9 +183,20 @@ export async function normalCategory(
 ): Promise<Doc<'categories'>> {
 	const id = ctx.db.normalizeId('categories', text);
 	const category = id === null ? null : await ctx.db.get('categories', id);
-	if (category === null) throw publicError('INVALID_INPUT', `${where} names no Category.`);
+	if (category === null)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'not_found',
+			field: 'category',
+			message: `${where} names no Category.`
+		});
 	if (category.kind !== 'normal') {
-		throw publicError('INVALID_INPUT', `${where} names a Category Budge manages.`);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'system_managed',
+			field: 'category',
+			message: `${where} names a Category Budge manages.`
+		});
 	}
 	return category;
 }
@@ -292,11 +327,21 @@ export async function removeCategoryGroup(
 	const categories = await readCategoriesIn(ctx, group._id);
 	if (categories.length > 0) {
 		if (destinationGroupId === undefined) {
-			throw publicError('INVALID_INPUT', 'Pick a group to move its Categories to.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'required',
+				field: 'categoryGroup',
+				message: 'Pick a group to move its Categories to.'
+			});
 		}
 		const destination = await requireOwnGroup(ctx, destinationGroupId);
 		if (destination._id === group._id) {
-			throw publicError('INVALID_INPUT', 'Pick another group to move its Categories to.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'same_destination',
+				field: 'categoryGroup',
+				message: 'Pick another group to move its Categories to.'
+			});
 		}
 		const siblings = await readCategoriesIn(ctx, destination._id);
 		await writeCategoryPositions(ctx, destination._id, [...siblings, ...categories]);
@@ -312,7 +357,12 @@ export async function mergeCategory(
 	const category = await requireOwnCategory(ctx, categoryId);
 	const destination = await requireOwnCategory(ctx, destinationId);
 	if (destination._id === category._id) {
-		throw publicError('INVALID_INPUT', 'Pick another Category to move its history to.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'same_destination',
+			field: 'category',
+			message: 'Pick another Category to move its history to.'
+		});
 	}
 
 	await recategorizeTransactions(ctx, category._id, destination._id);
@@ -370,7 +420,8 @@ export function siblingOrder(ctx: MutationCtx): SiblingOrder {
 	};
 	const takeOut = <T>(list: T[], item: T) => {
 		const index = list.indexOf(item);
-		if (index === -1) throw publicError('NOT_FOUND');
+		if (index === -1)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'category' });
 		list.splice(index, 1);
 	};
 	const groupOf = (category: Doc<'categories'>) => groupNow.get(category._id) ?? category.groupId;
@@ -400,7 +451,12 @@ export function siblingOrder(ctx: MutationCtx): SiblingOrder {
 			const members = await membersIn(groupId);
 			if (members.length > 0) {
 				if (destinationGroupId === undefined || destinationGroupId === groupId) {
-					throw publicError('INVALID_INPUT', 'Pick another group to move its Categories to.');
+					throw publicError({
+						code: 'INVALID_INPUT',
+						reason: 'same_destination',
+						field: 'categoryGroup',
+						message: 'Pick another group to move its Categories to.'
+					});
 				}
 				(await membersIn(destinationGroupId)).push(...members);
 				for (const categoryId of members) groupNow.set(categoryId, destinationGroupId);
@@ -473,6 +529,12 @@ async function writeGroupPositions(ctx: MutationCtx, groups: readonly Doc<'categ
 }
 
 function requireIndex(index: number): number {
-	if (!Number.isSafeInteger(index) || index < 0) throw publicError('INVALID_INPUT');
+	if (!Number.isSafeInteger(index) || index < 0)
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'out_of_range',
+			field: 'position',
+			meta: { min: 0 }
+		});
 	return index;
 }

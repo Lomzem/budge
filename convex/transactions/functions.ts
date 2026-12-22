@@ -130,7 +130,7 @@ export async function readTransactions(
 ): Promise<Infer<typeof transactionPage>> {
 	const reader = new RowReader(ctx);
 	if (args.accountId !== undefined && (await reader.account(args.accountId)) === null) {
-		throw publicError('NOT_FOUND');
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 	}
 	const searching = (args.search ?? '').trim() !== '';
 	const filters = requireFilters(args);
@@ -139,7 +139,12 @@ export async function readTransactions(
 	if (searchOfOnlyPunctuation) return { page: [], isDone: true, continueCursor: '' };
 
 	if (bankChanges === true && filters.splitLines) {
-		throw publicError('INVALID_INPUT', 'Bank changes list whole Transactions, not split lines.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			field: 'splitLines',
+			message: 'Bank changes list whole Transactions, not split lines.'
+		});
 	}
 	const result =
 		bankChanges === true
@@ -177,10 +182,20 @@ function requireFilters(
 		splitLines: args.splitLines === true
 	};
 	if (filters.uncategorized === true && filters.categoryId !== undefined) {
-		throw publicError('INVALID_INPUT', 'Pick a Category or Uncategorized, not both.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'invalid_request',
+			field: 'category',
+			message: 'Pick a Category or Uncategorized, not both.'
+		});
 	}
 	if (filters.splitLines && filters.categoryId === undefined) {
-		throw publicError('INVALID_INPUT', 'Pick the Category the split lines are in.');
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'required',
+			field: 'category',
+			message: 'Pick the Category the split lines are in.'
+		});
 	}
 	if (filters.from !== undefined) requireIsoDate(filters.from);
 	if (filters.to !== undefined) requireIsoDate(filters.to);
@@ -291,7 +306,8 @@ async function withLinesIn(
 	paginationOpts: PaginationOptions
 ) {
 	const { categoryId, accountId, payeeId, from, to } = filters;
-	if (categoryId === undefined) throw publicError('INVALID_INPUT');
+	if (categoryId === undefined)
+		throw publicError({ code: 'INVALID_INPUT', reason: 'required', field: 'category' });
 	const lines = await ctx.db
 		.query('transactionSplits')
 		.withIndex('by_category_date', (q) =>
@@ -509,10 +525,13 @@ export const update = mutation({
 		await requireOwner(ctx);
 		const transaction = await requireTransaction(ctx, transactionId);
 		if (!(await matchesSavedSplit(ctx, transaction, expectedSplit))) {
-			throw publicError(
-				'INVALID_INPUT',
-				'This Transaction or its split lines changed. Close and reopen this Transaction to review it before saving.'
-			);
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'conflict',
+				field: 'transaction',
+				message:
+					'This Transaction or its split lines changed. Close and reopen this Transaction to review it before saving.'
+			});
 		}
 		await saveTransaction(ctx, transaction, input, {
 			rememberCategory,
@@ -564,10 +583,13 @@ const bulkCategorized = v.object({
 
 function requireBulkSize(count: number) {
 	if (count > BULK_CATEGORIZE_LIMIT) {
-		throw publicError(
-			'INVALID_INPUT',
-			`Pick at most ${String(BULK_CATEGORIZE_LIMIT)} Transactions at once.`
-		);
+		throw publicError({
+			code: 'INVALID_INPUT',
+			reason: 'limit_exceeded',
+			field: 'transactions',
+			meta: { limit: BULK_CATEGORIZE_LIMIT },
+			message: `Pick at most ${String(BULK_CATEGORIZE_LIMIT)} Transactions at once.`
+		});
 	}
 }
 
@@ -589,10 +611,12 @@ export const categorizeMany = mutation({
 		for (const transactionId of new Set(transactionIds)) {
 			const transaction = await requireTransaction(ctx, transactionId);
 			if (transaction.split === true || transaction.transferTransactionId !== undefined) {
-				throw publicError(
-					'INVALID_INPUT',
-					'Splits and Transfers keep their Categories. Leave them out and try again.'
-				);
+				throw publicError({
+					code: 'INVALID_INPUT',
+					reason: 'not_allowed',
+					field: 'category',
+					message: 'Splits and Transfers keep their Categories. Leave them out and try again.'
+				});
 			}
 			chosen.push(transaction);
 		}
@@ -673,7 +697,8 @@ export const transferCandidates = query({
 	),
 	handler: async (ctx, { transferAccountId, date, amount }) => {
 		await requireOwner(ctx);
-		if ((await ctx.db.get('accounts', transferAccountId)) === null) throw publicError('NOT_FOUND');
+		if ((await ctx.db.get('accounts', transferAccountId)) === null)
+			throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'account' });
 		requireIsoDate(date);
 		const candidates = await transferCandidatesOf(ctx, transferAccountId, date, amount);
 		const distance = (other: string) => Math.abs(Date.parse(other) - Date.parse(date));
@@ -722,7 +747,12 @@ export const unlock = mutation({
 		await requireOwner(ctx);
 		const transaction = await requireTransaction(ctx, transactionId);
 		if (transaction.cleared !== 'reconciled') {
-			throw publicError('INVALID_INPUT', 'This Transaction is not Reconciled.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'not_reconciled',
+				field: 'transaction',
+				message: 'This Transaction is not Reconciled.'
+			});
 		}
 		const other = await reviewedCounterpart(ctx, transaction, expectedTransfer ?? 'unlinked');
 		await markCleared(ctx, transactionId, 'cleared');
@@ -762,7 +792,13 @@ export const approveMany = mutation({
 	handler: async (ctx, { transactionIds }) => {
 		await requireOwner(ctx);
 		if (transactionIds.length > UNAPPROVED_COUNT_LIMIT) {
-			throw publicError('INVALID_INPUT', 'Too many Transactions to approve at once.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'limit_exceeded',
+				field: 'transactions',
+				meta: { limit: UNAPPROVED_COUNT_LIMIT },
+				message: 'Too many Transactions to approve at once.'
+			});
 		}
 		const approved: Id<'transactions'>[] = [];
 		for (const transactionId of new Set(transactionIds)) {
@@ -781,7 +817,13 @@ export const unapprove = mutation({
 	handler: async (ctx, { transactionIds }) => {
 		await requireOwner(ctx);
 		if (transactionIds.length > UNAPPROVED_COUNT_LIMIT) {
-			throw publicError('INVALID_INPUT', 'Too many Transactions to unapprove at once.');
+			throw publicError({
+				code: 'INVALID_INPUT',
+				reason: 'limit_exceeded',
+				field: 'transactions',
+				meta: { limit: UNAPPROVED_COUNT_LIMIT },
+				message: 'Too many Transactions to unapprove at once.'
+			});
 		}
 		let restored = 0;
 		for (const transactionId of transactionIds) {
@@ -816,6 +858,7 @@ function unapproved(ctx: QueryCtx, accountId: Id<'accounts'> | undefined) {
 
 async function requireTransaction(ctx: MutationCtx, transactionId: Id<'transactions'>) {
 	const transaction = await ctx.db.get('transactions', transactionId);
-	if (transaction === null) throw publicError('NOT_FOUND');
+	if (transaction === null)
+		throw publicError({ code: 'NOT_FOUND', reason: 'not_found', field: 'transaction' });
 	return transaction;
 }
