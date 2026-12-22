@@ -37,7 +37,10 @@ export async function withTestBackend(
 	checkout: string,
 	purpose: 'capacity' | 'e2e' | 'shard',
 	identity: Identity,
-	run: (first: TestBackend, startSecondary?: () => Promise<TestBackend>) => Promise<void>
+	run: (
+		first: TestBackend,
+		startSpare?: (after: Promise<unknown>) => Promise<TestBackend>
+	) => Promise<void>
 ) {
 	const hostedLinux = isHostedLinux();
 	const dirs: string[] = [];
@@ -70,8 +73,7 @@ export async function withTestBackend(
 	process.on('SIGTERM', interrupt);
 	await withCleanup(
 		async () => {
-			async function start(first?: TestBackend): Promise<TestBackend> {
-				if (first) await first.ready;
+			async function start(first?: TestBackend, after?: Promise<unknown>): Promise<TestBackend> {
 				ensureOpen();
 				const dir = mkdtempSync(join(tmpdir(), 'budge-' + purpose + '-'));
 				dirs.push(dir);
@@ -111,7 +113,7 @@ export async function withTestBackend(
 						dirs.push(tools);
 						release = installShardBinary(tools, runtime);
 					}
-					ready = release.then((installed) =>
+					ready = Promise.all([release, first?.ready, after]).then(([installed]) =>
 						startShardBackend(installed, dir, ports, identity, runtime, data, installedData)
 					);
 				} else {
@@ -120,13 +122,14 @@ export async function withTestBackend(
 					track(backend);
 					ready = waitForAnonymousBackend(backend, dir, logPath, ports, identity, runtime);
 				}
+				ready.catch(() => undefined);
 				function execute(command: string[], env: NodeJS.ProcessEnv) {
 					return runLocalCommand(dir, command, env, runtime);
 				}
 				return { dir, ports, ready, execute };
 			}
 			const first = await start();
-			await run(first, purpose === 'shard' ? () => start(first) : undefined);
+			await run(first, purpose === 'shard' ? (after) => start(first, after) : undefined);
 		},
 		() =>
 			withCleanup(cleanUp, () => {

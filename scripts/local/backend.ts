@@ -87,7 +87,6 @@ export function runConvex(
 	deployment: LocalDeployment,
 	dir: string,
 	args: string[],
-	stdin?: string,
 	test?: TestRuntime
 ) {
 	const binding = mkdtempSync(join(test ? join(dir, '.local-app') : tmpdir(), 'budge-convex-'));
@@ -103,8 +102,7 @@ export function runConvex(
 				dir,
 				[...noAutomaticEnvFile(), convexCli, ...args, '--env-file', envFile],
 				inheritedEnvWithoutDeploymentSettings(),
-				test,
-				stdin
+				test
 			),
 		() => {
 			rmSync(binding, { recursive: true, force: true });
@@ -232,11 +230,7 @@ export async function waitForAnonymousBackend(
 	if (deployment === undefined) throw new Error('the anonymous backend did not start');
 	stillRunning();
 
-	const code = await setBackendEnvironment(deployment, dir, credentials, test);
-	stillRunning();
-	if (code !== 0) {
-		throw new Error('setting the backend env vars failed');
-	}
+	await setBackendEnvironment(deployment, credentials, test !== undefined).finally(stillRunning);
 	repushAfterEnvVarsChange(dir);
 	await waitFor(
 		'Convex functions',
@@ -250,16 +244,23 @@ export async function waitForAnonymousBackend(
 	return deployment;
 }
 
-export function setBackendEnvironment(
-	deployment: LocalDeployment,
-	dir: string,
+export async function setBackendEnvironment(
+	{ url, adminKey }: Pick<LocalDeployment, 'url' | 'adminKey'>,
 	credentials: Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>,
-	test?: TestRuntime
+	allowTestReset: boolean
 ) {
-	const variables = [
-		...(test ? [`BUDGE_TEST_ORIGIN=${deployment.url}`] : []),
-		`CLERK_JWT_ISSUER_DOMAIN=${credentials.CLERK_JWT_ISSUER_DOMAIN}`,
-		`BUDGE_OWNER_SUBJECT=${credentials.E2E_CLERK_USER_ID}`
-	].join('\n');
-	return runConvex(deployment, dir, ['env', 'set', '--force'], variables, test);
+	const changes = [
+		...(allowTestReset ? [{ name: 'BUDGE_TEST_ORIGIN', value: url }] : []),
+		{ name: 'CLERK_JWT_ISSUER_DOMAIN', value: credentials.CLERK_JWT_ISSUER_DOMAIN },
+		{ name: 'BUDGE_OWNER_SUBJECT', value: credentials.E2E_CLERK_USER_ID }
+	];
+	const response = await fetch(url + '/api/update_environment_variables', {
+		method: 'POST',
+		redirect: 'error',
+		signal: AbortSignal.timeout(30_000),
+		headers: { Authorization: 'Convex ' + adminKey, 'Content-Type': 'application/json' },
+		body: JSON.stringify({ changes })
+	});
+	if (!response.ok)
+		throw new Error(`Setting the backend environment failed: HTTP ${String(response.status)}.`);
 }

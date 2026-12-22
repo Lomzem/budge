@@ -124,8 +124,7 @@ export async function startShardBackend(
 		},
 		100
 	);
-	if ((await setBackendEnvironment(deployment, dir, identity, test)) !== 0)
-		throw new Error('Setting backend environment failed.');
+	await setBackendEnvironment(deployment, identity, true);
 	if (installedData) return deployment;
 	const code = await runConvex(
 		deployment,
@@ -140,7 +139,6 @@ export async function startShardBackend(
 			'testReset:clear',
 			JSON.stringify({ origin: url })
 		],
-		undefined,
 		test
 	);
 	if (code !== 0) throw new Error('Installing backend functions failed.');

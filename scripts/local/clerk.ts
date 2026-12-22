@@ -27,7 +27,8 @@ async function createTicket(userId: string) {
 
 export async function signInAsTestUser(page: Page, emailAddress: string) {
 	const userId = process.env.E2E_CLERK_USER_ID;
-	const path = process.env.E2E_PREBUILT === '1' ? previewSignInPath : '/sign-in';
+	const prebuilt = process.env.E2E_PREBUILT === '1' && Boolean(process.env.E2E_BUILD_DIR);
+	const path = prebuilt ? previewSignInPath : '/sign-in';
 	const [ticket] = await Promise.all([
 		userId ? createTicket(userId) : undefined,
 		page.goto(path, { waitUntil: 'domcontentloaded' })

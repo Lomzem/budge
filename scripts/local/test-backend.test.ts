@@ -14,7 +14,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { expect, test, type TestContext } from 'vitest';
 import { fakeCheckout } from '../test-support';
-import { buildMarker } from './build-marker';
+import { buildMarker, workersMarker } from './build-marker';
 import { processGroupAlive } from './process-groups';
 
 type RegisterCleanup = TestContext['onTestFinished'];
@@ -47,10 +47,10 @@ test.concurrent('a transient backend download failure retries once and passes', 
 	await checkRun(onTestFinished, 'transient', '', 3);
 });
 
-test.concurrent('a two-journey shard stops after the primary without testing or publishing', async ({
+test.concurrent('a shard with fewer journeys than workers still passes them all', async ({
 	onTestFinished
 }) => {
-	await checkRun(onTestFinished, 'undersized', '', 1);
+	await checkRun(onTestFinished, 'undersized', '', 3);
 });
 
 test.concurrent.for(setupSteps)(
@@ -74,7 +74,7 @@ test.concurrent('a late build failure and a wrong identity on the second backend
 });
 
 test.concurrent.for([2, 3] as const)(
-	'a wrong identity on backend %i fails the shard even when the others pass',
+	'a wrong identity on backend %i fails the shard before any journey runs',
 	async (worker, { onTestFinished }) => {
 		await checkRun(onTestFinished, 'identity', '', 3, worker);
 	}
@@ -118,8 +118,8 @@ async function runCapacity(onTestFinished: RegisterCleanup, extra: NodeJS.Proces
 						CLERK_JWT_ISSUER_DOMAIN: 'https://example.invalid',
 						E2E_CLERK_USER_ID: 'user_capacity'
 					},
-					async ({ dir, ready }, startSecondary) => {
-						if (startSecondary !== undefined) throw new Error('Unexpected secondary starter');
+					async ({ dir, ready }, startSpare) => {
+						if (startSpare !== undefined) throw new Error('Unexpected spare starter');
 						if (!existsSync(join(dir, 'convex/capacity.js')))
 							throw new Error('Missing capacity harness');
 						await ready;
@@ -202,8 +202,7 @@ test.concurrent('a command that closes its input early still reports its own exi
 });
 
 const errors = {
-	undersized: 'Invalid worker count',
-	build: 'Failed: run build',
+	build: 'Failed: --bun run build',
 	install: 'Failed: x playwright install',
 	identity: 'Unexpected backend identity.',
 	primary: 'Unexpected backend identity.',
@@ -215,18 +214,25 @@ const errors = {
 	redirect: 'Unexpected backend download redirect',
 	clientError: 'Backend download failed.'
 };
-type Scenario = keyof typeof errors | 'success' | 'transient';
+const passing = ['success', 'transient', 'undersized'] as const;
+type Passing = (typeof passing)[number];
+type Scenario = keyof typeof errors | Passing;
+function isPassing(step: Scenario): step is Passing {
+	return passing.some((name) => name === step);
+}
+function discoveredCases(step: Scenario) {
+	return step === 'undersized' ? cases.slice(0, 20) : cases;
+}
 function fixture(
 	onTestFinished: RegisterCleanup,
 	step: Scenario,
 	failure: string,
 	wrongWorker: number
 ) {
-	const passes = step === 'success' || step === 'transient';
-	const discovered = step === 'undersized' ? cases.slice(0, 20) : cases;
+	const discovered = discoveredCases(step);
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
-	const runTests = step === 'identity' || passes;
+	const runTests = isPassing(step);
 	const cwd = fakeCheckout({
 		'.gitignore': 'node_modules/\ntmp/\nrequests\n',
 		'package.json': JSON.stringify({ scripts: { build } }),
@@ -240,7 +246,9 @@ function fixture(
 		'convex/auth.config.ts': '',
 		'node_modules/.bin/playwright': `#!/bin/sh
 			if [ "$1" = install ]; then ${install}; exit $?; fi
-			while [ ! -e "$E2E_BUILD_DIR/${buildMarker}" ]; do sleep 0.02; done
+			for marker in ${buildMarker} ${workersMarker}; do
+				while [ ! -e "$E2E_BUILD_DIR/$marker" ]; do sleep 0.02; done
+			done
 			${runTests ? 'exec bun version.js "$@"' : 'touch "$STARTS.tests"'}
 		`,
 		'e2e/journeys.ts': `export const journeys = ${JSON.stringify(discovered.map((name) => ({ name })))};\n`,
@@ -249,12 +257,15 @@ function fixture(
 			appendFileSync(process.env.REQUESTS, process.cwd() + ' tests\\n');
 			const grep = new RegExp(process.argv[process.argv.indexOf('--grep') + 1]);
 			const passed = [];
+			const backends = JSON.parse(process.env.E2E_WORKER_BACKENDS);
+			if (!process.argv.includes('--workers=' + backends.length)) process.exit(1);
+			for (const { dir, convexUrl } of backends) {
+				const response = await fetch(convexUrl + '/version');
+				if (!response.ok || await response.text() !== dir) process.exit(1);
+			}
 			for (const name of ${JSON.stringify(cases)}) {
 				if (!grep.test(' ' + name + ' ')) continue;
-				const start = performance.now();
-				const response = await fetch(process.env.PUBLIC_CONVEX_URL + '/version');
-				if (!response.ok || await response.text() !== process.cwd()) process.exit(1);
-				passed.push([name, Math.ceil(performance.now() - start)]);
+				passed.push([name, 1]);
 			}
 			await Bun.write('passed.json', JSON.stringify(passed));
 			appendFileSync(process.env.REQUESTS, process.cwd() + ' passed\\n');
@@ -263,19 +274,6 @@ function fixture(
 		'node_modules/convex/bin/main.js': `
 			import { appendFileSync } from 'node:fs';
 			if (process.argv[2] === 'dev') process.exit(1);
-			if (process.argv[2] === 'env') {
-				const variables = new Map((await Bun.stdin.text()).split('\\n').map((line) => line.split('=')));
-				const origin = new URL(variables.get('BUDGE_TEST_ORIGIN'));
-				if (
-					process.argv[3] !== 'set' ||
-					variables.size !== 3 ||
-					origin.hostname !== '127.0.0.1' ||
-					variables.get('CLERK_JWT_ISSUER_DOMAIN') !== 'https://example.invalid' ||
-					!['user_test', 'user_capacity'].includes(variables.get('BUDGE_OWNER_SUBJECT'))
-				)
-					process.exit(1);
-				appendFileSync(process.env.REQUESTS, process.cwd() + ' environment\\n');
-			}
 			if (process.argv.includes('--push')) {
 				const target = await Bun.file(process.argv[process.argv.indexOf('--env-file') + 1]).text();
 				const url = target.match(/^CONVEX_SELF_HOSTED_URL=(.+)$/m)[1];
@@ -320,7 +318,20 @@ function fixture(
 					appendFileSync(requests, process.cwd() + ' functions\\n');
 			}
 			let starting = true;
-			createServer((request, response) => {
+			createServer(async (request, response) => {
+				if (request.url === '/api/update_environment_variables' && request.method === 'POST') {
+					const { changes } = JSON.parse(Buffer.concat(await request.toArray()).toString());
+					const variables = new Map(changes.map(({ name, value }) => [name, value]));
+					const accepted =
+						request.headers.authorization === 'Convex ' + instance + '|invented' &&
+						variables.size === 3 &&
+						variables.get('BUDGE_TEST_ORIGIN') === 'http://127.0.0.1:' + cloud &&
+						variables.get('CLERK_JWT_ISSUER_DOMAIN') === 'https://example.invalid' &&
+						['user_test', 'user_capacity'].includes(variables.get('BUDGE_OWNER_SUBJECT'));
+					if (accepted) appendFileSync(requests, process.cwd() + ' environment\\n');
+					response.statusCode = accepted ? 200 : 400;
+					return response.end();
+				}
 				if (request.url === '/push' && request.method === 'POST') {
 					database.run("insert into functions values ('testReset:clear')");
 					reportFunctions();
@@ -434,27 +445,23 @@ function readStarts(tmp: string, runner: string) {
 		});
 }
 
-function checkReport(output: string) {
+function checkReport(output: string, step: Passing) {
 	expect(output).toMatch(/^shard10=[^\n]+\n$/);
 	const report = JSON.parse(output.slice('shard10='.length)) as {
 		all: string[];
 		passed: [string, number][];
 	};
-	expect(report.all).toEqual(cases);
-	expect(report.passed.map(([name]) => name).sort()).toEqual([
-		'feature/case-19',
-		'feature/case-29',
-		'feature/case-9'
-	]);
+	expect(report.all).toEqual(discoveredCases(step));
+	expect(report.passed.map(([name]) => name).sort()).toEqual(
+		step === 'undersized'
+			? ['feature/case-17', 'feature/case-9']
+			: ['feature/case-17', 'feature/case-26', 'feature/case-9']
+	);
 	for (const row of report.passed) {
 		expect(row).toHaveLength(2);
 		expect(Number.isSafeInteger(row[1])).toBe(true);
 		expect(row[1]).toBeGreaterThan(0);
 	}
-}
-
-function expectedError(step: Scenario) {
-	return step === 'success' || step === 'transient' ? undefined : errors[step];
 }
 
 async function checkRun(
@@ -488,13 +495,12 @@ async function checkRun(
 		E2E_CLERK_USER_ID: 'user_test',
 		E2E_CLERK_USER_EMAIL: 'test@example.invalid'
 	});
-	const error = expectedError(step);
-	if (error === undefined) {
+	if (isPassing(step)) {
 		expect(result.status, result.stderr).toBe(0);
-		checkReport(readFileSync(join(tmp, 'results'), 'utf8'));
+		checkReport(readFileSync(join(tmp, 'results'), 'utf8'), step);
 	} else {
 		expect(result.status).toBe(1);
-		expect(result.stderr).toContain(error);
+		expect(result.stderr).toContain(errors[step]);
 	}
 	const starts = readStarts(tmp, runner);
 	expect(starts).toHaveLength(expectedStarts);
@@ -509,7 +515,7 @@ async function checkRun(
 	for (const field of ['pid', 'cloud', 'dir', 'home', 'instance', 'secretHash'] as const)
 		expect(new Set(starts.map((start) => start[field])).size).toBe(expectedStarts);
 	expect(readdirSync(tmp).toSorted()).toEqual(
-		error === undefined ? ['fixture.zip', 'results', 'starts'] : ['fixture.zip', 'starts']
+		isPassing(step) ? ['fixture.zip', 'results', 'starts'] : ['fixture.zip', 'starts']
 	);
 	const requests = readFileSync(join(cwd, 'requests'), 'utf8').trim().split('\n').filter(Boolean);
 	if (!expectedStarts) expect(requests).toEqual([]);
@@ -518,18 +524,22 @@ async function checkRun(
 		expect(requests).toContain(String(starts[0]?.dir) + ' identity');
 		expect(requests.some((line) => / (environment|functions)$/.test(line))).toBe(false);
 	}
-	const tested: string[] = [];
 	for (const [index, { dir }] of starts.entries()) {
 		const verified = index + 1 !== wrongWorker;
-		if (runTests && verified) tested.push(dir);
 		expect(requests).toContain(dir + ' identity');
 		for (const action of ['environment', 'functions'])
 			expect(requests.includes(dir + ' ' + action), action).toBe(verified);
 	}
-	for (const action of ['tests', 'version', 'passed']) {
+	const primary = starts.slice(0, 1).map((start) => start.dir);
+	const tested = {
+		tests: primary,
+		version: starts.map((start) => start.dir),
+		passed: primary
+	};
+	for (const [action, dirs] of Object.entries(tested)) {
 		const suffix = ' ' + action;
 		expect(requests.filter((line) => line.endsWith(suffix)).sort()).toEqual(
-			tested.map((dir) => dir + suffix).sort()
+			runTests ? dirs.map((dir) => dir + suffix).sort() : []
 		);
 	}
 }

@@ -53,7 +53,7 @@ export default class Receipts implements Reporter {
 	}
 	onTestEnd(test: TestCase, result: TestResult) {
 		const name = test.parent.title;
-		console.log(name, result.status, result.duration);
+		console.log(name, result.status, result.duration, 'worker', result.parallelIndex);
 		if (result.status === 'passed' && test.expectedStatus === 'passed') {
 			this.passed.push([name, result.duration]);
 			return;

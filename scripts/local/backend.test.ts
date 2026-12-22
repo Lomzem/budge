@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 
 import { fakeCheckout, hermeticEnv, removeFakeCheckouts } from '../test-support';
-import { claimBackendPorts, waitForAnonymousBackend } from './backend';
+import { claimBackendPorts, setBackendEnvironment, waitForAnonymousBackend } from './backend';
 
 const servers: Server[] = [];
 const children: ChildProcess[] = [];
@@ -29,6 +30,46 @@ function occupy() {
 		});
 	});
 }
+
+test.each([true, false])(
+	'sets the backend environment as an admin and reports a refusal (test resets allowed: %s)',
+	async (allowTestReset) => {
+		const received: unknown[] = [];
+		const server = createHttpServer((request, response) => {
+			let body = '';
+			request.on('data', (chunk: Buffer) => (body += chunk.toString()));
+			request.on('end', () => {
+				received.push([
+					request.method,
+					request.url,
+					request.headers.authorization,
+					JSON.parse(body)
+				]);
+				response.statusCode = received.length === 1 ? 200 : 403;
+				response.end();
+			});
+		});
+		servers.push(server);
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+		const url = 'http://127.0.0.1:' + String((server.address() as AddressInfo).port);
+		const set = () =>
+			setBackendEnvironment(
+				{ url, adminKey: 'invented|key' },
+				{ CLERK_JWT_ISSUER_DOMAIN: 'https://example.invalid', E2E_CLERK_USER_ID: 'user_test' },
+				allowTestReset
+			);
+		await set();
+		const changes = [
+			...(allowTestReset ? [{ name: 'BUDGE_TEST_ORIGIN', value: url }] : []),
+			{ name: 'CLERK_JWT_ISSUER_DOMAIN', value: 'https://example.invalid' },
+			{ name: 'BUDGE_OWNER_SUBJECT', value: 'user_test' }
+		];
+		expect(received).toEqual([
+			['POST', '/api/update_environment_variables', 'Convex invented|key', { changes }]
+		]);
+		await expect(set()).rejects.toThrow('HTTP 403');
+	}
+);
 
 const CONFIG = '.convex/local/default/config.json';
 

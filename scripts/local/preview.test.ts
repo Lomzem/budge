@@ -10,26 +10,33 @@ import { buildMarker } from './build-marker';
 import { previewSignInPath } from './preview-sign-in';
 import { freePort, sleep } from './processes';
 
-test('an owned prebuilt preview requires Vite to announce the exact browser origin', async () => {
+test('each worker preview must announce its exact origin and uses its own backend', async () => {
 	vi.stubEnv('TZ', process.env.TZ);
-	vi.stubEnv('E2E_PREBUILT', '1');
-	vi.stubEnv('E2E_OWN_PREVIEW', '1');
-	vi.stubEnv('E2E_PREVIEW_PORT', '14237');
+	const backends = [14237, 14241].map((port) => ({
+		dir: '/shard/' + String(port),
+		convexUrl: 'http://127.0.0.1:' + String(port - 2),
+		baseURL: 'http://127.0.0.1:' + String(port)
+	}));
+	vi.stubEnv('E2E_WORKER_BACKENDS', JSON.stringify(backends));
 	onTestFinished(() => {
 		vi.unstubAllEnvs();
 	});
 
 	const { default: config } = await import('../../playwright.config');
-	const server = config.webServer;
-	if (!server || Array.isArray(server)) throw new Error('Expected a single preview server.');
-	expect(server.port).toBeUndefined();
-	expect(server.url).toBeUndefined();
-	expect(config.use?.baseURL).toBe('http://127.0.0.1:14237');
-	const ready = server.wait?.stdout;
-	if (!ready) throw new Error('Missing preview startup signal.');
-	expect('  ➜  Local:   http://127.0.0.1:14237/\n').toMatch(ready);
-	expect('  ➜  Local:   http://127.0.0.1:14238/\n').not.toMatch(ready);
-	expect('  ➜  Local:   http://localhost:14237/\n').not.toMatch(ready);
+	const servers = config.webServer;
+	if (!Array.isArray(servers)) throw new Error('Expected one preview server per worker.');
+	expect(servers).toHaveLength(backends.length);
+	for (const [index, { convexUrl, baseURL }] of backends.entries()) {
+		const server = servers[index];
+		expect(server?.port).toBeUndefined();
+		expect(server?.url).toBeUndefined();
+		expect(server?.env).toEqual({ PUBLIC_CONVEX_URL: convexUrl });
+		const ready = server?.wait?.stdout;
+		if (!ready) throw new Error('Missing preview startup signal.');
+		expect(`  ➜  Local:   ${baseURL}/\n`).toMatch(ready);
+		expect(`  ➜  Local:   ${baseURL}0/\n`).not.toMatch(ready);
+		expect(`  ➜  Local:   ${baseURL.replace('127.0.0.1', 'localhost')}/\n`).not.toMatch(ready);
+	}
 });
 
 test('a prebuilt preview serves the Clerk sign-in page before the build and holds other requests for the finished build', async () => {

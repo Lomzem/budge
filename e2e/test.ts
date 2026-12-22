@@ -5,13 +5,18 @@ import { findFixture, type FixtureName } from '../scripts/app/fixtures';
 import { withCleanup } from '../scripts/local/cleanup';
 import { signInAsTestUser } from '../scripts/local/clerk';
 import { resetTestData } from '../scripts/local/test-data';
+import { backendFor, workersReady, type WorkerBackend } from './backends';
 import { journeys } from './journeys';
+import { heaviestFirst } from './shards';
 
 export { expect, type Download, type Locator, type Page } from '@playwright/test';
 
 type WorkerState = Awaited<ReturnType<BrowserContext['storageState']>>;
 
+export const queue = journeys.toSorted((a, b) => heaviestFirst(a.name, b.name));
+
 interface SignedInWorker {
+	backend: WorkerBackend;
 	storageState: WorkerState;
 	consumePreseeded: (name: FixtureName) => boolean;
 }
@@ -25,16 +30,17 @@ function matchesPattern(title: string, pattern: RegExp | RegExp[]): boolean {
 }
 
 function firstJourneyFixture(
+	parallelIndex: number,
 	grep: RegExp | RegExp[],
 	grepInvert: RegExp | RegExp[] | null
 ): FixtureName | undefined {
-	for (const journey of journeys) {
+	const matching = queue.filter((journey) => {
 		const title = `e2e/journeys.test.ts ${journey.name} ${journey.title} `;
-		if (!matchesPattern(title, grep)) continue;
-		if (grepInvert !== null && matchesPattern(title, grepInvert)) continue;
-		return journey.fixture;
-	}
-	return undefined;
+		return (
+			matchesPattern(title, grep) && (grepInvert === null || !matchesPattern(title, grepInvert))
+		);
+	});
+	return matching[parallelIndex]?.fixture;
 }
 
 function effectiveGrep(fallback: RegExp | RegExp[]): RegExp | RegExp[] {
@@ -51,18 +57,20 @@ export const test = base.extend<
 	{ signedIn: SignedInWorker }
 >({
 	fixture: ['budget-with-accounts', { option: true }],
+	launchOptions: [
+		async ({ launchOptions }, use) => {
+			await workersReady();
+			await use(launchOptions);
+		},
+		{ scope: 'worker', timeout: 150_000 }
+	],
 	seeded: [
-		async ({ fixture: name, signedIn }, use, testInfo) => {
-			if (testInfo.config.workers !== 1)
-				throw new Error('E2E tests share a backend; run with --workers=1.');
+		async ({ fixture: name, signedIn }, use) => {
 			const fixture = findFixture(name);
 			if (fixture === undefined) throw new Error(`No fixture named ${name}.`);
 			if (!signedIn.consumePreseeded(name)) {
-				await resetTestData(
-					process.cwd(),
-					process.env.PUBLIC_CONVEX_URL ?? '',
-					fixture.convexFunctionsToRun
-				);
+				const { dir, convexUrl } = signedIn.backend;
+				await resetTestData(dir, convexUrl, fixture.convexFunctionsToRun);
 			}
 			await use(undefined);
 		},
@@ -71,13 +79,15 @@ export const test = base.extend<
 	signedIn: [
 		async ({ browser }, use, workerInfo) => {
 			const email = process.env.E2E_CLERK_USER_EMAIL;
-			const baseURL = workerInfo.project.use.baseURL;
-			if (!email || !baseURL || !/^http:\/\/(localhost|127\.0\.0\.1):\d+\/?$/.test(baseURL))
+			const backend = backendFor(workerInfo);
+			const { dir, convexUrl, baseURL } = backend;
+			if (!email || !/^http:\/\/(localhost|127\.0\.0\.1):\d+\/?$/.test(baseURL))
 				throw new Error('A local preview and a Clerk test user are required.');
-			const firstFixtureName =
-				workerInfo.config.workers === 1
-					? firstJourneyFixture(effectiveGrep(workerInfo.config.grep), workerInfo.config.grepInvert)
-					: undefined;
+			const firstFixtureName = firstJourneyFixture(
+				workerInfo.parallelIndex,
+				effectiveGrep(workerInfo.config.grep),
+				workerInfo.config.grepInvert
+			);
 			const firstFixture = firstFixtureName ? findFixture(firstFixtureName) : undefined;
 			const signIn = async (): Promise<WorkerState> => {
 				const context = await browser.newContext({ baseURL });
@@ -93,15 +103,12 @@ export const test = base.extend<
 			const [storageState] = await Promise.all([
 				signIn(),
 				firstFixture
-					? resetTestData(
-							process.cwd(),
-							process.env.PUBLIC_CONVEX_URL ?? '',
-							firstFixture.convexFunctionsToRun
-						)
+					? resetTestData(dir, convexUrl, firstFixture.convexFunctionsToRun)
 					: Promise.resolve()
 			]);
 			let preseeded: FixtureName | undefined = firstFixture ? firstFixtureName : undefined;
 			await use({
+				backend,
 				storageState,
 				consumePreseeded(name) {
 					const matched = preseeded === name;
@@ -112,6 +119,9 @@ export const test = base.extend<
 		},
 		{ scope: 'worker', timeout: 120_000 }
 	],
+	baseURL: async ({ signedIn }, use) => {
+		await use(signedIn.backend.baseURL);
+	},
 	storageState: async ({ signedIn }, use) => {
 		await use(signedIn.storageState);
 	}
