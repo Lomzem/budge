@@ -20,7 +20,7 @@
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
 	const { settings } = getShellQueries();
-	const createAccount = useMutation(api.accounts.create);
+	const createAccount = useMutation(api.accounts.functions.create);
 
 	let name = $state('');
 	let kind: 'cash' | 'creditCard' = $state('cash');

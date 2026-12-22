@@ -13,7 +13,7 @@
 	import { formatDate, formatMonth } from '$lib/shared/domain/date';
 	import { formatCents } from '$lib/shared/domain/money';
 
-	type Preview = FunctionReturnType<typeof api.settings.previewLaterCutover>;
+	type Preview = FunctionReturnType<typeof api.cutover.functions.previewLaterCutover>;
 	type Folding = Extract<Preview, { kind: 'blocked' | 'ready' }>;
 	type Account = Folding['accounts'][number];
 	type Row = Account['transactions'][number];
@@ -40,7 +40,10 @@
 		oncancel: () => void;
 	} = $props();
 
-	const preview = useQuery(api.settings.previewLaterCutover, () => ({ cutoverDate: to, today }));
+	const preview = useQuery(api.cutover.functions.previewLaterCutover, () => ({
+		cutoverDate: to,
+		today
+	}));
 	const shown = $derived(preview.data);
 	const newDate = $derived(formatDate(to));
 	const needsUnlock = $derived(

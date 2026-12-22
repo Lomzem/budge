@@ -31,10 +31,10 @@
 	} = $props();
 
 	let retrying = $state(false);
-	const cleared = useQuery(api.reconciliation.clearedBalance, () =>
+	const cleared = useQuery(api.accounts.functions.clearedBalance, () =>
 		open && !retrying ? { accountId: account._id } : 'skip'
 	);
-	const reconcile = useMutation(api.reconciliation.reconcile);
+	const reconcile = useMutation(api.accounts.functions.reconcile);
 
 	let balance = $state('');
 	let date = $state('');

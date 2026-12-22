@@ -2,13 +2,13 @@ import { defineConfig } from 'oxlint';
 import { BUDGET_MUTATION_OWNER } from './scripts/lint/policy.ts';
 import typed from './scripts/lint/typed-rules.json' with { type: 'json' };
 const sharedOwners = [
-	'convex/migrations.ts',
-	'convex/seed.ts',
+	'convex/maintenance/migrations.ts',
+	'convex/maintenance/seed.ts',
 	'convex/**/*.test.ts',
 	'convex/test.helper.ts'
 ];
-const transactionOwners = ['convex/lib/transactions.ts', 'convex/lib/monthlyTotals.ts'];
-const assignmentOwners = ['convex/lib/budget.ts'];
+const transactionOwners = ['convex/transactions/ledger.ts', 'convex/transactions/totals.ts'];
+const assignmentOwners = ['convex/budget/model.ts'];
 const transactionTables = ['transactions', 'transactionSplits', 'imports', 'monthlyTotals'];
 const assignmentTables = ['assignments'];
 export default defineConfig({
@@ -280,7 +280,7 @@ export default defineConfig({
 					{
 						allow: [
 							{
-								file: 'convex/lib/plaidClient.ts',
+								file: 'convex/bank/plaidClient.ts',
 								className: 'PlaidClient',
 								method: 'layerTest',
 								reason: 'Unexpected fake calls violate the test contract.'
@@ -300,7 +300,8 @@ export default defineConfig({
 				'local/no-top-of-hour-crons': 'warn',
 				'local/no-schema-import-cycle': 'error',
 				'local/no-duplicate-indexes': 'error',
-				'local/no-process-env': 'error'
+				'local/no-process-env': 'error',
+				'local/no-convex-reexports': 'error'
 			}
 		},
 		{

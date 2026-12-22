@@ -28,9 +28,9 @@ function placeIn<T>(
 	return from === -1 || to === -1 ? [...items] : moveInList(items, from, to);
 }
 
-type ListedGroups = FunctionReturnType<typeof api.categories.list>['groups'];
+type ListedGroups = FunctionReturnType<typeof api.categories.functions.list>['groups'];
 export type ManagedGroup = ListedGroups[number];
-type MonthGroups = FunctionReturnType<typeof api.budget.month>['groups'];
+type MonthGroups = FunctionReturnType<typeof api.budget.functions.month>['groups'];
 
 function reorderOptimistically(
 	store: OptimisticLocalStore,
@@ -39,23 +39,30 @@ function reorderOptimistically(
 		month: (groups: MonthGroups) => MonthGroups;
 	}
 ) {
-	const listed = store.getQuery(api.categories.list, {});
+	const listed = store.getQuery(api.categories.functions.list, {});
 	if (listed !== undefined)
-		store.setQuery(api.categories.list, {}, { ...listed, groups: reorder.listed(listed.groups) });
-	for (const { args, value } of store.getAllQueries(api.budget.month)) {
+		store.setQuery(
+			api.categories.functions.list,
+			{},
+			{ ...listed, groups: reorder.listed(listed.groups) }
+		);
+	for (const { args, value } of store.getAllQueries(api.budget.functions.month)) {
 		if (value !== undefined)
-			store.setQuery(api.budget.month, args, { ...value, groups: reorder.month(value.groups) });
+			store.setQuery(api.budget.functions.month, args, {
+				...value,
+				groups: reorder.month(value.groups)
+			});
 	}
 }
 
 export class CategoryActions {
 	readonly #list = getShellQueries().categories;
-	readonly #rename = useMutation(api.categories.rename);
-	readonly #renameGroup = useMutation(api.categories.renameGroup);
-	readonly #move = useMutation(api.categories.move);
-	readonly #moveGroup = useMutation(api.categories.moveGroup);
-	readonly #setHidden = useMutation(api.categories.setHidden);
-	readonly #setGroupHidden = useMutation(api.categories.setGroupHidden);
+	readonly #rename = useMutation(api.categories.functions.rename);
+	readonly #renameGroup = useMutation(api.categories.functions.renameGroup);
+	readonly #move = useMutation(api.categories.functions.move);
+	readonly #moveGroup = useMutation(api.categories.functions.moveGroup);
+	readonly #setHidden = useMutation(api.categories.functions.setHidden);
+	readonly #setGroupHidden = useMutation(api.categories.functions.setGroupHidden);
 	readonly #latest = new SvelteMap<string, number>();
 
 	readonly groups: ManagedGroup[] = $derived(this.#list.data?.groups ?? []);

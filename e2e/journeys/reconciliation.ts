@@ -10,7 +10,7 @@ export const reconciliation = {
 		title: 'a failed reconciliation preview blocks Save and Retry keeps the bank amount',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const preview = await failQueryResult(page, 'reconciliation:clearedBalance');
+			const preview = await failQueryResult(page, 'accounts/functions:clearedBalance');
 			await step('retry checks the same Account again before allowing any adjustment', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Checking');
@@ -51,7 +51,7 @@ export const reconciliation = {
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
-			const preview = await withholdQueryResult(page, 'reconciliation:clearedBalance');
+			const preview = await withholdQueryResult(page, 'accounts/functions:clearedBalance');
 			const dialog = page.getByRole('dialog');
 			const reconcile = page.getByRole('button', { name: 'Reconcile', exact: true });
 			const adjustment = page.getByRole('row').filter({ hasText: 'Reconciliation Adjustment' });

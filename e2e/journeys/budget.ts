@@ -186,7 +186,7 @@ export const budget = {
 			'putting Assigned back while the first save is still on its way saves the amount typed last without shifting the next row',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const saving = await holdResponseTo(page, 'budget:setAssigned');
+			const saving = await holdResponseTo(page, 'budget/functions:setAssigned');
 			const assigned = page.getByRole('textbox', { name: 'Assigned for Groceries', exact: true });
 			const diningOut = page.getByRole('textbox', {
 				name: 'Assigned for Dining Out',
@@ -227,8 +227,8 @@ export const budget = {
 				saving.release();
 			});
 
-			const move = 'budget:moveMoney';
-			const save = 'budget:setAssigned';
+			const move = 'budget/functions:moveMoney';
+			const save = 'budget/functions:setAssigned';
 			const writes = await failFirstCallTo(page, move, save);
 			await step(
 				'Groceries keeps the old amount and row position, after a reload too',
@@ -331,7 +331,7 @@ export const budget = {
 		title: 'two relative assignments while the first save is held add both amounts',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const saving = await holdResponseTo(page, 'budget:setAssigned');
+			const saving = await holdResponseTo(page, 'budget/functions:setAssigned');
 			const assigned = page.getByRole('textbox', { name: 'Assigned for Groceries' });
 			const ready = () => centsIn(page.getByTestId('ready-to-assign'));
 			const cells = page.getByRole('row').filter({ has: assigned }).getByRole('cell');
@@ -419,7 +419,7 @@ export const budget = {
 			'a refused assignment keeps the attempted amount in its month, shares it with the phone inspector, permits retry or touch restore, and clears when the inspector updates the Category',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const refusal = await failFirstCallTo(page, 'budget:setAssigned');
+			const refusal = await failFirstCallTo(page, 'budget/functions:setAssigned');
 			const assigned = page.getByRole('textbox', { name: 'Assigned for Groceries' });
 			const groceriesRow = page.getByRole('row').filter({ has: assigned });
 			const ready = () => centsIn(page.getByTestId('ready-to-assign'));
@@ -430,8 +430,8 @@ export const budget = {
 			await step('the save is refused after focus has moved', async () => {
 				await assigned.fill('+5');
 				await assigned.press('Enter');
-				await refusal.called('budget:setAssigned');
-				refusal.failWithServerError('budget:setAssigned');
+				await refusal.called('budget/functions:setAssigned');
+				refusal.failWithServerError('budget/functions:setAssigned');
 				await expect(assigned).toHaveAttribute('aria-invalid', 'true');
 				await expect(groceriesRow.getByRole('alert')).toHaveText('Not saved');
 				await expect(page.getByText('Last saved totals')).toBeVisible();
@@ -460,13 +460,13 @@ export const budget = {
 			await step(
 				'on a phone, a refused table assignment shows in the inspector and retrying it there updates the table',
 				async () => {
-					const phoneRefusal = await failFirstCallTo(page, 'budget:setAssigned');
+					const phoneRefusal = await failFirstCallTo(page, 'budget/functions:setAssigned');
 					await page.setViewportSize({ width: 320, height: 640 });
 					await reloadOnceSaved(page);
 					await assigned.fill('+10');
 					await assigned.press('Enter');
-					await phoneRefusal.called('budget:setAssigned');
-					phoneRefusal.failWithServerError('budget:setAssigned');
+					await phoneRefusal.called('budget/functions:setAssigned');
+					phoneRefusal.failWithServerError('budget/functions:setAssigned');
 					await expect(assigned).toHaveAttribute('aria-invalid', 'true');
 					await expect(groceriesRow.getByRole('alert')).toHaveText('Not saved');
 					await expect(assigned).toHaveValue(typed(before.assigned + 1_500));
@@ -503,13 +503,13 @@ export const budget = {
 					await step(
 						'on a 320 px touch screen, Restore puts back the saved amount in table and inspector without saving',
 						async () => {
-							const restoreRefusal = await failFirstCallTo(page, 'budget:setAssigned');
+							const restoreRefusal = await failFirstCallTo(page, 'budget/functions:setAssigned');
 							await openBudget(page);
 							await assigned.fill('+10');
 							await assigned.press('Enter');
-							await restoreRefusal.called('budget:setAssigned');
-							expect(restoreRefusal.callsTo('budget:setAssigned')).toBe(1);
-							restoreRefusal.failWithServerError('budget:setAssigned');
+							await restoreRefusal.called('budget/functions:setAssigned');
+							expect(restoreRefusal.callsTo('budget/functions:setAssigned')).toBe(1);
+							restoreRefusal.failWithServerError('budget/functions:setAssigned');
 							const tableRetry = groceriesRow.getByRole('button', {
 								name: 'Retry Assigned for Groceries',
 								exact: true
@@ -554,7 +554,7 @@ export const budget = {
 							await expect(groceriesRow.getByRole('alert')).toHaveCount(0);
 							await expect(page.getByText('Last saved totals')).toHaveCount(0);
 							await expect.poll(ready).toBe(savedReady);
-							expect(restoreRefusal.callsTo('budget:setAssigned')).toBe(1);
+							expect(restoreRefusal.callsTo('budget/functions:setAssigned')).toBe(1);
 
 							await tap(page, page.getByRole('button', { name: 'Groceries', exact: true }));
 							const inspectorAssigned = inspector.getByRole('textbox', {
@@ -568,7 +568,7 @@ export const budget = {
 								inspector.getByRole('button', { name: 'Close Groceries', exact: true })
 							);
 							await expect(inspector).toBeHidden();
-							expect(restoreRefusal.callsTo('budget:setAssigned')).toBe(1);
+							expect(restoreRefusal.callsTo('budget/functions:setAssigned')).toBe(1);
 
 							await reloadOnceSaved(page);
 							await expect(assigned).toHaveValue(typed(savedAmount));
@@ -584,13 +584,13 @@ export const budget = {
 			await step(
 				'moving money into the Category from the inspector clears its refused assignment',
 				async () => {
-					const moveRefusal = await failFirstCallTo(page, 'budget:setAssigned');
+					const moveRefusal = await failFirstCallTo(page, 'budget/functions:setAssigned');
 					await page.setViewportSize({ width: 1280, height: 800 });
 					await openBudget(page);
 					await assigned.fill('+15');
 					await assigned.press('Enter');
-					await moveRefusal.called('budget:setAssigned');
-					moveRefusal.failWithServerError('budget:setAssigned');
+					await moveRefusal.called('budget/functions:setAssigned');
+					moveRefusal.failWithServerError('budget/functions:setAssigned');
 					await expect(assigned).toHaveAttribute('aria-invalid', 'true');
 					await expect(page.getByText('Last saved totals')).toBeVisible();
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
@@ -614,7 +614,7 @@ export const budget = {
 				'chained relative Assigned edits typed during a held inspector Move compose and save on top of the Move',
 				async () => {
 					const coffeeAssigned = page.getByRole('textbox', { name: 'Assigned for Coffee' });
-					const moving = await holdRequestTo(page, 'budget:moveMoney');
+					const moving = await holdRequestTo(page, 'budget/functions:moveMoney');
 					await reloadOnceSaved(page);
 					const beforeGroceries = cents(await assigned.inputValue());
 					const beforeCoffee = cents(await coffeeAssigned.inputValue());
@@ -666,7 +666,7 @@ export const budget = {
 				'switching months before a held Move settles still applies a queued relative Assigned edit to the post-Move amount',
 				async () => {
 					const coffeeAssigned = page.getByRole('textbox', { name: 'Assigned for Coffee' });
-					const moving = await holdRequestTo(page, 'budget:moveMoney');
+					const moving = await holdRequestTo(page, 'budget/functions:moveMoney');
 					await reloadOnceSaved(page);
 					const beforeGroceries = cents(await assigned.inputValue());
 					const beforeCoffee = cents(await coffeeAssigned.inputValue());
@@ -1356,7 +1356,7 @@ export const budget = {
 			'fixing negative Ready to Assign covers the deficit optimistically, and moving Available back to Ready to Assign undoes cleanly across reload',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const plan = await holdResponseTo(page, 'budget:applyPlan');
+			const plan = await holdResponseTo(page, 'budget/functions:applyPlan');
 			const readyToAssign = () => centsIn(page.getByTestId('ready-to-assign'));
 			const emergencyFund = page.getByRole('textbox', {
 				name: 'Assigned for Emergency Fund',
@@ -1452,7 +1452,7 @@ export const budget = {
 			'progressive selection scopes Auto-Assign, confirms overspending reset in one atomic plan, Ctrl+Z restores every Category and exposes Redo, and Auto-Assign and Select stay reachable on mobile',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const plan = await holdResponseTo(page, 'budget:applyPlan');
+			const plan = await holdResponseTo(page, 'budget/functions:applyPlan');
 			const readyToAssign = () => centsIn(page.getByTestId('ready-to-assign'));
 			const rent = page.getByRole('textbox', { name: 'Assigned for Rent', exact: true });
 			const groceries = page.getByRole('textbox', { name: 'Assigned for Groceries', exact: true });

@@ -534,7 +534,7 @@ export const inspector = {
 			await step(
 				'a name left by clicking another Category goes to the Category it was typed for, also after a refusal, and the clicked one opens untouched',
 				async () => {
-					const server = await failFirstCallTo(page, 'categories:rename');
+					const server = await failFirstCallTo(page, 'categories/functions:rename');
 					await openBudget(page);
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					await inspector.getByRole('button', { name: 'Groceries actions' }).click();
@@ -542,8 +542,8 @@ export const inspector = {
 					const field = inspector.getByRole('textbox', { name: 'Category name' });
 					await field.fill('Sample Groceries');
 					await field.press('Enter');
-					await server.called('categories:rename');
-					server.failWithServerError('categories:rename');
+					await server.called('categories/functions:rename');
+					server.failWithServerError('categories/functions:rename');
 					await expect(inspector.getByRole('alert')).toBeVisible();
 					await expect(field).toHaveValue('Sample Groceries');
 					await field.click();
@@ -649,7 +649,7 @@ export const inspector = {
 			await step(
 				'a Hide answered after another Category opened hides the first and leaves the one opened with its draft and focus',
 				async () => {
-					const server = await holdResponseTo(page, 'categories:setHidden');
+					const server = await holdResponseTo(page, 'categories/functions:setHidden');
 					await openBudget(page);
 					await page.getByRole('button', { name: 'Transit', exact: true }).click();
 					await inspector.getByRole('button', { name: 'Transit actions' }).click();

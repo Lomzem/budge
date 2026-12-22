@@ -23,7 +23,7 @@
 	setupConvexWithClerk();
 	const auth = useAuth();
 
-	const whoami = useQuery(api.owner.whoami, () => (auth.isAuthenticated ? {} : 'skip'));
+	const whoami = useQuery(api.auth.functions.whoami, () => (auth.isAuthenticated ? {} : 'skip'));
 	const accounts = new Accounts(() => auth.isAuthenticated);
 	setAccounts(accounts);
 	const bank = new BankConnections(() => accounts.loaded);

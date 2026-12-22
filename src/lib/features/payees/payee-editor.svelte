@@ -72,7 +72,7 @@
 		}
 	}
 
-	const rename = useMutation(api.payees.rename);
+	const rename = useMutation(api.payees.functions.rename);
 	const dialog = new DialogSession<Payee>();
 	let proposed = $state('');
 	let error = $state('');

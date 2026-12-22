@@ -4,7 +4,7 @@ import { afterEach, assert, beforeEach, describe, expect, test, vi } from 'vites
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
-import { publicError } from '$convex/lib/publicError';
+import { publicError } from '$convex/shared/errors';
 import { computeBudget } from './domain/budget';
 import { MAX_PLAN_CHANGES } from './domain/budgetPlan';
 
@@ -182,7 +182,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 			month: string;
 			applied: { categoryId: Id<'categories'>; before: number; after: number }[];
 		}>();
-		handle(api.budget.applyPlan, () => pending.promise);
+		handle(api.budget.functions.applyPlan, () => pending.promise);
 
 		const budget = createBudget(makeView(20_000, 10_000));
 		expect(budget.readyToAssign?.amount).toBe(70_000);
@@ -225,7 +225,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 
 	test('resets applyingPlan, surfaces actionError, and skips undo stack when applyPlan rejects', async () => {
 		const pending = deferred<never>();
-		handle(api.budget.applyPlan, () => pending.promise);
+		handle(api.budget.functions.applyPlan, () => pending.promise);
 
 		const budget = createBudget(makeView(20_000, 10_000));
 		const run = budget.applyPlan([{ categoryId: catA, amount: 35_000 }], { label: 'Assign' });
@@ -247,7 +247,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 			month: string;
 			applied: { categoryId: Id<'categories'>; before: number; after: number }[];
 		}>();
-		handle(api.budget.applyPlan, () => pending.promise);
+		handle(api.budget.functions.applyPlan, () => pending.promise);
 
 		const budget = createBudget(makeView(20_000, 10_000));
 		expect(
@@ -279,7 +279,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		const answers = [deferred<PlanReceipt>(), deferred<PlanReceipt>(), deferred<PlanReceipt>()];
 		const [planned, undone, redone] = answers;
 		assert(planned && undone && redone);
-		handle(api.budget.applyPlan, () => {
+		handle(api.budget.functions.applyPlan, () => {
 			const answer = answers[harness.calls.length - 1];
 			assert(answer, 'Unexpected applyPlan call');
 			return answer.promise;
@@ -343,7 +343,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('auto-discards stale undo on client pre-check or server conflict and clears actionError on next mutation', async () => {
-		handle(api.budget.applyPlan, () => {
+		handle(api.budget.functions.applyPlan, () => {
 			harness.data = makeView(35_000, 10_000);
 			return Promise.resolve({
 				month: '2026-04',
@@ -354,7 +354,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		const budget = createBudget(makeView(20_000, 10_000));
 		await budget.applyPlan([{ categoryId: catA, amount: 35_000 }], { label: 'Update plan' });
 
-		handle(api.budget.applyPlan, () =>
+		handle(api.budget.functions.applyPlan, () =>
 			Promise.reject(
 				publicError('INVALID_INPUT', 'Assigned amounts changed. Review and try again.')
 			)
@@ -367,7 +367,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		expect(budget.canRedo).toBe(false);
 
 		harness.data = makeView(35_000, 10_000);
-		handle(api.budget.setAssigned, () =>
+		handle(api.budget.functions.setAssigned, () =>
 			Promise.resolve({ applied: [{ categoryId: catA, before: 35_000, after: 40_000 }] })
 		);
 		await budget.setAssigned('2026-04', catA, 40_000);
@@ -383,7 +383,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('isolates undo/redo stacks and undoNotice per month', async () => {
-		handle(api.budget.applyPlan, (raw) => Promise.resolve(receiptFor(raw as PlanArgs)));
+		handle(api.budget.functions.applyPlan, (raw) => Promise.resolve(receiptFor(raw as PlanArgs)));
 
 		const budget = createBudget(makeView(20_000, 10_000, { month: '2026-04' }));
 		await budget.applyPlan([{ categoryId: catA, amount: 25_000 }], { label: 'April plan' });
@@ -412,7 +412,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('moveToReadyToAssign passes expected, expectedAvailable, and optional expectedReadyToAssign guards', async () => {
-		handle(api.budget.applyPlan, () =>
+		handle(api.budget.functions.applyPlan, () =>
 			Promise.resolve({
 				month: '2026-04',
 				applied: [{ categoryId: catA, before: 20_000, after: 12_000 }]
@@ -442,7 +442,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 			added: number;
 			applied: { categoryId: Id<'categories'>; before: number; after: number }[];
 		}>();
-		handle(api.budget.fundTargets, () => pending.promise);
+		handle(api.budget.functions.fundTargets, () => pending.promise);
 
 		const budget = createBudget(makeView(10_000, 5_000, { targetA: 25_000 }));
 
@@ -469,10 +469,10 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('single edits record undo quietly from server receipts without replacing undoNotice with a banner', async () => {
-		handle(api.budget.setAssigned, () =>
+		handle(api.budget.functions.setAssigned, () =>
 			Promise.resolve({ applied: [{ categoryId: catA, before: 22_000, after: 25_000 }] })
 		);
-		handle(api.budget.applyPlan, () =>
+		handle(api.budget.functions.applyPlan, () =>
 			Promise.resolve({
 				month: '2026-04',
 				applied: [{ categoryId: catA, before: 25_000, after: 22_000 }]
@@ -496,7 +496,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('moveMoney and assignNeeded record the server before/after, and assignNeeded undo survives month switches', async () => {
-		handle(api.budget.moveMoney, () =>
+		handle(api.budget.functions.moveMoney, () =>
 			Promise.resolve({
 				applied: [
 					{ categoryId: catA, before: 22_000, after: 17_000 },
@@ -504,7 +504,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 				]
 			})
 		);
-		handle(api.budget.applyPlan, (raw) => Promise.resolve(receiptFor(raw as PlanArgs)));
+		handle(api.budget.functions.applyPlan, (raw) => Promise.resolve(receiptFor(raw as PlanArgs)));
 
 		const budget = createBudget(makeView(20_000, 10_000, { targetA: 30_000, activityB: -15_000 }));
 		await budget.moveMoney(catA, catB, 5_000);
@@ -526,7 +526,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 			added: number;
 			applied: { categoryId: Id<'categories'>; before: number; after: number }[];
 		}>();
-		handle(api.budget.assignNeeded, () => pendingAssign.promise);
+		handle(api.budget.functions.assignNeeded, () => pendingAssign.promise);
 		harness.data = makeView(10_000, 10_000, { targetA: 30_000 });
 		const funding = budget.assignNeeded(catA, 'table');
 		await Promise.resolve();
@@ -562,14 +562,14 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		const pendingSave = deferred<{
 			applied: { categoryId: Id<'categories'>; before: number; after: number }[];
 		}>();
-		handle(api.budget.applyPlan, () =>
+		handle(api.budget.functions.applyPlan, () =>
 			Promise.resolve({
 				month: '2026-04',
 				applied: [{ categoryId: catA, before: 0, after: 10_000 }]
 			})
 		);
-		handle(api.budget.cover, () => pendingCover.promise);
-		handle(api.budget.setAssigned, () => pendingSave.promise);
+		handle(api.budget.functions.cover, () => pendingCover.promise);
+		handle(api.budget.functions.setAssigned, () => pendingSave.promise);
 
 		const budget = createBudget(makeView(0, 0, { activityB: -5_000 }));
 		await budget.applyPlan([{ categoryId: catA, amount: 10_000 }], { label: 'Initial' });
@@ -615,7 +615,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 	});
 
 	test('undo and redo return false without mutating while the query is stale or mismatched', async () => {
-		handle(api.budget.applyPlan, (raw) => {
+		handle(api.budget.functions.applyPlan, (raw) => {
 			const args = raw as PlanArgs;
 			const nextAssigned = args.changes[0]?.amount ?? 20_000;
 			harness.data = makeView(nextAssigned, 10_000, { month: args.month });

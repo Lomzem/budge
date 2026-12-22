@@ -5,11 +5,11 @@ import { createContext } from 'svelte';
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 
-export type Account = FunctionReturnType<typeof api.accounts.list>[number];
+export type Account = FunctionReturnType<typeof api.accounts.functions.list>[number];
 
 export class Accounts {
-	readonly #query: UseQueryReturn<typeof api.accounts.list>;
-	readonly #reorder = useMutation(api.accounts.reorder);
+	readonly #query: UseQueryReturn<typeof api.accounts.functions.list>;
+	readonly #reorder = useMutation(api.accounts.functions.reorder);
 	readonly all: Account[] = $derived.by(() => this.#query.data ?? []);
 	readonly cash = $derived(this.all.filter((account) => account.kind === 'cash'));
 	readonly credit = $derived(this.all.filter((account) => account.kind === 'creditCard'));
@@ -24,7 +24,7 @@ export class Accounts {
 	);
 
 	constructor(enabled: () => boolean) {
-		this.#query = useQuery(api.accounts.list, () => (enabled() ? {} : 'skip'));
+		this.#query = useQuery(api.accounts.functions.list, () => (enabled() ? {} : 'skip'));
 	}
 
 	find(accountId: string): Account | undefined {

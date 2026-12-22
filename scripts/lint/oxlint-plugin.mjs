@@ -5,6 +5,7 @@ import noEffectDefects from './rules/no-effect-defects.js';
 import shellQueries from './rules/shell-queries.js';
 import budgetMutationOwner from './rules/budget-mutation-owner.js';
 import featureBoundaries from './rules/feature-boundaries.js';
+import noConvexReexports from './rules/no-convex-reexports.js';
 import convex from './rules/convex.mjs';
 const browser = new Set([
 	...Object.keys(globals.browser).filter(
@@ -80,6 +81,7 @@ export default {
 		'shell-queries': shellQueries,
 		'budget-mutation-owner': budgetMutationOwner,
 		'feature-boundaries': featureBoundaries,
+		'no-convex-reexports': noConvexReexports,
 		'banned-copy': {
 			create: (context) =>
 				strings(context, (node, text) => {
@@ -141,11 +143,10 @@ export default {
 				.split('/')
 				.at(-1);
 			if (
-				(name === 'transactions' && has('refreshDerivedFields')) ||
-				(name === 'monthlyTotals' &&
-					['countTransaction', 'countTransactions', 'rebuildTotals'].some(has))
+				(name === 'ledger' && has('refreshDerivedFields')) ||
+				(name === 'totals' && ['countTransaction', 'countTransactions', 'rebuildTotals'].some(has))
 			)
-				return 'Call an operation in convex/lib/transactions.ts to maintain derived fields and totals.';
+				return 'Call an operation in convex/transactions/ledger.ts to maintain derived fields and totals.';
 		}),
 		'keep-in-url': imports(
 			(source, has) =>

@@ -17,8 +17,8 @@
 
 	let { onmoved, returnFocus }: { onmoved: () => void; returnFocus: FocusReturn } = $props();
 
-	const setCutoverDate = useMutation(api.settings.setCutoverDate);
-	const applyLaterCutover = useMutation(api.settings.applyLaterCutover);
+	const setCutoverDate = useMutation(api.cutover.functions.setCutoverDate);
+	const applyLaterCutover = useMutation(api.cutover.functions.applyLaterCutover);
 	const dialog = new DialogSession<Opening, 'move' | 'apply'>();
 	const moving = $derived(dialog.pending('move') || dialog.pending('apply'));
 	let error = $state('');

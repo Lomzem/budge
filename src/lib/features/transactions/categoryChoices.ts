@@ -4,7 +4,7 @@ import type { api } from '$convex/_generated/api';
 import type { Choices } from '$lib/shared/choices';
 import { optionOf, unlisted, type AccountChoice } from './transactionEditor';
 
-type CategoryList = FunctionReturnType<typeof api.categories.list>;
+type CategoryList = FunctionReturnType<typeof api.categories.functions.list>;
 
 export const TRANSFER_GROUP = 'Transfer to or from';
 

@@ -150,7 +150,7 @@ export const shell = {
 		title: 'the sidebar links and each Transactions count stay in place as the other count changes',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const changes = await withholdQueryResult(page, 'transactions:bankChangeCount');
+			const changes = await withholdQueryResult(page, 'transactions/functions:bankChangeCount');
 			const sidebar = page.getByRole('navigation', { name: 'Sections and Accounts' });
 			const links = SECTIONS.map((name) =>
 				sidebar.getByRole('link', { name: new RegExp(`^${name}`) })
@@ -210,13 +210,13 @@ export const shell = {
 		run: async (page, { step }) => {
 			const sidebar = page.getByRole('navigation', { name: 'Sections and Accounts' });
 			const heading = page.getByRole('heading', { level: 1, name: 'Settings', exact: true });
-			const settings = await withholdQueryResult(page, 'settings:get');
+			const settings = await withholdQueryResult(page, 'cutover/functions:get');
 
 			await step(
 				'with Settings still loading, a switch to Settings shows only the shell',
 				async () => {
 					await page.goto('/transactions');
-					await settings.resultsReachBrowser('owner:whoami', 'accounts:list');
+					await settings.resultsReachBrowser('auth/functions:whoami', 'accounts/functions:list');
 					await sidebar.getByRole('link', { name: /^Settings/ }).click();
 					await expect(page).toHaveURL(/\/settings$/);
 					await page.evaluate(
@@ -246,7 +246,7 @@ export const shell = {
 		title: 'when a query every Section reads fails, the app says so instead of loading forever',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const settings = await failQueryResult(page, 'settings:get');
+			const settings = await failQueryResult(page, 'cutover/functions:get');
 
 			await step('Budge reports the failure in place of every Section', async () => {
 				await page.goto('/');

@@ -69,7 +69,7 @@ export const splits = {
 			await step(
 				'start a $50.00 Transaction on Card and point at Split while the Payee’s remembered Category is still being looked up; the list holds still when the answer comes, so the click picks Split',
 				async () => {
-					const lookup = await withholdQueryResult(page, 'payees:lastCategory');
+					const lookup = await withholdQueryResult(page, 'payees/functions:lastCategory');
 					await page.goto('/');
 					await openAccount(page, 'Card');
 					await page.getByRole('button', { name: 'Add Transaction' }).click();

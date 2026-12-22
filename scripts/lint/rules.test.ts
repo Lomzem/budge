@@ -27,13 +27,18 @@ for (const name of ['test', 'expect'])
 			['e2e-imports', `e2e/fixture-${name}.${ext}.ts`, `import {${name}} from './test'`, 0]
 		);
 	}
-for (const file of ['lib/transactions', 'lib/monthlyTotals', 'migrations', 'seed'])
+for (const file of [
+	'transactions/ledger',
+	'transactions/totals',
+	'maintenance/migrations',
+	'maintenance/seed'
+])
 	cases.push(['owned-writes', 'convex/' + file + '.ts', raw, 0]);
-for (const file of ['lib/budget', 'migrations', 'seed'])
+for (const file of ['budget/model', 'maintenance/migrations', 'maintenance/seed'])
 	cases.push(['owned-writes', 'convex/' + file + '.ts', "ctx.db.insert('assignments',row)", 0]);
 cases.push(
-	['owned-writes', 'convex/lib/budget.ts', raw, 1],
-	['owned-writes', 'convex/lib/transactions.ts', "ctx.db.patch('assignments',id,{})", 1]
+	['owned-writes', 'convex/budget/model.ts', raw, 1],
+	['owned-writes', 'convex/transactions/ledger.ts', "ctx.db.patch('assignments',id,{})", 1]
 );
 for (const table of [
 	'transactions',
@@ -42,7 +47,7 @@ for (const table of [
 	'monthlyTotals',
 	'assignments'
 ]) {
-	for (const folder of ['convex', 'convex/lib'])
+	for (const folder of ['convex', 'convex/transactions', 'convex/budget'])
 		cases.push([
 			'owned-writes',
 			folder + '/' + table + '-write.ts',
@@ -82,13 +87,19 @@ cases.push(
 	[
 		'derived-imports',
 		'convex/unauthorized.ts',
-		"import {refreshDerivedFields} from './lib/transactions';import {countTransaction,countTransactions,rebuildTotals} from './lib/monthlyTotals';import {countTransaction as update} from './lib/monthlyTotals.ts';",
+		"import {refreshDerivedFields} from './transactions/ledger';import {countTransaction,countTransactions,rebuildTotals} from './transactions/totals';import {countTransaction as update} from './transactions/totals.ts';",
 		3
 	],
 	[
 		'derived-imports',
-		'convex/lib/allowed.ts',
-		"import {insertTransaction} from './transactions'",
+		'convex/transactions/unauthorized.ts',
+		"import {refreshDerivedFields} from './ledger';import * as totals from './totals';export {rebuildTotals} from './totals';",
+		3
+	],
+	[
+		'derived-imports',
+		'convex/transactions/allowed.ts',
+		"import {insertTransaction} from './ledger';import {accountBalances} from './totals'",
 		0
 	],
 	[
@@ -262,65 +273,104 @@ cases.push(
 		0
 	],
 	[
+		'no-schema-import-cycle',
+		'convex/export/functions.ts',
+		"import schema from '../schema'; const tables=schema.tables",
+		0
+	],
+	[
+		'no-convex-reexports',
+		'convex/doors/functions.ts',
+		"export const list=query({args:{},handler:read});export const sync=internalAction({args:{},handler:run});export const label='Doors';",
+		0
+	],
+	['no-convex-reexports', 'convex/doors/index.ts', "export {list} from './functions';", 1],
+	['no-convex-reexports', 'convex/doors/everything.ts', "export * from './functions.ts';", 1],
+	['no-convex-reexports', 'convex/doors/chained.ts', "export {list as rows} from './index';", 1],
+	[
+		'no-convex-reexports',
+		'convex/doors/rebound.ts',
+		"import {list,sync as run} from './functions';import * as doors from './functions';export {list};export const again=run;export const third=doors.list;export default list;",
+		4
+	],
+	[
+		'no-convex-reexports',
+		'convex/doors/helpers.ts',
+		"import {list,label as text} from './functions';export {label} from './functions';export {text};export type {Door} from './functions';export const used=()=>list;",
+		0
+	],
+	[
 		'budget-mutation-owner',
 		'src/lib/features/budget/direct-mutation.svelte',
 		script(
-			'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);'
+			'const set=useMutation(api.budget.functions.setAssigned);const apply=useMutation(api.budget.functions.applyPlan);'
 		),
 		2
 	],
 	[
 		'budget-mutation-owner',
 		'src/lib/features/categories/direct-budget-helper.ts',
-		'const { moveMoney } = api.budget; const b = api.budget; b.cover; api.budget["assignNeeded"]; api.budget.fundTargets; api.budget.futureMutation;',
+		'const { moveMoney } = api.budget.functions; const b = api.budget.functions; b.cover; api.budget["functions"]["assignNeeded"]; api.budget.functions.fundTargets; api.budget.functions.futureMutation;',
 		5
 	],
 	[
 		'budget-mutation-owner',
+		'src/lib/budget-module-alias.ts',
+		'const m = api.budget; m.functions.cover; const { functions } = api.budget; functions.cover; const { functions: f } = m; f.month; api.budget[moduleName].cover;',
+		3
+	],
+	[
+		'budget-mutation-owner',
+		'src/lib/other-feature-functions.ts',
+		'api.categories.functions.setTarget; const { functions } = api.accounts; functions.create;',
+		0
+	],
+	[
+		'budget-mutation-owner',
 		'src/lib/aliased-budget-import.ts',
-		'import { api as x } from "$convex/_generated/api"; x.budget.setAssigned; x.budget.month; const { budget: { futureMutation, month } } = x;',
+		'import { api as x } from "$convex/_generated/api"; x.budget.functions.setAssigned; x.budget.functions.month; const { budget: { functions: { futureMutation, month } } } = x;',
 		2
 	],
 	[
 		'budget-mutation-owner',
 		'src/lib/nested-destructure-budget.ts',
-		'const { budget: { setAssigned, month } } = api;',
+		'const { budget: { functions: { setAssigned, month } } } = api;',
 		1
 	],
 	[
 		'budget-mutation-owner',
 		'src/lib/quoted-month-destructure-budget.ts',
-		"const { 'month': query } = api.budget;",
+		"const { 'month': query } = api.budget.functions;",
 		0
 	],
 	[
 		'budget-mutation-owner',
 		'src/lib/quoted-budget-alias-destructure.ts',
-		"const { 'budget': b } = api; b.setAssigned;",
+		"const { 'budget': b } = api; b.functions.setAssigned;",
 		1
 	],
 	[
 		'budget-mutation-owner',
 		'src/lib/computed-key-destructure-budget.ts',
-		'const { [dynamicKey]: fn } = api.budget;',
+		'const { [dynamicKey]: fn } = api.budget.functions;',
 		1
 	],
 	[
 		'budget-mutation-owner',
 		'src/lib/features/budget/budget.svelte.ts',
-		'const set=useMutation(api.budget.setAssigned);const apply=useMutation(api.budget.applyPlan);const move=useMutation(api.budget.moveMoney);const cover=useMutation(api.budget.cover);const need=useMutation(api.budget.assignNeeded);const fund=useMutation(api.budget.fundTargets);',
+		'const set=useMutation(api.budget.functions.setAssigned);const apply=useMutation(api.budget.functions.applyPlan);const move=useMutation(api.budget.functions.moveMoney);const cover=useMutation(api.budget.functions.cover);const need=useMutation(api.budget.functions.assignNeeded);const fund=useMutation(api.budget.functions.fundTargets);',
 		0
 	],
 	[
 		'budget-mutation-owner',
 		'src/lib/budget-query-reader.ts',
-		'const q=useQuery(api.budget.month,{month,today});',
+		'const q=useQuery(api.budget.functions.month,{month,today});',
 		0
 	],
 	[
 		'budget-mutation-owner',
 		'src/lib/budget-consumer.test.ts',
-		'handle(api.budget.setAssigned,fn);handle(api.budget.applyPlan,fn);',
+		'handle(api.budget.functions.setAssigned,fn);handle(api.budget.functions.applyPlan,fn);',
 		0
 	]
 );
@@ -436,9 +486,9 @@ const Fx = E;
 <p>Choose an account to start.</p>
 <h2>Budget</h2><p class="text-muted-foreground">Net balance {total}</p>
 <p>Choose at most {limit} accounts.</p>
-<Child mutation={api.budget.setAssigned} />
-<Child mutation={convexApi.budget.applyPlan} />
-<Child query={api.budget.month} />
+<Child mutation={api.budget.functions.setAssigned} />
+<Child mutation={convexApi.budget.functions.applyPlan} />
+<Child query={api.budget.functions.month} />
 <button onclick={() => { try { save(); } catch { retry(); } }}>Save</button>
 <button onclick={() => { try { save(); } finally { stop(); } }}>Save</button>
 {(item as any).name}
@@ -455,10 +505,10 @@ const Fx = E;
 	expect(lines[4]).toMatch(/Handlers\.svelte:11:\d+ local\/no-effect-defects /);
 	expect(lines[5]).toMatch(/Handlers\.svelte:15:10 no-nested-ternary /);
 	expect(lines[6]).toMatch(
-		/Handlers\.svelte:21:\d+ local\/budget-mutation-owner .*src\/lib\/features\/budget\/budget\.svelte\.ts.*api\.budget\.setAssigned/
+		/Handlers\.svelte:21:\d+ local\/budget-mutation-owner .*src\/lib\/features\/budget\/budget\.svelte\.ts.*api\.budget\.functions\.setAssigned/
 	);
 	expect(lines[7]).toMatch(
-		/Handlers\.svelte:22:\d+ local\/budget-mutation-owner .*src\/lib\/features\/budget\/budget\.svelte\.ts.*api\.budget\.applyPlan/
+		/Handlers\.svelte:22:\d+ local\/budget-mutation-owner .*src\/lib\/features\/budget\/budget\.svelte\.ts.*api\.budget\.functions\.applyPlan/
 	);
 	expect(lines[8]).toMatch(/Handlers\.svelte:24:26 local\/no-try-catch /);
 	expect(lines[9]).toMatch(/Handlers\.svelte:25:26 local\/no-try-catch /);

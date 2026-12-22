@@ -298,7 +298,7 @@ export const transfers = {
 			const linked = page.getByRole('row').filter({ hasText: memo });
 			const leftovers = page.getByRole('row').filter({ hasText: /SAMPLE E2E XFER (IN|OUT)/ });
 
-			const lookup = await withholdQueryResult(page, 'transactions:transferCandidates');
+			const lookup = await withholdQueryResult(page, 'transactions/functions:transferCandidates');
 
 			await step('import the two sides into Savings and Checking', async () => {
 				await page.goto('/');

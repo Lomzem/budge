@@ -22,7 +22,7 @@ import {
 	type AssignmentIntent
 } from '$lib/shared/domain/money';
 
-export type BudgetView = FunctionReturnType<typeof api.budget.month>;
+export type BudgetView = FunctionReturnType<typeof api.budget.functions.month>;
 
 export interface UndoEntry {
 	readonly categoryId: Id<'categories'>;
@@ -110,14 +110,14 @@ export class BudgetMonth {
 
 	today = $state(localToday());
 	readonly #client = useConvexClient();
-	readonly #query: UseQueryReturn<typeof api.budget.month>;
-	readonly #setAssigned = useMutation(api.budget.setAssigned);
-	readonly #moveMoney = useMutation(api.budget.moveMoney);
-	readonly #cover = useMutation(api.budget.cover);
-	readonly #assignNeeded = useMutation(api.budget.assignNeeded);
-	readonly #fundTargets = useMutation(api.budget.fundTargets);
-	readonly #applyPlan = useMutation(api.budget.applyPlan);
-	readonly #setTarget = useMutation(api.categories.setTarget);
+	readonly #query: UseQueryReturn<typeof api.budget.functions.month>;
+	readonly #setAssigned = useMutation(api.budget.functions.setAssigned);
+	readonly #moveMoney = useMutation(api.budget.functions.moveMoney);
+	readonly #cover = useMutation(api.budget.functions.cover);
+	readonly #assignNeeded = useMutation(api.budget.functions.assignNeeded);
+	readonly #fundTargets = useMutation(api.budget.functions.fundTargets);
+	readonly #applyPlan = useMutation(api.budget.functions.applyPlan);
+	readonly #setTarget = useMutation(api.categories.functions.setTarget);
 
 	readonly #historyBusy = $derived.by(
 		() => this.#applyingPlanCount > 0 || this.#hasPendingMonthMutation(this.month)
@@ -159,7 +159,7 @@ export class BudgetMonth {
 	constructor(enabled: () => boolean, linkedMonth?: string) {
 		this.month = linkedMonth ?? monthOf(localToday());
 		this.#query = useQuery(
-			api.budget.month,
+			api.budget.functions.month,
 			() => (enabled() ? { month: this.month, today: this.today } : 'skip'),
 			{ keepPreviousData: true }
 		);
@@ -353,7 +353,7 @@ export class BudgetMonth {
 		);
 		return {
 			optimisticUpdate: (store) => {
-				const current = store.getQuery(api.budget.month, args);
+				const current = store.getQuery(api.budget.functions.month, args);
 				if (!current || current.month !== month) return;
 				if (conflict) {
 					if (change.kind !== 'setAssigned') return;
@@ -361,7 +361,7 @@ export class BudgetMonth {
 					const amount = row && this.#confirmedAssigned.get(row);
 					if (amount === undefined) return;
 					const restored = applyAssignedDelta(current, args.today, { ...change, amount });
-					if (restored) store.setQuery(api.budget.month, args, restored);
+					if (restored) store.setQuery(api.budget.functions.month, args, restored);
 					return;
 				}
 				if (bases.some(({ id, assigned }) => categoryIn(current, id)?.assigned !== assigned))
@@ -373,7 +373,7 @@ export class BudgetMonth {
 					if (!row || assigned === undefined || Math.abs(row.assigned) > MAX_CENTS) return;
 					this.#confirmedAssigned.set(row, assigned);
 				}
-				store.setQuery(api.budget.month, args, next);
+				store.setQuery(api.budget.functions.month, args, next);
 			}
 		};
 	}
@@ -395,7 +395,7 @@ export class BudgetMonth {
 		if (conflict) return;
 		return {
 			optimisticUpdate: (store) => {
-				const current = store.getQuery(api.budget.month, args);
+				const current = store.getQuery(api.budget.functions.month, args);
 				if (!current || current.month !== month) return;
 				if (bases.some(({ id, assigned }) => categoryIn(current, id)?.assigned !== assigned))
 					return;
@@ -406,7 +406,7 @@ export class BudgetMonth {
 					if (!row || assigned === undefined || Math.abs(row.assigned) > MAX_CENTS) return;
 					this.#confirmedAssigned.set(row, assigned);
 				}
-				store.setQuery(api.budget.month, args, next);
+				store.setQuery(api.budget.functions.month, args, next);
 			}
 		};
 	}
@@ -498,7 +498,7 @@ export class BudgetMonth {
 		const epoch = this.#mutationEpoch.get(key) ?? 0;
 		this.#adjustPending([key], 1);
 		const found = await attempt(() =>
-			this.#client.query(api.budget.month, { month, today: this.today })
+			this.#client.query(api.budget.functions.month, { month, today: this.today })
 		);
 		this.#adjustPending([key], -1);
 		if (this.#destroyed || this.hasPendingBudgetMutation(month, categoryId)) return;
@@ -904,7 +904,7 @@ export class BudgetMonth {
 
 	async setTarget(
 		categoryId: Id<'categories'>,
-		target: FunctionArgs<typeof api.categories.setTarget>['target']
+		target: FunctionArgs<typeof api.categories.functions.setTarget>['target']
 	) {
 		await this.#setTarget({ categoryId, target });
 		this.#actionError = '';

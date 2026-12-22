@@ -54,8 +54,8 @@
 		type World
 	} from './transactionEditor';
 
-	type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
-	type Edit = FunctionArgs<typeof api.transactions.update>;
+	type Row = FunctionReturnType<typeof api.transactions.functions.list>['page'][number];
+	type Edit = FunctionArgs<typeof api.transactions.functions.update>;
 
 	let {
 		open = $bindable(false),
@@ -80,13 +80,13 @@
 	} = $props();
 
 	const accounts = getAccounts();
-	const create = useMutation(api.transactions.create);
-	const update = useMutation(api.transactions.update);
-	const remove = useMutation(api.transactions.remove);
-	const approve = useMutation(api.transactions.approve);
-	const unmatch = useMutation(api.imports.unmatch);
-	const resolveBankChange = useMutation(api.imports.resolveBankChange);
-	const unlock = useMutation(api.transactions.unlock);
+	const create = useMutation(api.transactions.functions.create);
+	const update = useMutation(api.transactions.functions.update);
+	const remove = useMutation(api.transactions.functions.remove);
+	const approve = useMutation(api.transactions.functions.approve);
+	const unmatch = useMutation(api.imports.functions.unmatch);
+	const resolveBankChange = useMutation(api.imports.functions.resolveBankChange);
+	const unlock = useMutation(api.transactions.functions.unlock);
 	const { categories, payees } = getShellQueries();
 
 	const freshDraft = () =>
@@ -135,7 +135,7 @@
 	let bankChange: HTMLElement | null = $state(null);
 
 	const payeeMemory = useQuery(
-		api.payees.lastCategory,
+		api.payees.functions.lastCategory,
 		() => (open ? memoryQuery(draft) : undefined) ?? 'skip'
 	);
 	const world: World = $derived({
@@ -153,7 +153,7 @@
 	}
 
 	const linkCandidates = useQuery(
-		api.transactions.transferCandidates,
+		api.transactions.functions.transferCandidates,
 		() => (open && !retrying ? linkQuery(draft, world) : undefined) ?? 'skip'
 	);
 	const candidates = $derived(lookupOf(linkCandidates));

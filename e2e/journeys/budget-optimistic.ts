@@ -16,8 +16,8 @@ import {
 	type Journey
 } from './journey';
 
-const save = 'budget:setAssigned';
-const move = 'budget:moveMoney';
+const save = 'budget/functions:setAssigned';
+const move = 'budget/functions:moveMoney';
 
 async function assign(field: Locator, text: string) {
 	await field.fill(text);
@@ -253,8 +253,8 @@ export const optimisticBudget = {
 			'cash cover and target funding update totals immediately and a keyboard retry funds the target once',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const cover = 'budget:cover';
-			const fund = 'budget:assignNeeded';
+			const cover = 'budget/functions:cover';
+			const fund = 'budget/functions:assignNeeded';
 			const writes = await failFirstCallTo(page, cover, fund);
 			await page.setViewportSize({ width: 1280, height: 800 });
 			await openBudget(page);

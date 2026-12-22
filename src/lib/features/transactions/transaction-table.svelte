@@ -66,8 +66,8 @@
 	} from './domain/transactionFilters';
 	import TransactionFilters from './transaction-filters.svelte';
 
-	type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
-	type Categorized = FunctionReturnType<typeof api.transactions.categorizeMany>;
+	type Row = FunctionReturnType<typeof api.transactions.functions.list>['page'][number];
+	type Categorized = FunctionReturnType<typeof api.transactions.functions.categorizeMany>;
 	type Undoable = { scopeKey: string; typedSearch: string; text: string } & (
 		| { kind: 'approved'; transactionIds: Id<'transactions'>[] }
 		| { kind: 'categorized'; record: Categorized; label: string }
@@ -141,7 +141,7 @@
 			? filterValues.payeeId
 			: undefined
 	);
-	const savedPayee = useQuery(api.payees.get, () =>
+	const savedPayee = useQuery(api.payees.functions.get, () =>
 		missingPayee === undefined ? 'skip' : { payeeId: missingPayee }
 	);
 	const payees = $derived(
@@ -201,7 +201,7 @@
 	const filtering = $derived(Object.keys(filters).length > 0);
 
 	const first = usePaginatedQuery(
-		api.transactions.list,
+		api.transactions.functions.list,
 		() => {
 			if (offered === undefined) return 'skip';
 			return filtering ? { ...scope, ...filters } : { ...scope, approval: 'unapproved' as const };
@@ -212,7 +212,7 @@
 		!filtering || (filters.categoryId !== undefined && filters.bankChanges === undefined)
 	);
 	const second = usePaginatedQuery(
-		api.transactions.list,
+		api.transactions.functions.list,
 		() => {
 			if (first.status !== 'Exhausted' || !hasSecond) return 'skip';
 			return filtering
@@ -221,10 +221,10 @@
 		},
 		{ initialNumItems: PAGE_SIZE }
 	);
-	const accountUnapproved = useQuery(api.transactions.unapprovedCount, () =>
+	const accountUnapproved = useQuery(api.transactions.functions.unapprovedCount, () =>
 		offered === undefined || scopeAccountId === undefined ? 'skip' : { accountId: scopeAccountId }
 	);
-	const accountBankChanges = useQuery(api.transactions.bankChangeCount, () =>
+	const accountBankChanges = useQuery(api.transactions.functions.bankChangeCount, () =>
 		offered !== undefined && filters.bankChanges && scopeAccountId !== undefined
 			? { accountId: scopeAccountId }
 			: 'skip'
@@ -236,14 +236,14 @@
 		scopeAccountId === undefined ? shellQueries.bankChangeCount : accountBankChanges
 	);
 	const bankChangesCut = $derived(bankChangeCount.data?.complete === false);
-	const setCleared = useMutation(api.transactions.setCleared);
-	const approve = useMutation(api.transactions.approve);
-	const approveAll = useMutation(api.transactions.approveAll);
-	const approveMany = useMutation(api.transactions.approveMany);
-	const unapprove = useMutation(api.transactions.unapprove);
-	const categorize = useMutation(api.transactions.categorize);
-	const categorizeMany = useMutation(api.transactions.categorizeMany);
-	const undoCategorizeMany = useMutation(api.transactions.undoCategorizeMany);
+	const setCleared = useMutation(api.transactions.functions.setCleared);
+	const approve = useMutation(api.transactions.functions.approve);
+	const approveAll = useMutation(api.transactions.functions.approveAll);
+	const approveMany = useMutation(api.transactions.functions.approveMany);
+	const unapprove = useMutation(api.transactions.functions.unapprove);
+	const categorize = useMutation(api.transactions.functions.categorize);
+	const categorizeMany = useMutation(api.transactions.functions.categorizeMany);
+	const undoCategorizeMany = useMutation(api.transactions.functions.undoCategorizeMany);
 	const convex = useConvexClient();
 	interface PendingPick {
 		option: string;
@@ -267,7 +267,7 @@
 	} | null>(null);
 	let replacementOpener: HTMLElement | undefined;
 	let preset = $state<string | undefined>();
-	const resolveBankChange = useMutation(api.imports.resolveBankChange);
+	const resolveBankChange = useMutation(api.imports.functions.resolveBankChange);
 	let resolving = $state(false);
 	const removal = new DialogSession<{ row: Row; importId: Id<'imports'>; payee: string }>();
 	const confirmRemoval = $derived(removal.current);
@@ -727,7 +727,7 @@
 		if (choice?.kind !== 'transfer' || row.bankRows.length === 0) return false;
 		if (row.transfer?.accountId === choice.accountId) return false;
 		const found = await attempt(() =>
-			convex.query(api.transactions.transferCandidates, {
+			convex.query(api.transactions.functions.transferCandidates, {
 				transferAccountId: choice.accountId,
 				date: row.date,
 				amount: row.amount

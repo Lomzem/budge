@@ -168,7 +168,7 @@ export const accounts = {
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
-			const network = await holdResponseTo(page, 'accounts:setStartingBalance');
+			const network = await holdResponseTo(page, 'accounts/functions:setStartingBalance');
 			const savingsEntry = '9,999.99';
 
 			const before = await step(
@@ -281,7 +281,7 @@ export const accounts = {
 			await step(
 				'bring Sample Savings Plus into Savings with a $1,000.00 Starting Balance',
 				async () => {
-					const suggestion = await holdRequestTo(page, 'heldAccounts:suggestStartingBalance');
+					const suggestion = await holdRequestTo(page, 'bank/functions:suggestStartingBalance');
 					const held = await openHeld(
 						page,
 						'Sample Savings Plus ending 4417',
@@ -566,7 +566,7 @@ export const accounts = {
 		title: 'a late bank estimate respects edits, including a cleared starting balance',
 		fixture: 'bank-sync',
 		run: async (page) => {
-			const path = 'heldAccounts:suggestStartingBalance';
+			const path = 'bank/functions:suggestStartingBalance';
 			const bank = await answerInsteadOfServer(page, path);
 			const estimate = {
 				kind: 'suggested',
@@ -625,7 +625,7 @@ export const accounts = {
 			await step(
 				'at 320 px, set Sample Savings Plus up into Savings and skip its starting balance: its Check balance takes focus',
 				async () => {
-					const current = await withholdQueryResult(page, 'accounts:startingBalance');
+					const current = await withholdQueryResult(page, 'accounts/functions:startingBalance');
 					await page.setViewportSize({ width: 320, height: 640 });
 					const stopTouch = await useATouchScreen(page);
 					await openHeld(page, 'Sample Savings Plus ending 4417');

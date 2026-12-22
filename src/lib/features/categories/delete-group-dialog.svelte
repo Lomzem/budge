@@ -22,7 +22,7 @@
 		groups: readonly ManagedGroup[];
 	} = $props();
 
-	const removeGroup = useMutation(api.categories.removeGroup);
+	const removeGroup = useMutation(api.categories.functions.removeGroup);
 
 	const dialog = new DialogSession();
 	let destinationId = $state('');

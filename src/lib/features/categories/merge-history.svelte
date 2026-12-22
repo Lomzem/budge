@@ -3,7 +3,8 @@
 
 	import type { api } from '$convex/_generated/api';
 
-	let { preview }: { preview: FunctionReturnType<typeof api.categories.mergePreview> } = $props();
+	let { preview }: { preview: FunctionReturnType<typeof api.categories.functions.mergePreview> } =
+		$props();
 
 	const rows = $derived([
 		{ label: 'Transactions', count: preview.transactions },

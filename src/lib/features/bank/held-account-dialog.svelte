@@ -96,11 +96,11 @@
 	async function saveChoice(request: Choice): Promise<MappedAccount | 'ignored' | null> {
 		const { connectionAccountId, choice, name, kind } = request;
 		if (choice === 'ignore') {
-			await client.mutation(api.heldAccounts.ignore, { connectionAccountId });
+			await client.mutation(api.bank.functions.ignoreHeldAccount, { connectionAccountId });
 			return 'ignored';
 		}
 		if (choice === 'new') {
-			const accountId = await client.mutation(api.heldAccounts.createAccount, {
+			const accountId = await client.mutation(api.bank.functions.createHeldAccount, {
 				connectionAccountId,
 				name,
 				kind
@@ -110,7 +110,10 @@
 		const account = accounts.find(choice);
 		if (account === undefined) return null;
 		const target = { _id: account._id, kind: account.kind, name: account.name };
-		await client.mutation(api.heldAccounts.map, { connectionAccountId, accountId: target._id });
+		await client.mutation(api.bank.functions.mapHeldAccount, {
+			connectionAccountId,
+			accountId: target._id
+		});
 		return target;
 	}
 

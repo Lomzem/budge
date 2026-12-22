@@ -16,9 +16,9 @@
 	import { formatCents, parseCents } from '$lib/shared/domain/money';
 	import { getShellQueries } from '$lib/features/shell';
 
-	type Evidence = FunctionReturnType<typeof api.heldAccounts.startingBalanceEvidence>;
+	type Evidence = FunctionReturnType<typeof api.bank.functions.startingBalanceEvidence>;
 	type Imported = Evidence['imported'];
-	type Suggestion = FunctionReturnType<typeof api.heldAccounts.suggestStartingBalance>;
+	type Suggestion = FunctionReturnType<typeof api.bank.functions.suggestStartingBalance>;
 
 	let {
 		account,
@@ -32,8 +32,10 @@
 
 	const client = useConvexClient();
 	const bank = getBankConnections();
-	const current = useQuery(api.accounts.startingBalance, () => ({ accountId: account._id }));
-	const evidence = useQuery(api.heldAccounts.startingBalanceEvidence, () => ({
+	const current = useQuery(api.accounts.functions.startingBalance, () => ({
+		accountId: account._id
+	}));
+	const evidence = useQuery(api.bank.functions.startingBalanceEvidence, () => ({
 		accountId: account._id
 	}));
 	const { settings } = getShellQueries();
@@ -108,7 +110,7 @@
 		asked = null;
 		unasked = 'Asking the bank…';
 		const answer = await step.run('suggest', () =>
-			client.action(api.heldAccounts.suggestStartingBalance, { accountId })
+			client.action(api.bank.functions.suggestStartingBalance, { accountId })
 		);
 		if (!answer.ok) {
 			const reason = answer.error?.message ?? "Budge couldn't ask the bank for a balance.";
@@ -146,7 +148,7 @@
 		error = '';
 		invalid = '';
 		const saved = await step.run('confirm', () =>
-			client.mutation(api.accounts.setStartingBalance, { accountId, startingBalance })
+			client.mutation(api.accounts.functions.setStartingBalance, { accountId, startingBalance })
 		);
 		if (!saved.ok) {
 			error = saved.error?.message ?? "Budge couldn't save the starting balance. Try again.";

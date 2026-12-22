@@ -21,9 +21,9 @@
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import { getShellQueries } from '$lib/features/shell';
 
-	type FileRows = FunctionArgs<typeof api.imports.commit>['rows'];
+	type FileRows = FunctionArgs<typeof api.imports.functions.commit>['rows'];
 	type PreviewCandidate = Extract<
-		FunctionReturnType<typeof api.imports.preview>[number],
+		FunctionReturnType<typeof api.imports.functions.preview>[number],
 		{ kind: 'ask' }
 	>['candidates'][number];
 
@@ -34,14 +34,14 @@
 
 	const accounts = getAccounts();
 	const { settings } = getShellQueries();
-	const commit = useMutation(api.imports.commit);
+	const commit = useMutation(api.imports.functions.commit);
 
 	let accountId = $state('');
 	let file: BankFile | undefined = $state();
 
 	let picks: string[] = $state([]);
 	let error = $state('');
-	let receipt = $state<FunctionReturnType<typeof api.imports.commit>>();
+	let receipt = $state<FunctionReturnType<typeof api.imports.functions.commit>>();
 	const review = $derived(receipt && 'review' in receipt ? receipt.review : []);
 	let reviewing = $state(false);
 	const excluded = $derived(
@@ -57,7 +57,7 @@
 	let fileField = $state<HTMLInputElement | null>(null);
 
 	const preview = useQuery(
-		api.imports.preview,
+		api.imports.functions.preview,
 		() =>
 			open && account && file && file.rows.length > 0
 				? { accountId: account._id, source: file.source, rows: rowsWithPicks(file) }

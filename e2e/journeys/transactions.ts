@@ -120,7 +120,7 @@ export const transactions = {
 		title: 'a save that finishes after the dialog was closed leaves the next opening alone',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const create = await holdResponseTo(page, 'transactions:create');
+			const create = await holdResponseTo(page, 'transactions/functions:create');
 			const slowPayee = 'Smoke Test Slow Bakery';
 			const adding = page.getByRole('dialog', { name: 'Add Transaction' });
 			const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
@@ -161,7 +161,7 @@ export const transactions = {
 			});
 
 			await step('a keyboard save locks a split until the server rejects its date', async () => {
-				const split = await holdResponseTo(page, 'transactions:create');
+				const split = await holdResponseTo(page, 'transactions/functions:create');
 				await page.goto('/transactions');
 				await page.getByRole('button', { name: 'Add Transaction' }).click();
 				const account = adding.getByRole('combobox', { name: 'Account' });
@@ -209,7 +209,7 @@ export const transactions = {
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
-			const create = await holdResponseTo(page, 'transactions:create');
+			const create = await holdResponseTo(page, 'transactions/functions:create');
 			const dialog = page.getByRole('dialog', { name: 'Add Transaction' });
 			const balance = () => centsIn(page.getByTestId('account-balance'));
 			const saveAndAdd = dialog.getByRole('button', { name: 'Save and add another' });
@@ -502,7 +502,7 @@ export const transactions = {
 			'a Category picked while the row’s earlier pick is still saving, or still looking for a Transfer to link, wins, and the earlier pick finishing late does not put it back',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const categorize = await holdResponseTo(page, 'transactions:categorize');
+			const categorize = await holdResponseTo(page, 'transactions/functions:categorize');
 			const category = page
 				.getByRole('button', { name: /Category of Sample Utility Co on / })
 				.first();
@@ -534,7 +534,7 @@ export const transactions = {
 				await expect(category).toHaveAccessibleName(/^Dining Out, /);
 			});
 
-			const lookup = await withholdQueryResult(page, 'transactions:transferCandidates');
+			const lookup = await withholdQueryResult(page, 'transactions/functions:transferCandidates');
 
 			const imported = await step(
 				'reload so searches for a Transfer to link are held, then on an imported row pick Transfer: Savings and, while its search is held, Groceries, which saves',
@@ -570,27 +570,27 @@ export const transactions = {
 			await step('a refused Category or Cleared change restores the original row', async () => {
 				const failed = await failFirstCallTo(
 					page,
-					'transactions:categorize',
-					'transactions:setCleared'
+					'transactions/functions:categorize',
+					'transactions/functions:setCleared'
 				);
 				await page.goto('/transactions');
 				const picker = page.getByRole('button', { name: /Category of SAMPLE BOOKSHOP 0193 on / });
 				const cleared = page.getByRole('checkbox', { name: /^Cleared: SAMPLE BOOKSHOP 0193,/ });
 				await expect(picker).toHaveText('Uncategorized');
 				await choose(picker, 'Coffee');
-				await failed.called('transactions:categorize');
+				await failed.called('transactions/functions:categorize');
 				await expect(picker).toHaveText('Coffee');
-				failed.failWithServerError('transactions:categorize');
+				failed.failWithServerError('transactions/functions:categorize');
 				await expect(picker).toHaveText('Uncategorized');
 				await expect(
 					page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ })
 				).toBeEnabled();
 				await expect(cleared).toBeChecked();
 				await cleared.click();
-				await failed.called('transactions:setCleared');
+				await failed.called('transactions/functions:setCleared');
 				await expect(cleared).not.toBeChecked();
 				await expect(cleared).toBeDisabled();
-				failed.failWithServerError('transactions:setCleared');
+				failed.failWithServerError('transactions/functions:setCleared');
 				await expect(cleared).toBeChecked();
 				await expect(page.getByRole('alert')).toContainText("couldn't change Cleared");
 				await cleared.click();
@@ -608,7 +608,7 @@ export const transactions = {
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
-			const held = await holdResponseTo(page, 'transactions:approve');
+			const held = await holdResponseTo(page, 'transactions/functions:approve');
 			const approveAll = page.getByRole('button', { name: /^Approve (all )?\d/ });
 			const waitingHeading = page.getByRole('rowheader', { name: 'Unapproved', exact: true });
 			const unapprovedRows = () =>
@@ -681,15 +681,15 @@ export const transactions = {
 				async () => {
 					const refusal = await failFirstCallTo(
 						page,
-						'transactions:approve',
-						'transactions:unapprove'
+						'transactions/functions:approve',
+						'transactions/functions:unapprove'
 					);
 					await reloadOnceSaved(page);
 					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
 					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
 					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
 					await bookshop.click();
-					await refusal.called('transactions:approve');
+					await refusal.called('transactions/functions:approve');
 					await expect(pending).toBeDisabled();
 					await pending.press('Enter');
 					await hardware.click();
@@ -704,17 +704,17 @@ export const transactions = {
 					await expect(transactionsLink(total - 1)).toBeVisible();
 					const searchbox = page.getByRole('searchbox', { name: 'Search' });
 					await searchbox.focus();
-					refusal.failWithServerError('transactions:approve');
+					refusal.failWithServerError('transactions/functions:approve');
 					await expect(bookshop).toBeEnabled();
 					await expect(searchbox).toBeFocused();
 					await expect(page.getByRole('alert')).toHaveText(
 						"Budge couldn't approve SAMPLE BOOKSHOP 0193. Try again."
 					);
 					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
-					refusal.failNext('transactions:approve');
+					refusal.failNext('transactions/functions:approve');
 					await bookshop.click();
-					await refusal.called('transactions:approve');
-					refusal.failWithServerError('transactions:approve');
+					await refusal.called('transactions/functions:approve');
+					refusal.failWithServerError('transactions/functions:approve');
 					await expect(bookshop).toBeEnabled();
 					await expect(page.getByRole('alert')).toHaveText(
 						"Budge couldn't approve SAMPLE BOOKSHOP 0193. Try again."
@@ -722,13 +722,13 @@ export const transactions = {
 					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
 					const undo = page.getByRole('button', { name: 'Undo', exact: true });
 					await undo.click();
-					await refusal.called('transactions:unapprove');
+					await refusal.called('transactions/functions:unapprove');
 					const unrelatedCategory = page
 						.getByRole('button', { name: /Category of Sample Utility Co on / })
 						.first();
 					await choose(unrelatedCategory, 'Coffee');
 					await expect(unrelatedCategory).toHaveAccessibleName(/^Coffee, /);
-					refusal.failWithServerError('transactions:unapprove');
+					refusal.failWithServerError('transactions/functions:unapprove');
 					await expect(page.getByRole('alert')).toHaveText(
 						"Budge couldn't undo the approvals. Try again."
 					);
@@ -774,7 +774,7 @@ export const transactions = {
 			const waiting = await step(
 				'Approve all shows Approving…, blocks overlapping row Approve by pointer and keyboard, and offers Undo',
 				async () => {
-					const heldBulk = await holdResponseTo(page, 'transactions:approveAll');
+					const heldBulk = await holdResponseTo(page, 'transactions/functions:approveAll');
 					await reloadOnceSaved(page);
 					const before = await allUnapproved();
 					const bookshopApprove = page.getByRole('button', {
@@ -868,7 +868,7 @@ export const transactions = {
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
-			const late = await holdResponseTo(page, 'transactions:approve');
+			const late = await holdResponseTo(page, 'transactions/functions:approve');
 			await page.goto('/transactions');
 			const approveAll = page.getByRole('button', { name: /^Approve all \d/ });
 			const total = Number(/\d+/.exec((await approveAll.textContent()) ?? '')?.[0]);
@@ -891,7 +891,7 @@ export const transactions = {
 					).toBeVisible();
 					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
 					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
-					const undo = await holdResponseTo(page, 'transactions:unapprove');
+					const undo = await holdResponseTo(page, 'transactions/functions:unapprove');
 					await reloadOnceSaved(page);
 					await expect(
 						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
@@ -927,27 +927,27 @@ export const transactions = {
 				async () => {
 					const refusal = await failFirstCallTo(
 						page,
-						'transactions:approve',
-						'transactions:unapprove',
-						'transactions:approveMany',
-						'transactions:undoCategorizeMany'
+						'transactions/functions:approve',
+						'transactions/functions:unapprove',
+						'transactions/functions:approveMany',
+						'transactions/functions:undoCategorizeMany'
 					);
 					await reloadOnceSaved(page);
 					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
 					const petSupply = page.getByRole('button', { name: /^Approve SAMPLE PET SUPPLY 0311,/ });
 					const undo = page.getByRole('button', { name: 'Undo', exact: true });
 					await hardware.click();
-					await refusal.called('transactions:approve');
-					refusal.forward('transactions:approve');
+					await refusal.called('transactions/functions:approve');
+					refusal.forward('transactions/functions:approve');
 					await expect(page.getByText('Approved SAMPLE HARDWARE 2208.')).toBeVisible();
-					refusal.failNext('transactions:approve');
+					refusal.failNext('transactions/functions:approve');
 					await petSupply.click();
-					await refusal.called('transactions:approve');
+					await refusal.called('transactions/functions:approve');
 					await undo.click();
-					await refusal.called('transactions:unapprove');
-					refusal.forward('transactions:approve');
+					await refusal.called('transactions/functions:unapprove');
+					refusal.forward('transactions/functions:approve');
 					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
-					refusal.failWithServerError('transactions:unapprove');
+					refusal.failWithServerError('transactions/functions:unapprove');
 					await expect(page.getByRole('alert')).toHaveText("Budge couldn't undo the approvals.");
 					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
 					await undo.click();
@@ -969,13 +969,13 @@ export const transactions = {
 					await expect(page.getByText('1 Transaction now Groceries.')).toBeVisible();
 					await petBox.check();
 					await page.getByRole('button', { name: 'Approve 1 selected', exact: true }).click();
-					await refusal.called('transactions:approveMany');
+					await refusal.called('transactions/functions:approveMany');
 					await page.getByRole('button', { name: 'Clear selection', exact: true }).click();
 					await undo.click();
-					await refusal.called('transactions:undoCategorizeMany');
-					refusal.forward('transactions:approveMany');
+					await refusal.called('transactions/functions:undoCategorizeMany');
+					refusal.forward('transactions/functions:approveMany');
 					await expect(petSupply).toHaveCount(0);
-					refusal.failWithServerError('transactions:undoCategorizeMany');
+					refusal.failWithServerError('transactions/functions:undoCategorizeMany');
 					await waitUntilSaved(page);
 					await expect(undo).toHaveCount(0);
 					await expect(page.getByRole('alert')).toHaveText('');
@@ -1131,7 +1131,7 @@ export const transactions = {
 			await step(
 				'while bulk Categorize is held, the checked row disables Approve and Edit while an unrelated row approves, then release clears selection without overwriting the newer Undo',
 				async () => {
-					const saving = await holdRequestTo(page, 'transactions:categorizeMany');
+					const saving = await holdRequestTo(page, 'transactions/functions:categorizeMany');
 					await page.goto('/transactions');
 					const bookshopApprove = page.getByRole('button', {
 						name: /^Approve SAMPLE BOOKSHOP 0193,/
@@ -1166,23 +1166,23 @@ export const transactions = {
 
 					const both = await holdRequestsTo(
 						page,
-						'transactions:categorizeMany',
-						'transactions:approve'
+						'transactions/functions:categorizeMany',
+						'transactions/functions:approve'
 					);
 					await reloadOnceSaved(page);
 					await bookshop.check();
 					await choose(bulk, 'Groceries');
-					await both.held('transactions:categorizeMany');
+					await both.held('transactions/functions:categorizeMany');
 					await petSupplyApprove.click();
-					await both.held('transactions:approve');
-					both.release('transactions:categorizeMany');
+					await both.held('transactions/functions:approve');
+					both.release('transactions/functions:categorizeMany');
 					await expect(picked).toHaveCount(0);
 					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Groceries, /);
 					await expect(page.getByText('1 Transaction now Groceries.')).toBeVisible();
 					await choose(categoryIn(bookshop), 'Coffee');
 					await expect(categoryIn(bookshop)).toHaveAccessibleName(/^Coffee, /);
 					await expect(undo).toHaveCount(0);
-					both.release('transactions:approve');
+					both.release('transactions/functions:approve');
 					await expect(petSupplyApprove).toHaveCount(0);
 					await expect(page.getByText('Approved SAMPLE PET SUPPLY 0311.')).toBeVisible();
 					await undo.click();
@@ -1236,7 +1236,7 @@ export const transactions = {
 			await step(
 				'a bulk save that lands after its selection was cleared and another row checked leaves that row checked and focused, and offers no Undo',
 				async () => {
-					const saving = await holdResponseTo(page, 'transactions:categorizeMany');
+					const saving = await holdResponseTo(page, 'transactions/functions:categorizeMany');
 					await page.goto('/transactions');
 					await bookshop.check();
 					await choose(bulk, 'Groceries');
@@ -1278,7 +1278,7 @@ export const transactions = {
 				'at 320 px a tap that starts while the Approved rows load cannot select them when they arrive',
 				async () => {
 					await page.setViewportSize({ width: 320, height: 640 });
-					const list = await withholdQueryResult(page, 'transactions:list');
+					const list = await withholdQueryResult(page, 'transactions/functions:list');
 					await reloadOnceSaved(page);
 					await list.received(0);
 					list.releaseOne(0);

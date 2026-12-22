@@ -10,9 +10,9 @@ const pageSize = 500;
 
 export async function fetchExport(client: ConvexClient): Promise<BudgetExport> {
 	const data: BudgetExport = {};
-	for (const table of await client.query(api.export.tables, {})) {
+	for (const table of await client.query(api.export.functions.tables, {})) {
 		data[table] = await readAllPages(
-			(paginationOpts) => client.query(api.export.page, { table, paginationOpts }),
+			(paginationOpts) => client.query(api.export.functions.page, { table, paginationOpts }),
 			{ numItems: pageSize }
 		);
 	}

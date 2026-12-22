@@ -4,11 +4,11 @@ import { createContext } from 'svelte';
 import { api } from '$convex/_generated/api';
 
 export class ShellQueries {
-	readonly settings: UseQueryReturn<typeof api.settings.get>;
-	readonly unapprovedCount: UseQueryReturn<typeof api.transactions.unapprovedCount>;
-	readonly bankChangeCount: UseQueryReturn<typeof api.transactions.bankChangeCount>;
-	readonly categories: UseQueryReturn<typeof api.categories.list>;
-	readonly payees: UseQueryReturn<typeof api.payees.list>;
+	readonly settings: UseQueryReturn<typeof api.cutover.functions.get>;
+	readonly unapprovedCount: UseQueryReturn<typeof api.transactions.functions.unapprovedCount>;
+	readonly bankChangeCount: UseQueryReturn<typeof api.transactions.functions.bankChangeCount>;
+	readonly categories: UseQueryReturn<typeof api.categories.functions.list>;
+	readonly payees: UseQueryReturn<typeof api.payees.functions.list>;
 	readonly settled = $derived.by(() =>
 		this.#all().every((query) => query.data !== undefined || query.error !== undefined)
 	);
@@ -16,11 +16,11 @@ export class ShellQueries {
 
 	constructor(enabled: () => boolean) {
 		const args = () => (enabled() ? {} : 'skip');
-		this.settings = useQuery(api.settings.get, args);
-		this.unapprovedCount = useQuery(api.transactions.unapprovedCount, args);
-		this.bankChangeCount = useQuery(api.transactions.bankChangeCount, args);
-		this.categories = useQuery(api.categories.list, args);
-		this.payees = useQuery(api.payees.list, args);
+		this.settings = useQuery(api.cutover.functions.get, args);
+		this.unapprovedCount = useQuery(api.transactions.functions.unapprovedCount, args);
+		this.bankChangeCount = useQuery(api.transactions.functions.bankChangeCount, args);
+		this.categories = useQuery(api.categories.functions.list, args);
+		this.payees = useQuery(api.payees.functions.list, args);
 	}
 
 	#all() {

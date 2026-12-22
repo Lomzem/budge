@@ -23,8 +23,8 @@ test('a disposable backend can load bank sync, empty every table and seed again'
 	vi.stubEnv('BUDGE_TEST_ORIGIN', origin);
 	vi.stubEnv('CONVEX_CLOUD_URL', origin);
 	const t = convexTest(schema, modules);
-	await t.mutation(internal.seed.run, {});
-	await t.mutation(internal.seedBankSync.run, {});
+	await t.mutation(internal.maintenance.seed.run, {});
+	await t.mutation(internal.maintenance.seedBankSync.run, {});
 	expect(await t.run((ctx) => ctx.db.query('bankConnections').first())).not.toBeNull();
 	let cleared = 0;
 	for (let batch = 0; batch < 10; batch++) {
@@ -37,9 +37,12 @@ test('a disposable backend can load bank sync, empty every table and seed again'
 		for (const table of Object.keys(schema.tables) as TableNames[])
 			expect(await ctx.db.query(table).first(), table).toBeNull();
 	});
-	await t.mutation(internal.seed.run, {});
+	await t.mutation(internal.maintenance.seed.run, {});
 	expect(await t.run((ctx) => ctx.db.query('accounts').first())).not.toBeNull();
-	const receipt = await t.mutation(reset, { origin, seeds: ['seed:run', 'seedBankSync:run'] });
+	const receipt = await t.mutation(reset, {
+		origin,
+		seeds: ['maintenance/seed:run', 'maintenance/seedBankSync:run']
+	});
 	expect(receipt.deleted).toBeGreaterThan(0);
 	expect(receipt.seeded).toBe(true);
 	expect(await t.run((ctx) => ctx.db.query('bankConnections').collect())).toHaveLength(4);
@@ -57,7 +60,7 @@ test.each([
 	const t = convexTest(schema, modules);
 	const id = await t.run((ctx) => ctx.db.insert('settings', { cutoverDate: '2024-01-01' }));
 	await expect(t.mutation(clear, { origin })).rejects.toThrow('Refusing to clear');
-	await expect(t.mutation(reset, { origin, seeds: ['seed:run'] })).rejects.toThrow(
+	await expect(t.mutation(reset, { origin, seeds: ['maintenance/seed:run'] })).rejects.toThrow(
 		'Refusing to clear'
 	);
 	expect(await t.run((ctx) => ctx.db.get('settings', id))).not.toBeNull();

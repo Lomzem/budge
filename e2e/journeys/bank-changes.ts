@@ -65,7 +65,7 @@ export const bankChanges = {
 			'a delete that finishes after its confirmation was dismissed leaves the next confirmation open',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const deleting = await holdResponseTo(page, 'imports:resolveBankChange');
+			const deleting = await holdResponseTo(page, 'imports/functions:resolveBankChange');
 			const confirm = page.getByRole('alertdialog', { name: 'Delete this Transaction too?' });
 			const streaming = rowOf(page, 'SAMPLE STREAMING 4410');
 			const gym = rowOf(page, 'SAMPLE GYM 5521');

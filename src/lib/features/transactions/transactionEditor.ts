@@ -7,14 +7,14 @@ import { isIsoDate } from '$lib/shared/domain/date';
 import { formatCents, parseCents } from '$lib/shared/domain/money';
 import { SPLIT_LINE_LIMIT } from './domain/limits';
 
-export type Fields = FunctionArgs<typeof api.transactions.create>;
+export type Fields = FunctionArgs<typeof api.transactions.functions.create>;
 
 type TransferCandidate = Pick<
-	FunctionReturnType<typeof api.transactions.transferCandidates>[number],
+	FunctionReturnType<typeof api.transactions.functions.transferCandidates>[number],
 	'_id' | 'revision'
 >;
 
-type Row = FunctionReturnType<typeof api.transactions.list>['page'][number];
+type Row = FunctionReturnType<typeof api.transactions.functions.list>['page'][number];
 
 type TransferRow = Pick<Row, 'accountId' | 'amount' | 'date' | 'memo' | 'transfer'>;
 type TransferEdit = Pick<
@@ -301,7 +301,9 @@ export function followSaved(draft: Draft, live: SavedSize): Draft {
 	};
 }
 
-export function transactionUnlock(saved: Original): FunctionArgs<typeof api.transactions.unlock> {
+export function transactionUnlock(
+	saved: Original
+): FunctionArgs<typeof api.transactions.functions.unlock> {
 	return {
 		transactionId: saved._id,
 		...(saved.transfer && { expectedTransfer: transferSnapshot(saved, saved.transfer) })
@@ -311,7 +313,7 @@ export function transactionUnlock(saved: Original): FunctionArgs<typeof api.tran
 export function transactionEdit(saved: Original, fields: Fields) {
 	const other = transferToReplace(saved, fields);
 	const transfer = other?.expected ?? (saved.transfer && transferSnapshot(saved, saved.transfer));
-	const edit: FunctionArgs<typeof api.transactions.update> = {
+	const edit: FunctionArgs<typeof api.transactions.functions.update> = {
 		transactionId: saved._id,
 		...fields,
 		...(transfer && { expectedTransfer: { ...transfer, intent: other ? 'replace' : 'keep' } }),

@@ -136,19 +136,19 @@ export const cases: [string, string, string, number][] = [
 	],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'import * as E from "effect/Effect";{ class PlaidClient { static layerTest() { return E.die("unexpected"); } } }',
 		0
 	],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'import { die as fatal } from "effect/Effect";{ class PlaidClient { static layerTest() { return fatal("unexpected"); } } }',
 		0
 	],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'import * as Fx from "effect";{ class PlaidClient { static layerTest() { return Fx.Effect.die("unexpected"); } } }',
 		0
 	],
@@ -179,7 +179,7 @@ export const cases: [string, string, string, number][] = [
 	['no-effect-defects', 'src/case42.ts', 'Effect.fail("retryable");', 0],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'{ class PlaidClient { static layerTest() { return Effect.die("unexpected"); } } }',
 		0
 	],
@@ -256,7 +256,7 @@ export const cases: [string, string, string, number][] = [
 	],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'{ class PlaidClient { static layerLive() { return Effect.die("unexpected"); } } }',
 		1
 	],
@@ -539,67 +539,67 @@ export const cases: [string, string, string, number][] = [
 	[
 		'shell-queries',
 		'src/case162.svelte',
-		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst accounts = useQuery(api.accounts.list, {});</script>',
+		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst accounts = useQuery(api.accounts.functions.list, {});</script>',
 		0
 	],
 	[
 		'shell-queries',
 		'src/case163.svelte',
-		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst one = useQuery(api.categories.get, { id });</script>',
+		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst one = useQuery(api.categories.functions.get, { id });</script>',
 		0
 	],
 	[
 		'shell-queries',
 		'src/case164.svelte',
-		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.unapprovedCount, () => (ready ? { accountId } : 'skip'));</script>",
+		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.functions.unapprovedCount, () => (ready ? { accountId } : 'skip'));</script>",
 		0
 	],
 	[
 		'shell-queries',
 		'src/case165.svelte',
-		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.unapprovedCount, () => { if (ready) { return { accountId }; } return 'skip'; });</script>",
+		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.functions.unapprovedCount, () => { if (ready) { return { accountId }; } return 'skip'; });</script>",
 		0
 	],
 	[
 		'shell-queries',
 		'src/case166.svelte',
-		'<script lang="ts">function useQuery() {}\nconst settings = useQuery(api.settings.get, {});</script>',
+		'<script lang="ts">function useQuery() {}\nconst settings = useQuery(api.cutover.functions.get, {});</script>',
 		0
 	],
 	[
 		'shell-queries',
 		'src/lib/features/shell/shellQueries.svelte.ts',
-		'this.settings = useQuery(api.settings.get, args);',
+		'this.settings = useQuery(api.cutover.functions.get, args);',
 		0
 	],
 	[
 		'shell-queries',
 		'src/case168.svelte',
-		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst settings = useQuery(api.settings.get, {});</script>',
+		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst settings = useQuery(api.cutover.functions.get, {});</script>',
 		1
 	],
 	[
 		'shell-queries',
 		'src/case169.svelte',
-		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst list = useQuery(api.categories.list, () => (open ? {} : 'skip'));</script>",
+		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst list = useQuery(api.categories.functions.list, () => (open ? {} : 'skip'));</script>",
 		1
 	],
 	[
 		'shell-queries',
 		'src/case170.ts',
-		"import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.unapprovedCount, {});",
+		"import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.functions.unapprovedCount, {});",
 		1
 	],
 	[
 		'shell-queries',
 		'src/case171.svelte',
-		'<script lang="ts">import { useQuery as subscribe } from \'convex-svelte\';\nconst list = subscribe(api.payees.list, () => { return {}; });</script>',
+		'<script lang="ts">import { useQuery as subscribe } from \'convex-svelte\';\nconst list = subscribe(api.payees.functions.list, () => { return {}; });</script>',
 		1
 	],
 	[
 		'shell-queries',
 		'src/case172.svelte',
-		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst list = useQuery(api.categories.list, () => { if (open) { return {}; } return 'skip'; });</script>",
+		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst list = useQuery(api.categories.functions.list, () => { if (open) { return {}; } return 'skip'; });</script>",
 		1
 	],
 	[

@@ -16,7 +16,7 @@
 
 	const id = $props.id();
 	const { settings } = getShellQueries();
-	const setCutoverDate = useMutation(api.settings.setCutoverDate);
+	const setCutoverDate = useMutation(api.cutover.functions.setCutoverDate);
 
 	const cutoverDate = $derived(settings.data?.cutoverDate ?? null);
 	let changing = $state(false);

@@ -16,7 +16,7 @@
 		currentName
 	}: { open?: boolean; accountId: Id<'accounts'>; currentName: string } = $props();
 
-	const rename = useMutation(api.accounts.rename);
+	const rename = useMutation(api.accounts.functions.rename);
 	let name = $state('');
 	let error = $state('');
 	const dialog = new DialogSession();

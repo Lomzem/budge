@@ -239,7 +239,7 @@ export const imports = {
 		title: 'an import save that finishes after the dialog was closed leaves the next opening alone',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const commit = await holdResponseTo(page, 'imports:commit');
+			const commit = await holdResponseTo(page, 'imports/functions:commit');
 			const dialog = page.getByRole('dialog', { name: 'Import a bank file' });
 
 			await step('save an import into Savings, hold its response, and cancel', async () => {

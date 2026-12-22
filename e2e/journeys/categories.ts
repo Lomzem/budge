@@ -568,7 +568,7 @@ export const categories = {
 		title: 'a rename still on its way neither overwrites a later rename nor comes back after it',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const renamed = await holdResponseTo(page, 'categories:rename');
+			const renamed = await holdResponseTo(page, 'categories/functions:rename');
 			const field = page.getByRole('textbox', { name: 'Category name' });
 			const named = (name: string) => page.getByRole('button', { name, exact: true });
 
@@ -606,7 +606,7 @@ export const categories = {
 		title: 'a rename the server fails reopens its own name to retry, and saving it again works',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const server = await failFirstCallTo(page, 'categories:rename');
+			const server = await failFirstCallTo(page, 'categories/functions:rename');
 			const field = page.getByRole('textbox', { name: 'Category name' });
 			const failure = "Budge couldn't rename it. Try again.";
 
@@ -615,8 +615,8 @@ export const categories = {
 				await fromRowMenu(page, rowOf(page, 'Groceries'), 'Rename');
 				await field.fill('Sample Refused Groceries');
 				await field.press('Enter');
-				await server.called('categories:rename');
-				server.failWithServerError('categories:rename');
+				await server.called('categories/functions:rename');
+				server.failWithServerError('categories/functions:rename');
 				await expect(field).toHaveValue('Sample Refused Groceries');
 				await expect(field).toBeFocused();
 				await expect(field).toHaveAccessibleDescription(failure);

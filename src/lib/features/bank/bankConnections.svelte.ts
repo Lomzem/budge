@@ -9,10 +9,10 @@ import { attempt } from '$lib/shared/attempt';
 import { labelOf } from './held';
 import { openPlaidLink, type LinkExit } from './plaidLink';
 
-export type BankConnection = FunctionReturnType<typeof api.bankConnections.list>[number];
-export type HeldAccount = FunctionReturnType<typeof api.heldAccounts.list>[number];
+export type BankConnection = FunctionReturnType<typeof api.bank.functions.list>[number];
+export type HeldAccount = FunctionReturnType<typeof api.bank.functions.listHeldAccounts>[number];
 export type Feed = BankConnection['feeds'][number];
-export type SyncOutcome = FunctionReturnType<typeof api.bankConnections.syncNow>;
+export type SyncOutcome = FunctionReturnType<typeof api.bank.functions.syncNow>;
 
 const MINUTE = 60_000;
 
@@ -110,9 +110,9 @@ export function describeReconnect(outcome: SyncOutcome): Report {
 export class BankConnections {
 	now = $state(Date.now());
 	readonly #client = useConvexClient();
-	readonly #list: UseQueryReturn<typeof api.bankConnections.list>;
-	readonly #held: UseQueryReturn<typeof api.heldAccounts.list>;
-	readonly #service: UseQueryReturn<typeof api.bankConnections.service>;
+	readonly #list: UseQueryReturn<typeof api.bank.functions.list>;
+	readonly #held: UseQueryReturn<typeof api.bank.functions.listHeldAccounts>;
+	readonly #service: UseQueryReturn<typeof api.bank.functions.service>;
 	readonly all: BankConnection[] = $derived.by(() => this.#list.data ?? []);
 	readonly held: HeldAccount[] = $derived.by(() => this.#held.data ?? []);
 	readonly service = $derived.by(() => this.#service.data);
@@ -144,12 +144,12 @@ export class BankConnections {
 
 	constructor(enabled: () => boolean) {
 		this.#list = useQuery(
-			api.bankConnections.list,
+			api.bank.functions.list,
 			() => (enabled() ? { now: Math.floor(this.now / MINUTE) * MINUTE } : 'skip'),
 			{ keepPreviousData: true }
 		);
-		this.#held = useQuery(api.heldAccounts.list, () => (enabled() ? {} : 'skip'));
-		this.#service = useQuery(api.bankConnections.service, () => (enabled() ? {} : 'skip'));
+		this.#held = useQuery(api.bank.functions.listHeldAccounts, () => (enabled() ? {} : 'skip'));
+		this.#service = useQuery(api.bank.functions.service, () => (enabled() ? {} : 'skip'));
 		$effect(() => {
 			const timer = setInterval(() => {
 				this.tick();
@@ -171,10 +171,10 @@ export class BankConnections {
 	async connect(): Promise<string | null> {
 		this.linking = 'connecting';
 		const connected = await attempt(async () => {
-			const { linkToken } = await this.#client.action(api.bankConnections.connect, {});
+			const { linkToken } = await this.#client.action(api.bank.functions.connect, {});
 			const linked = await openPlaidLink(linkToken);
 			if (typeof linked === 'string') return linked;
-			await this.#client.action(api.bankConnections.finishConnect, {
+			await this.#client.action(api.bank.functions.finishConnect, {
 				publicToken: linked.publicToken,
 				...(linked.institutionName === undefined ? {} : { institutionName: linked.institutionName })
 			});
@@ -192,12 +192,12 @@ export class BankConnections {
 	async reconnect(connectionId: Id<'bankConnections'>): Promise<Report | null> {
 		this.linking = connectionId;
 		const reconnected = await attempt(async () => {
-			const { linkToken } = await this.#client.action(api.bankConnections.reconnect, {
+			const { linkToken } = await this.#client.action(api.bank.functions.reconnect, {
 				connectionId
 			});
 			const linked = await openPlaidLink(linkToken);
 			if (typeof linked === 'string') return linked;
-			return await this.#client.action(api.bankConnections.syncAfterReconnect, { connectionId });
+			return await this.#client.action(api.bank.functions.syncAfterReconnect, { connectionId });
 		});
 		this.linking = null;
 		this.tick();
@@ -214,7 +214,7 @@ export class BankConnections {
 
 	async remove(connectionId: Id<'bankConnections'>): Promise<Report> {
 		const removed = await attempt(() =>
-			this.#client.action(api.bankConnections.remove, { connectionId })
+			this.#client.action(api.bank.functions.remove, { connectionId })
 		);
 		return removed.ok
 			? { text: 'Removed. Its Transactions stay in your Accounts.', failed: false }
@@ -227,7 +227,7 @@ export class BankConnections {
 	async stopSyncing(feed: Feed): Promise<Report> {
 		const { connectionAccountId } = feed;
 		const stopped = await attempt(() =>
-			this.#client.mutation(api.heldAccounts.stopSyncing, { connectionAccountId })
+			this.#client.mutation(api.bank.functions.stopSyncing, { connectionAccountId })
 		);
 		return stopped.ok
 			? {
@@ -242,7 +242,7 @@ export class BankConnections {
 
 	async restore(connectionAccountId: Id<'connectionAccounts'>): Promise<Report> {
 		const restored = await attempt(() =>
-			this.#client.mutation(api.heldAccounts.restore, { connectionAccountId })
+			this.#client.mutation(api.bank.functions.restoreIgnoredAccount, { connectionAccountId })
 		);
 		return restored.ok
 			? {
@@ -258,7 +258,7 @@ export class BankConnections {
 	async sync(connectionId: Id<'bankConnections'>): Promise<Report> {
 		this.syncing.add(connectionId);
 		const synced = await attempt(() =>
-			this.#client.action(api.bankConnections.syncNow, { connectionId })
+			this.#client.action(api.bank.functions.syncNow, { connectionId })
 		);
 		this.syncing.delete(connectionId);
 		this.tick();

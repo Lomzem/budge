@@ -27,10 +27,10 @@
 		focusAfterDelete: FocusDestination;
 	} = $props();
 
-	const preview = useQuery(api.categories.mergePreview, () =>
+	const preview = useQuery(api.categories.functions.mergePreview, () =>
 		open && category ? { categoryId: category.id } : 'skip'
 	);
-	const remove = useMutation(api.categories.remove);
+	const remove = useMutation(api.categories.functions.remove);
 
 	const dialog = new DialogSession();
 	let destinationId = $state('');

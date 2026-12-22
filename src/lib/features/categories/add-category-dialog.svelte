@@ -29,8 +29,8 @@
 	const NEW_GROUP = 'new';
 
 	const dialog = new DialogSession();
-	const createGroup = useMutation(api.categories.createGroup);
-	const createCategory = useMutation(api.categories.create);
+	const createGroup = useMutation(api.categories.functions.createGroup);
+	const createCategory = useMutation(api.categories.functions.create);
 
 	let name = $state('');
 	let groupId = $state('');

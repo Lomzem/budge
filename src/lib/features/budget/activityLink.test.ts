@@ -13,12 +13,12 @@ test('Activity links distinguish same-named cards and keep ordinary Categories i
 		accounts: { Rewards: ['creditCard', 0] },
 		groups: { Everyday: ['Groceries'] }
 	});
-	const other = await owner.mutation(api.accounts.create, {
+	const other = await owner.mutation(api.accounts.functions.create, {
 		name: 'Rewards',
 		kind: 'creditCard',
 		startingBalance: 0
 	});
-	await owner.mutation(api.transactions.create, {
+	await owner.mutation(api.transactions.functions.create, {
 		accountId: other,
 		date: '2026-09-30',
 		categoryId: categories.Groceries,
@@ -28,7 +28,7 @@ test('Activity links distinguish same-named cards and keep ordinary Categories i
 	});
 
 	const month = '2026-09';
-	const { groups } = await owner.query(api.budget.month, { month, today: '2026-10-03' });
+	const { groups } = await owner.query(api.budget.functions.month, { month, today: '2026-10-03' });
 	const links = groups
 		.flatMap((g) => g.categories)
 		.map((category) => {
