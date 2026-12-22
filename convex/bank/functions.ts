@@ -22,7 +22,7 @@ import {
 	startingBalanceSource
 } from '../accounts/model';
 import { readCutoverDate, requireCutoverDate } from '../cutover/model';
-import { publicError, type Refusal, runEffect } from '../shared/errors';
+import { publicError, type Refusal } from '../shared/errors';
 import { requireOwner } from '../shared/owner';
 import { accountKind, bankLastError } from '../shared/validators';
 import { dropHeldBankRow } from '../transactions/ledger';
@@ -58,6 +58,7 @@ import {
 	needsLogin,
 	plaidWebhookUrl,
 	requireBankSync,
+	runEffect,
 	syncUnavailable,
 	toRefusal
 } from './service';

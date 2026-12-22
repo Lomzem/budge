@@ -235,6 +235,10 @@ cases.push(
 		script("import {run} from 'svelte/legacy'"),
 		1
 	],
+	['no-restricted-imports', 'convex/shared/refusal.ts', "import {Effect} from 'effect'", 1],
+	['no-restricted-imports', 'convex/shared/refusal.ts', "import * as E from 'effect/Effect'", 1],
+	['no-restricted-imports', 'convex/shared/refusal.ts', "import {v} from 'convex/values'", 0],
+	['no-restricted-imports', 'convex/bank/program.ts', "import {Effect} from 'effect'", 0],
 	['result-errors', 'src/fail.ts', 'try { throw Error() }catch{}', 1],
 	...[
 		'src/try.ts',

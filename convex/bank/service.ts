@@ -1,4 +1,4 @@
-import { Layer } from 'effect';
+import { Cause, Effect, Exit, Layer, Option } from 'effect';
 
 import { type ActionCtx, env } from '../_generated/server';
 import { publicError, type Refusal } from '../shared/errors';
@@ -61,4 +61,17 @@ export function toRefusal(error: SyncError): Refusal {
 		reason: 'bank_unavailable',
 		message: "Couldn't reach the bank; try again later."
 	};
+}
+
+export async function runEffect<A, E>(
+	program: Effect.Effect<A, E>,
+	toRefusal: (error: E) => Refusal
+): Promise<A> {
+	const exit = await Effect.runPromiseExit(program);
+	if (Exit.isSuccess(exit)) return exit.value;
+	const failure = Cause.findErrorOption(exit.cause);
+	if (Option.isNone(failure)) {
+		return Effect.runPromise(Effect.failCause(exit.cause));
+	}
+	throw publicError(toRefusal(failure.value));
 }

@@ -318,6 +318,23 @@ export default defineConfig({
 			}
 		},
 		{
+			files: ['convex/shared/**'],
+			rules: {
+				'no-restricted-imports': [
+					'error',
+					{
+						patterns: [
+							{
+								group: ['effect', 'effect/*', '@effect/*'],
+								message:
+									'Most Convex functions load convex/shared, so Effect here slows each call. Import it in the feature that runs it, as convex/bank/service.ts does.'
+							}
+						]
+					}
+				]
+			}
+		},
+		{
 			files: ['convex/**/*.ts'],
 			excludeFiles: [...sharedOwners, ...transactionOwners, ...assignmentOwners],
 			rules: {
