@@ -33,9 +33,9 @@ function runScript(cwd: string, script: string, env: NodeJS.ProcessEnv) {
 }
 
 const setupSteps = ['build', 'install'] as const;
-const cases = Array.from({ length: 24 }, (_, i) => 'feature/case-' + String(i));
+const cases = Array.from({ length: 30 }, (_, i) => 'feature/case-' + String(i));
 
-test.concurrent('three isolated workers pass and publish shard 8 exactly once', async ({
+test.concurrent('three isolated workers pass and publish shard 10 exactly once', async ({
 	onTestFinished
 }) => {
 	await checkRun(onTestFinished, 'success', '', 3);
@@ -223,7 +223,7 @@ function fixture(
 	wrongWorker: number
 ) {
 	const passes = step === 'success' || step === 'transient';
-	const discovered = step === 'undersized' ? cases.slice(0, 16) : cases;
+	const discovered = step === 'undersized' ? cases.slice(0, 20) : cases;
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
 	const runTests = step === 'identity' || passes;
@@ -435,16 +435,16 @@ function readStarts(tmp: string, runner: string) {
 }
 
 function checkReport(output: string) {
-	expect(output).toMatch(/^shard8=[^\n]+\n$/);
-	const report = JSON.parse(output.slice('shard8='.length)) as {
+	expect(output).toMatch(/^shard10=[^\n]+\n$/);
+	const report = JSON.parse(output.slice('shard10='.length)) as {
 		all: string[];
 		passed: [string, number][];
 	};
 	expect(report.all).toEqual(cases);
 	expect(report.passed.map(([name]) => name).sort()).toEqual([
-		'feature/case-15',
-		'feature/case-23',
-		'feature/case-7'
+		'feature/case-19',
+		'feature/case-29',
+		'feature/case-9'
 	]);
 	for (const row of report.passed) {
 		expect(row).toHaveLength(2);
@@ -474,7 +474,7 @@ async function checkRun(
 		PATH: process.env.PATH,
 		HOME: cwd,
 		CI: '1',
-		E2E_SHARD: '8',
+		E2E_SHARD: '10',
 		RUNNER_ENVIRONMENT: runner,
 		E2E_CONVEX_ARCHIVE: cached,
 		TMPDIR: tmp,

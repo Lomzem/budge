@@ -28,7 +28,7 @@ function balance(names: string[], count: number) {
 }
 
 export function partition(names: string[], shard: number) {
-	const selected = balance(names, 8)[shard - 1]?.names;
+	const selected = balance(names, 10)[shard - 1]?.names;
 	if (!Number.isInteger(shard) || !selected) throw new Error('Invalid journey inventory or shard.');
 	if (!selected.length) throw new Error('Empty journey shard.');
 	return selected;
