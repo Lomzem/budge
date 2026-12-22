@@ -11,7 +11,7 @@ import {
 	symlinkSync,
 	writeFileSync
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expect, test, type TestContext } from 'vitest';
 import { fakeCheckout } from '../test-support';
 import { processGroupAlive } from './processes';
@@ -149,6 +149,35 @@ test.concurrent('capacity on hosted Linux uses the verified shard binary and tmp
 	expect(requests).toContain(String(worker?.dir) + ' functions');
 });
 
+test.concurrent('a command that closes its input early still reports its own exit code', async ({
+	onTestFinished
+}) => {
+	const cwd = fakeCheckout({
+		'close-input.js': `
+			import { closeSync } from 'node:fs';
+			closeSync(0);
+			await Bun.sleep(200);
+			process.exit(3);
+		`,
+		'run.js': `
+			import { runLocalCommand } from ${JSON.stringify(resolve('scripts/local/backend.ts'))};
+			const code = await runLocalCommand(
+				process.cwd(),
+				['--no-env-file', 'close-input.js'],
+				process.env,
+				undefined,
+				'x'.repeat(1024 * 1024)
+			);
+			process.exit(code === 3 ? 0 : 1);
+		`
+	});
+	onTestFinished(() => {
+		rmSync(cwd, { recursive: true, force: true });
+	});
+	const result = await runScript(cwd, 'run.js', { PATH: process.env.PATH, HOME: cwd });
+	expect(result).toEqual({ status: 0, stderr: '' });
+});
+
 const errors = {
 	undersized: 'Invalid worker count',
 	build: 'Failed: run build',
@@ -188,12 +217,9 @@ function fixture(
 		'convex/auth.config.ts': '',
 		'node_modules/.bin/playwright': `#!/bin/sh
 			if [ "$1" = install ]; then ${install}; exit $?; fi
-			if [ "$2" = --list ]; then
-				echo '${JSON.stringify(discovered)}' > discovered.json
-				exit 0
-			fi
 			${runTests ? 'exec bun version.js "$@"' : 'touch "$STARTS.tests"'}
 		`,
+		'e2e/journeys.ts': `export const journeys = ${JSON.stringify(discovered.map((name) => ({ name })))};\n`,
 		'version.js': `
 			import { appendFileSync } from 'node:fs';
 			appendFileSync(process.env.REQUESTS, process.cwd() + ' tests\\n');
@@ -213,8 +239,19 @@ function fixture(
 		'node_modules/convex/bin/main.js': `
 			import { appendFileSync } from 'node:fs';
 			if (process.argv[2] === 'dev') process.exit(1);
-			if (process.argv[2] === 'env')
+			if (process.argv[2] === 'env') {
+				const variables = new Map((await Bun.stdin.text()).split('\\n').map((line) => line.split('=')));
+				const origin = new URL(variables.get('BUDGE_TEST_ORIGIN'));
+				if (
+					process.argv[3] !== 'set' ||
+					variables.size !== 3 ||
+					origin.hostname !== '127.0.0.1' ||
+					variables.get('CLERK_JWT_ISSUER_DOMAIN') !== 'https://example.invalid' ||
+					!['user_test', 'user_capacity'].includes(variables.get('BUDGE_OWNER_SUBJECT'))
+				)
+					process.exit(1);
 				appendFileSync(process.env.REQUESTS, process.cwd() + ' environment\\n');
+			}
 			if (process.argv.includes('--push'))
 				appendFileSync(process.env.REQUESTS, process.cwd() + ' functions\\n');
 		`,

@@ -11,6 +11,7 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { Writable } from 'node:stream';
 
 import type { Credentials } from './credentials';
 import {
@@ -23,7 +24,7 @@ import {
 import { inheritedEnvWithoutDeploymentSettings } from './env-file';
 import { spawnLogged } from './logged';
 import { exitCode, freePort, reachable, waitFor } from './processes';
-import { redactInto } from './redaction';
+import { redact, redactInto } from './redaction';
 
 export interface BackendPorts {
 	cloud: number;
@@ -46,7 +47,15 @@ export interface TestRuntime {
 	track: (child: ChildProcess) => void;
 }
 
-export function runLocalCommand(
+function captureInputFailure(input: Writable) {
+	let failure: Error | undefined;
+	input.on('error', (error: NodeJS.ErrnoException) => {
+		if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') failure ??= error;
+	});
+	return () => failure;
+}
+
+export async function runLocalCommand(
 	dir: string,
 	command: string[],
 	env: NodeJS.ProcessEnv,
@@ -64,8 +73,13 @@ export function runLocalCommand(
 	test?.track(child);
 	redactInto(child.stdout, process.stdout);
 	redactInto(child.stderr, process.stderr);
+	const inputFailure = captureInputFailure(child.stdin);
 	child.stdin.end(stdin);
-	return exitCode(child);
+	const code = await exitCode(child);
+	const failure = inputFailure();
+	if (failure === undefined) return code;
+	process.stderr.write(`Command input failed: ${redact(failure.message)}\n`);
+	return code || 1;
 }
 
 export async function runConvex(

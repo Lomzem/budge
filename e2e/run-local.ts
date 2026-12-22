@@ -3,12 +3,13 @@ import { appendFileSync, cpSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { preinstalledBrowserChannel } from '../scripts/local/browser';
 import { findCheckout, requireInstalled } from '../scripts/local/checkout';
 import { loadCredentials, testUserProblem } from '../scripts/local/credentials';
 import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/local/env-file';
 import { portInUse } from '../scripts/local/processes';
 import { redact } from '../scripts/local/redaction';
-import { withTestBackend } from '../scripts/local/test-backend';
+import { isHostedLinux, withTestBackend } from '../scripts/local/test-backend';
 import { partition, readPassed, workerGroups } from './shards';
 
 function grepArg(cliArgs: readonly string[]) {
@@ -90,23 +91,30 @@ async function main() {
 			throw error;
 		}
 		const build = run('build', ['run', 'build'], { BUDGE_PREVIEW_ONLY: '1' }).catch(failSetup);
-		const install = shard
-			? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
-					failSetup
-				)
-			: undefined;
+		const channel = shard ? preinstalledBrowserChannel(isHostedLinux()) : undefined;
+		const install =
+			shard && channel === undefined
+				? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
+						failSetup
+					)
+				: undefined;
 		const workers = ['primary', ...(startSecondary ? ['secondary', 'tertiary'] : [])];
+		async function discover() {
+			const since = performance.now();
+			const { journeys } = await import('./journeys');
+			phase('discovery', since);
+			return journeys.map((journey) => journey.name);
+		}
 		async function prepare() {
-			await finish([
+			const [all] = await finish([
+				shard ? discover() : undefined,
 				testUserProblem(credentials).then((problem) => {
 					phase('test-user', setup);
 					if (problem) throw new Error(problem);
 				}),
-				shard ? run('discovery', [...playwright, '--list', reporter]) : undefined,
 				primary
 			]);
-			if (!shard) return;
-			const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
+			if (!all) return;
 			const selected = partition(all, Number(shard));
 			return { all, selected, groups: workerGroups(selected, workers.length) };
 		}
@@ -131,6 +139,7 @@ async function main() {
 					...credentials,
 					PUBLIC_CONVEX_URL: worker.url,
 					E2E_PREBUILT: '1',
+					...(channel ? { E2E_BROWSER_CHANNEL: channel } : {}),
 					...(shard ? { E2E_TESTS_START: String(Date.now()) } : {}),
 					E2E_OWN_PREVIEW: '1',
 					E2E_PREVIEW_PORT: String(worker.ports.preview)

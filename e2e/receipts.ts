@@ -1,13 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { test } from '@playwright/test';
-import type {
-	FullConfig,
-	Reporter,
-	Suite,
-	TestCase,
-	TestResult,
-	TestStep
-} from '@playwright/test/reporter';
+import type { Reporter, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
 import { z } from 'zod';
 
 export const shiftTags = [
@@ -52,12 +45,6 @@ export function recordLayoutShift({ navigation, value, viewport, sources }: Shif
 }
 
 export default class Receipts implements Reporter {
-	onBegin(_config: FullConfig, suite: Suite) {
-		writeFileSync(
-			'discovered.json',
-			JSON.stringify(suite.allTests().map((test) => test.parent.title))
-		);
-	}
 	onStepEnd(_test: TestCase, _result: TestResult, step: TestStep) {
 		if (step.category !== 'fixture' || step.parent?.title !== 'Before Hooks') return;
 		if (step.title === 'Fixture "signedIn"') console.log('phase', 'sign-in', step.duration);
