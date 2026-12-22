@@ -33,21 +33,21 @@ function runScript(cwd: string, script: string, env: NodeJS.ProcessEnv) {
 }
 
 const setupSteps = ['build', 'install'] as const;
-const cases = Array.from({ length: 30 }, (_, i) => 'feature/case-' + String(i));
+const cases = Array.from({ length: 32 }, (_, i) => 'feature/case-' + String(i));
 
-test.concurrent('three isolated workers pass and publish shard 10 exactly once', async ({
+test.concurrent('four isolated workers pass and publish shard 8 exactly once', async ({
 	onTestFinished
 }) => {
-	await checkRun(onTestFinished, 'success', '', 3);
+	await checkRun(onTestFinished, 'success', '', 4);
 });
 
 test.concurrent('a transient backend download failure retries once and passes', async ({
 	onTestFinished
 }) => {
-	await checkRun(onTestFinished, 'transient', '', 3);
+	await checkRun(onTestFinished, 'transient', '', 4);
 });
 
-test.concurrent('a two-journey shard stops after the primary without testing or publishing', async ({
+test.concurrent('a three-journey shard stops after the primary without testing or publishing', async ({
 	onTestFinished
 }) => {
 	await checkRun(onTestFinished, 'undersized', '', 1);
@@ -61,22 +61,22 @@ test.concurrent.for(setupSteps)(
 );
 
 test.concurrent.for(setupSteps)(
-	'if %s fails during worker startup, all three backends stop without testing or publishing',
+	'if %s fails during worker startup, all four backends stop without testing or publishing',
 	async (step, { onTestFinished }) => {
-		await checkRun(onTestFinished, step, 'bun fail.js', 3);
+		await checkRun(onTestFinished, step, 'bun fail.js', 4);
 	}
 );
 
 test.concurrent('a late build failure and a wrong identity on the second backend to start prevent writes to that backend', async ({
 	onTestFinished
 }) => {
-	await checkRun(onTestFinished, 'build', 'bun fail.js', 3, 2);
+	await checkRun(onTestFinished, 'build', 'bun fail.js', 4, 2);
 });
 
-test.concurrent.for([2, 3] as const)(
+test.concurrent.for([2, 3, 4] as const)(
 	'a wrong identity on backend %i fails the shard even when the others pass',
 	async (worker, { onTestFinished }) => {
-		await checkRun(onTestFinished, 'identity', '', 3, worker);
+		await checkRun(onTestFinished, 'identity', '', 4, worker);
 	}
 );
 
@@ -223,7 +223,7 @@ function fixture(
 	wrongWorker: number
 ) {
 	const passes = step === 'success' || step === 'transient';
-	const discovered = step === 'undersized' ? cases.slice(0, 20) : cases;
+	const discovered = step === 'undersized' ? cases.slice(0, 24) : cases;
 	const build = step === 'build' ? failure : 'mkdir .svelte-kit';
 	const install = step === 'install' ? failure : 'exit 0';
 	const runTests = step === 'identity' || passes;
@@ -233,7 +233,7 @@ function fixture(
 		'fail.js': `
 			import { readFileSync } from 'node:fs';
 			const deadline = Date.now() + 5000;
-			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 3 && Date.now() < deadline)
+			while (readFileSync(process.env.STARTS, 'utf8').trim().split('\\n').length < 4 && Date.now() < deadline)
 				await Bun.sleep(20);
 			process.exit(7);
 		`,
@@ -435,16 +435,17 @@ function readStarts(tmp: string, runner: string) {
 }
 
 function checkReport(output: string) {
-	expect(output).toMatch(/^shard10=[^\n]+\n$/);
-	const report = JSON.parse(output.slice('shard10='.length)) as {
+	expect(output).toMatch(/^shard8=[^\n]+\n$/);
+	const report = JSON.parse(output.slice('shard8='.length)) as {
 		all: string[];
 		passed: [string, number][];
 	};
 	expect(report.all).toEqual(cases);
 	expect(report.passed.map(([name]) => name).sort()).toEqual([
-		'feature/case-19',
-		'feature/case-29',
-		'feature/case-9'
+		'feature/case-15',
+		'feature/case-23',
+		'feature/case-31',
+		'feature/case-7'
 	]);
 	for (const row of report.passed) {
 		expect(row).toHaveLength(2);
@@ -474,7 +475,7 @@ async function checkRun(
 		PATH: process.env.PATH,
 		HOME: cwd,
 		CI: '1',
-		E2E_SHARD: '10',
+		E2E_SHARD: '8',
 		RUNNER_ENVIRONMENT: runner,
 		E2E_CONVEX_ARCHIVE: cached,
 		TMPDIR: tmp,

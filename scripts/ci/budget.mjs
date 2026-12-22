@@ -2,7 +2,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 
 const { GITHUB_STEP_SUMMARY, GITHUB_RUN_ID, CAPACITY, JOURNEYS } = process.env;
 const lanes = { qfx: 12, csv: 12, 'cutover-bulk': 8 };
-const shards = Array.from({ length: 10 }, (_, i) => i + 1);
+const shards = Array.from({ length: 8 }, (_, i) => i + 1);
 const expected = [
 	'fast',
 	'types',

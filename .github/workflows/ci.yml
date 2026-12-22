@@ -145,7 +145,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     outputs:
       shard1: ${{ steps.check.outputs.shard1 }}
       shard2: ${{ steps.check.outputs.shard2 }}
@@ -155,8 +155,6 @@ jobs:
       shard6: ${{ steps.check.outputs.shard6 }}
       shard7: ${{ steps.check.outputs.shard7 }}
       shard8: ${{ steps.check.outputs.shard8 }}
-      shard9: ${{ steps.check.outputs.shard9 }}
-      shard10: ${{ steps.check.outputs.shard10 }}
     steps:
       - *setup
       - *node

@@ -2,11 +2,11 @@ import { expect, test } from 'vitest';
 import medians from '../../e2e/median-ms.json';
 import { partition, readPassed, workerGroups } from '../../e2e/shards';
 
-test('all ten shards cover exactly the discovered journeys, including new names', () => {
+test('all eight shards cover exactly the discovered journeys, including new names', () => {
 	const names = Array.from({ length: 21 }, (_, index) => 'feature/case-' + String(index));
-	const shards = Array.from({ length: 10 }, (_, index) => partition(names, index + 1));
+	const shards = Array.from({ length: 8 }, (_, index) => partition(names, index + 1));
 	expect(shards.flat().sort()).toEqual(names.toSorted());
-	expect(shards.map((list) => list.length).sort()).toEqual([2, 2, 2, 2, 2, 2, 2, 2, 2, 3]);
+	expect(shards.map((list) => list.length).sort()).toEqual([2, 2, 2, 3, 3, 3, 3, 3]);
 });
 
 test.each([0, 1.5, Infinity, 3])('rejects %s workers for two journeys', (workers) => {
@@ -20,9 +20,9 @@ test.each([2, 3, 4])(
 		const time = (group: string[]) =>
 			group.reduce((ms, name) => ms + (durations.get(name) ?? 0), 0);
 		const assigned: string[] = [];
-		for (let id = 1; id <= 10; id++) {
+		for (let id = 1; id <= 8; id++) {
 			const names = partition([...durations.keys()], id);
-			expect(names.length).toBeGreaterThanOrEqual(3);
+			expect(names.length).toBeGreaterThanOrEqual(4);
 			const workers = Math.min(limit, names.length);
 			const groups = workerGroups(names, workers);
 			expect(groups).toHaveLength(workers);
