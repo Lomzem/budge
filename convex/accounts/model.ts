@@ -71,20 +71,15 @@ export async function saveStartingBalance(
 	const existing = await startingBalanceOf(ctx, accountId);
 	if (existing !== null) {
 		requireUnlocked(existing, 'to change the starting balance');
-		await replaceTransaction(
-			ctx,
-			existing,
-			{
-				accountId,
-				date: cutoverDate,
-				amount,
-				...(existing.categoryId === undefined ? {} : { categoryId: existing.categoryId }),
-				...(existing.memo === undefined ? {} : { memo: existing.memo }),
-				cleared: existing.cleared,
-				approved: existing.approved !== false
-			},
-			[]
-		);
+		await replaceTransaction(ctx, existing, {
+			accountId,
+			date: cutoverDate,
+			amount,
+			...(existing.categoryId === undefined ? {} : { categoryId: existing.categoryId }),
+			...(existing.memo === undefined ? {} : { memo: existing.memo }),
+			cleared: existing.cleared,
+			approved: existing.approved !== false
+		});
 		return existing._id;
 	}
 	const fields = await transactionFields(ctx, {

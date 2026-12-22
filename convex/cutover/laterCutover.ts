@@ -15,7 +15,7 @@ import {
 	type BudgetRead
 } from '../budget/model';
 import { requireTodaySomewhere } from '../shared/input';
-import { keyOf, lineCounted, type Counted } from '../transactions/totals';
+import { MonthlyTally } from '../transactions/totals';
 import { publicError } from '../shared/errors';
 import { readWithin, type LimitedReads, type ReadRows } from '../shared/db';
 import { readCutoverDate } from './model';
@@ -25,11 +25,11 @@ import {
 	markApproved,
 	markCleared,
 	payeeNameOf,
-	removeEarlierHistory,
+	removeTransactions,
 	replaceTransaction,
-	restoreEarlierHistory,
+	restoreTransactions,
 	splitLineRows,
-	type EarlierTransaction
+	type WholeTransaction
 } from '../transactions/ledger';
 
 type LaterCutoverRead =
@@ -197,7 +197,7 @@ interface Fold {
 	account: Doc<'accounts'>;
 	startingBalance: Doc<'transactions'> | null;
 	rows: FoldedTransaction[];
-	history: EarlierTransaction[];
+	history: WholeTransaction[];
 	blocked: boolean;
 	remapped: Map<Id<'accounts'>, { count: number; total: number }>;
 }
@@ -220,11 +220,11 @@ interface Earlier {
 interface ProposedStartingBalance {
 	fold: Fold;
 	amount: number;
-	category: Pick<Counted, 'categoryId'> | null;
+	category: Pick<Doc<'transactions'>, 'categoryId'> | null;
 }
 
 export interface LaterCutoverPlan {
-	history: EarlierTransaction[];
+	history: WholeTransaction[];
 	startingBalances: {
 		account: Doc<'accounts'>;
 		existing: Doc<'transactions'> | null;
@@ -270,7 +270,7 @@ export async function applyLaterCutover(
 	const settings = await ctx.db.query('settings').first();
 	if (settings === null) throw publicError('INVALID_INPUT', 'Set the cutover date first.');
 	await ctx.db.patch('settings', settings._id, { cutoverDate: to });
-	await removeEarlierHistory(ctx, history);
+	await removeTransactions(ctx, history);
 	const saved: Doc<'cutoverMoves'>['startingBalances'] = [];
 	for (const startingBalance of startingBalances) {
 		saved.push(await moveStartingBalance(ctx, startingBalance));
@@ -348,16 +348,14 @@ export async function undoLaterCutover(ctx: MutationCtx, moveId: Id<'cutoverMove
 	const settings = await ctx.db.query('settings').first();
 	if (settings === null) throw publicError('INVALID_INPUT', 'Set the cutover date first.');
 	await ctx.db.patch('settings', settings._id, { cutoverDate: move.from });
-	await restoreEarlierHistory(ctx, history);
+	await restoreTransactions(ctx, history);
 	for (const { current, before } of startingBalances) {
 		if (before === null) await deleteTransaction(ctx, current);
 		else
-			await replaceTransaction(
-				ctx,
-				current,
-				{ ...before, approved: before.approved !== false },
-				[]
-			);
+			await replaceTransaction(ctx, current, {
+				...before,
+				approved: before.approved !== false
+			});
 	}
 	await restoreAssignments(ctx, move.assignments);
 	await ctx.db.patch('cutoverMoves', moveId, { state: 'undone' });
@@ -920,7 +918,7 @@ function startingBalanceCategory(
 		kind: string;
 		accountId?: Id<'accounts'> | undefined;
 	}[]
-): Pick<Counted, 'categoryId'> | null {
+): Pick<Doc<'transactions'>, 'categoryId'> | null {
 	const existing = fold.startingBalance;
 	if (existing !== null) {
 		return existing.categoryId === undefined ? {} : { categoryId: existing.categoryId };
@@ -946,33 +944,17 @@ function projectedTotals(
 		to: string;
 	}
 ) {
-	const totals = new Map(
-		current.map(({ month, accountId, bucket, amount, count }) => [
-			totalId({ month, accountId, bucket }),
-			{ month, accountId, bucket, amount, count }
-		])
-	);
-	const count = (counted: Counted, sign: 1 | -1) => {
-		const key = keyOf(counted);
-		const id = totalId(key);
-		const total = totals.get(id) ?? { ...key, amount: 0, count: 0 };
-		total.amount += sign * counted.amount;
-		total.count += sign;
-		totals.set(id, total);
-	};
+	const totals = new MonthlyTally(current);
 	for (const transaction of replaced) {
 		const lines = splitLines.get(transaction._id);
-		if (lines === undefined) count(transaction, -1);
-		else for (const line of lines) count(lineCounted(transaction, line), -1);
+		if (lines === undefined) totals.count(transaction, -1);
+		else totals.countLines(transaction, lines, -1);
 	}
 	for (const { fold, amount, category } of proposed) {
-		if (category !== null) count({ accountId: fold.account._id, date: to, amount, ...category }, 1);
+		if (category !== null)
+			totals.count({ accountId: fold.account._id, date: to, amount, ...category });
 	}
-	return [...totals.values()].filter((row) => row.count > 0);
-}
-
-function totalId(key: { month: string; accountId: Id<'accounts'>; bucket: string }) {
-	return `${key.month}|${key.accountId}|${key.bucket}`;
+	return totals.rows().filter((row) => row.count > 0);
 }
 
 function changedCategories<G extends string>(

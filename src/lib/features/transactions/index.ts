@@ -1,2 +1,2 @@
-export { default as RegisterHeading } from './register-heading.svelte';
-export { default as TransactionTable } from './transaction-table.svelte';
+export { default as AccountRegisterPage } from './account-register-page.svelte';
+export { default as AllTransactionsPage } from './all-transactions-page.svelte';

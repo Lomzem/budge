@@ -32,13 +32,11 @@
 
 	const budget = getBudgetMonth();
 	const shown = (cents: number) => formatCents(cents).replace('$', '');
-	const edit = $derived(budget.assignmentEdit(month, categoryId));
-	const base = $derived(edit?.amount ?? amount);
-	const refused = $derived(edit?.status === 'refused');
-	const pendingMutation = $derived(budget.hasPendingBudgetMutation(month, categoryId));
-	const queued = $derived(budget.queuedAssignment(month, categoryId));
-	const pending = $derived(pendingMutation || queued !== undefined);
-	const busy = $derived(edit?.status === 'saving' || pending);
+	const assignment = $derived(budget.assignment(month, categoryId));
+	const base = $derived(assignment.amount ?? amount);
+	const { refused, queued } = $derived(assignment);
+	const pending = $derived(assignment.pending || queued !== undefined);
+	const busy = $derived(assignment.saving || pending);
 
 	let draft: {
 		text: string;
@@ -67,7 +65,7 @@
 		if (text === '') draft = { text, prior };
 		else if (prior) draft = /^[+−-]/.test(text.trimStart()) ? { text, prior } : { text };
 		else draft = { ...draft, text };
-		if (queued !== undefined) budget.cancelQueuedAssignment(month, categoryId);
+		if (queued !== undefined) budget.cancelQueued(month, categoryId);
 	};
 
 	const expression = $derived.by(() => {
@@ -96,7 +94,7 @@
 		if (draft !== null) return;
 		draft = {
 			text: target.value,
-			pendingBase: pendingMutation && queued === undefined ? target.value : undefined,
+			pendingBase: assignment.pending && queued === undefined ? target.value : undefined,
 			absolute: queued === undefined ? base < 0 : queued.kind === 'set'
 		};
 	}
@@ -138,53 +136,49 @@
 		(event.currentTarget as HTMLInputElement).select();
 	}
 
-	function settle(retry = false): number | undefined {
-		if (expression === null && !(retry && refused)) return base;
-		if (pending) {
-			if (expression === null) return undefined;
-			const intent = parseAssignmentIntent(
-				expression.text,
-				base,
-				expression.absolute,
-				expression.prior
-			);
-			if (intent === undefined || !budget.queueAssignment(month, categoryId, intent, base)) {
-				invalid = true;
-				return undefined;
-			}
+	const intent = $derived.by((): AssignmentIntent | undefined => {
+		if (expression === null) return undefined;
+		if (pending)
+			return parseAssignmentIntent(expression.text, base, expression.absolute, expression.prior);
+		return result === undefined ? undefined : { kind: 'set', amount: result };
+	});
+
+	function submit(typed: AssignmentIntent) {
+		if (!pending && refused && result === amount) {
+			budget.restore(month, categoryId);
+			return true;
+		}
+		if (!pending && !refused && result === base) return true;
+		return budget.submitAssignment(month, categoryId, typed, base);
+	}
+
+	function settle(retry = false) {
+		if (expression === null) {
+			if (!retry || !refused) return true;
+			if (pending) return false;
 			invalid = false;
-			return base;
+			budget.retry(month, categoryId);
+			return true;
 		}
-		const cents = result;
-		if (cents === undefined) {
-			invalid = true;
-			return undefined;
-		}
-		invalid = false;
-		if (refused && cents === amount) {
-			budget.discardRefusedAssignment(month, categoryId);
-			return cents;
-		}
-		if (cents !== base || refused) void budget.setAssigned(month, categoryId, cents);
-		return cents;
+		invalid = intent === undefined || !submit(intent);
+		return !invalid;
 	}
 
 	function commit() {
 		focused = false;
-		if (settle() !== undefined) draft = null;
+		if (settle()) draft = null;
 	}
 
 	function retry() {
 		if (pending) return;
 		field?.focus();
-		if (settle(true) !== undefined) draft = null;
+		if (settle(true)) draft = null;
 	}
 
 	function restore() {
 		invalid = false;
 		draft = null;
-		budget.cancelQueuedAssignment(month, categoryId);
-		budget.discardRefusedAssignment(month, categoryId);
+		budget.restore(month, categoryId);
 		field?.focus();
 		if (field) void reselect(field);
 	}
@@ -208,8 +202,7 @@
 		const target = event.currentTarget as HTMLInputElement;
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			const cents = settle(true);
-			if (cents === undefined) {
+			if (!settle(true)) {
 				void reselect(target);
 				return;
 			}
@@ -227,7 +220,7 @@
 			if (next === undefined) return;
 			event.preventDefault();
 			if (draft !== null) {
-				if (settle() === undefined) return;
+				if (!settle()) return;
 				draft = null;
 			}
 			next.focus();
@@ -236,8 +229,7 @@
 			event.stopPropagation();
 			invalid = false;
 			draft = null;
-			budget.cancelQueuedAssignment(month, categoryId);
-			budget.discardRefusedAssignment(month, categoryId);
+			budget.restore(month, categoryId);
 			void reselect(target);
 		}
 	}

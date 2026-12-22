@@ -8,7 +8,7 @@ export type Counted = Pick<
 >;
 type Key = Pick<Doc<'monthlyTotals'>, 'month' | 'accountId' | 'bucket'>;
 
-export function keyOf(transaction: Counted): Key {
+function keyOf(transaction: Counted): Key {
 	return {
 		month: monthOf(transaction.date),
 		accountId: transaction.accountId,
@@ -19,9 +19,55 @@ export function keyOf(transaction: Counted): Key {
 	};
 }
 
+type Tally = Key & { amount: number; count: number };
+
+export class MonthlyTally {
+	readonly #totals = new Map<string, Tally>();
+
+	constructor(current: readonly Tally[] = []) {
+		for (const { month, accountId, bucket, amount, count } of current) {
+			this.#totals.set(tallyId({ month, accountId, bucket }), {
+				month,
+				accountId,
+				bucket,
+				amount,
+				count
+			});
+		}
+	}
+
+	count(transaction: Counted, sign: 1 | -1 = 1) {
+		if (transaction.split === true) return;
+		const key = keyOf(transaction);
+		const id = tallyId(key);
+		const total = this.#totals.get(id) ?? { ...key, amount: 0, count: 0 };
+		total.amount += sign * transaction.amount;
+		total.count += sign;
+		this.#totals.set(id, total);
+	}
+
+	countLines(
+		parent: Pick<Counted, 'accountId'>,
+		lines: readonly SplitLineCounted[],
+		sign: 1 | -1 = 1
+	) {
+		for (const line of lines) this.count(lineCounted(parent, line), sign);
+	}
+
+	rows(): Tally[] {
+		return [...this.#totals.values()];
+	}
+}
+
+function tallyId(key: Key) {
+	return `${key.month}|${key.accountId}|${key.bucket}`;
+}
+
+type SplitLineCounted = Pick<Doc<'transactionSplits'>, 'date' | 'amount' | 'categoryId'>;
+
 export function lineCounted(
 	parent: Pick<Doc<'transactions'>, 'accountId'>,
-	line: Pick<Doc<'transactionSplits'>, 'date' | 'amount' | 'categoryId'>
+	line: SplitLineCounted
 ): Counted {
 	return {
 		accountId: parent.accountId,
@@ -40,17 +86,9 @@ export async function countTransactions(
 	transactions: readonly Counted[],
 	sign: 1 | -1
 ) {
-	const changes = new Map<string, Key & { amount: number; count: number }>();
-	for (const transaction of transactions) {
-		if (transaction.split === true) continue;
-		const key = keyOf(transaction);
-		const id = `${key.month}|${key.accountId}|${key.bucket}`;
-		const change = changes.get(id) ?? { ...key, amount: 0, count: 0 };
-		change.amount += sign * transaction.amount;
-		change.count += sign;
-		changes.set(id, change);
-	}
-	for (const { amount: delta, count: counted, ...key } of changes.values()) {
+	const changes = new MonthlyTally();
+	for (const transaction of transactions) changes.count(transaction, sign);
+	for (const { amount: delta, count: counted, ...key } of changes.rows()) {
 		const row = await ctx.db
 			.query('monthlyTotals')
 			.withIndex('by_month_account_bucket', (q) =>
@@ -73,26 +111,16 @@ export async function rebuildMonthlyTotals(ctx: MutationCtx) {
 	for await (const row of ctx.db.query('monthlyTotals')) {
 		await ctx.db.delete('monthlyTotals', row._id);
 	}
-	const totals = new Map<string, Key & { amount: number; count: number }>();
-	const add = (counted: Counted) => {
-		const key = keyOf(counted);
-		const id = `${key.month}|${key.accountId}|${key.bucket}`;
-		const total = totals.get(id) ?? { ...key, amount: 0, count: 0 };
-		total.amount += counted.amount;
-		total.count += 1;
-		totals.set(id, total);
-	};
+	const totals = new MonthlyTally();
 	for await (const transaction of ctx.db.query('transactions')) {
-		if (transaction.split !== true) {
-			add(transaction);
-			continue;
-		}
+		totals.count(transaction);
+		if (transaction.split !== true) continue;
 		const lines = ctx.db
 			.query('transactionSplits')
 			.withIndex('by_transaction', (q) => q.eq('transactionId', transaction._id));
-		for await (const line of lines) add(lineCounted(transaction, line));
+		for await (const line of lines) totals.countLines(transaction, [line]);
 	}
-	for (const total of totals.values()) await ctx.db.insert('monthlyTotals', total);
+	for (const total of totals.rows()) await ctx.db.insert('monthlyTotals', total);
 }
 
 export async function accountBalances(ctx: QueryCtx): Promise<Map<Id<'accounts'>, number>> {

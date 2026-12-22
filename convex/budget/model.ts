@@ -237,19 +237,33 @@ export function categoryIn(
 	);
 }
 
-export async function readCategoryBudget(
+async function readCategoryBudget(
 	ctx: QueryCtx,
-	{ month, today, categoryId }: { month: string; today: string; categoryId: Id<'categories'> }
+	{ month, today, categoryId }: CategoryMonth
 ): Promise<CategoryBudget | undefined> {
 	return categoryIn(await readBudget(ctx, month, today), categoryId);
 }
 
-export function overspendingOf(category: CategoryBudget | undefined): number {
+function overspendingOf(category: CategoryBudget | undefined): number {
 	return Math.max(0, -(category?.available ?? 0));
 }
 
-export function shortfallOf(category: CategoryBudget | undefined): number {
+function shortfallOf(category: CategoryBudget | undefined): number {
 	return category === undefined ? 0 : neededOf(category);
+}
+
+interface CategoryMonth {
+	month: string;
+	today: string;
+	categoryId: Id<'categories'>;
+}
+
+export async function readOverspending(ctx: QueryCtx, at: CategoryMonth) {
+	return overspendingOf(await readCategoryBudget(ctx, at));
+}
+
+export async function readShortfall(ctx: QueryCtx, at: CategoryMonth) {
+	return shortfallOf(await readCategoryBudget(ctx, at));
 }
 
 export async function requireBudgetMonth(ctx: QueryCtx, month: string) {
@@ -280,7 +294,7 @@ export async function updateAssigned(
 	return await writeAssigned(ctx, month, categoryId, (assigned) => requireCents(change(assigned)));
 }
 
-export async function addAssigned(
+async function addAssigned(
 	ctx: MutationCtx,
 	month: string,
 	categoryId: Id<'categories'>,
@@ -342,15 +356,15 @@ export async function restoreAssignments(
 
 type CategoryId = Id<'categories'>;
 
-export type AppliedOperation = AssignOperation<CategoryId> & { amount: number };
+type AppliedOperation = AssignOperation<CategoryId> & { amount: number };
 
-export interface UpdatedCategory {
+interface UpdatedCategory {
 	categoryId: CategoryId;
 	assigned: number;
 	available: number;
 }
 
-export interface FundingPlan {
+interface FundingPlan {
 	changedAssigned: Map<CategoryId, number>;
 	readyToAssign: number;
 	results: AppliedOperation[];

@@ -1090,7 +1090,7 @@ describe('assignment projections', () => {
 		expect(applyAssignedDelta(view, today, set)).toEqual(computeBudget(input));
 	});
 
-	test('a card waiting for cash blocks cover even when hidden, and either unsafe side blocks the whole move', () => {
+	test('covering overspending that a card waits on gives that card its cash back, even hidden and shared between cards', () => {
 		const input = withCard({
 			monthlyTotals: [
 				income,
@@ -1098,21 +1098,77 @@ describe('assignment projections', () => {
 			],
 			assignments: [{ month, categoryId: 'rent', amount: 100 }]
 		});
-		const view = computeBudget({
+		const withHiddenCard = {
 			...input,
 			categories: input.categories.map((c) => ({ ...c, hidden: c.id === 'discoverPayment' }))
+		};
+		const cover = { kind: 'cover', categoryId: 'groceries' } as const;
+		expect(applyAssignedDelta(computeBudget(withHiddenCard), today, cover)).toEqual(
+			computeBudget({
+				...withHiddenCard,
+				assignments: [...input.assignments, { month, categoryId: 'groceries', amount: 50 }]
+			})
+		);
+		for (const amount of [20, 50, 70]) {
+			const move = {
+				kind: 'moveMoney',
+				fromCategoryId: 'rent',
+				toCategoryId: 'groceries',
+				amount
+			} as const;
+			const moved = [
+				{ month, categoryId: 'rent', amount: 100 - amount },
+				{ month, categoryId: 'groceries', amount }
+			] as const;
+			expect(applyAssignedDelta(computeBudget(withHiddenCard), today, move)).toEqual(
+				computeBudget({ ...withHiddenCard, assignments: moved })
+			);
+
+			const twoCards = {
+				...input,
+				categories: [
+					...input.categories,
+					{
+						id: 'dentist' as const,
+						groupId: 'cards' as const,
+						name: 'Second card',
+						position: 1,
+						kind: 'creditCardPayment' as const,
+						accountId: 'savings' as const
+					}
+				],
+				monthlyTotals: [
+					...input.monthlyTotals,
+					{ month, accountId: 'savings', bucket: 'groceries', amount: -30, count: 1 } as const
+				]
+			};
+			expect(applyAssignedDelta(computeBudget(twoCards), today, move)).toEqual(
+				computeBudget({ ...twoCards, assignments: moved })
+			);
+		}
+	});
+
+	test('a move pays a card from a Category, and is refused a projection when its source would newly go short', () => {
+		const input = withCard({
+			monthlyTotals: [income],
+			assignments: [{ month, categoryId: 'rent', amount: 100 }]
 		});
-		expect(
-			applyAssignedDelta(view, today, { kind: 'cover', categoryId: 'groceries' })
-		).toBeUndefined();
+		const cash = computeBudget(input);
 		const move = {
 			kind: 'moveMoney',
 			fromCategoryId: 'rent',
 			toCategoryId: 'groceries',
 			amount: 50
 		} as const;
-		expect(applyAssignedDelta(view, today, move)).toBeUndefined();
-		const cash = computeBudget({ ...input, monthlyTotals: [income] });
+		expect(applyAssignedDelta(cash, today, { ...move, toCategoryId: 'discoverPayment' })).toEqual(
+			computeBudget({
+				...input,
+				assignments: [
+					{ month, categoryId: 'rent', amount: 50 },
+					{ month, categoryId: 'discoverPayment', amount: 50 }
+				]
+			})
+		);
 		const spent = computeBudget({
 			...input,
 			monthlyTotals: [
@@ -1122,9 +1178,6 @@ describe('assignment projections', () => {
 		});
 		expect(applyAssignedDelta(spent, today, move)).toBeUndefined();
 		expect(applyAssignedDelta(cash, today, { ...move, amount: 101 })).toBeUndefined();
-		expect(
-			applyAssignedDelta(cash, today, { ...move, toCategoryId: 'discoverPayment' })
-		).toBeUndefined();
 		expect(applyAssignedDelta(cash, today, { ...set, amount: -1 })).toBeUndefined();
 		expect(applyAssignedDelta(cash, '2026-11-01', move)).toBeUndefined();
 	});

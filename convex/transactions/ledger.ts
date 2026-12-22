@@ -18,19 +18,19 @@ import { payeeNamed, rememberCategory, rememberRename } from '../payees/model';
 import { requireCutoverDate } from '../cutover/model';
 import { publicError } from '../shared/errors';
 
-export type TransactionFields = Omit<Doc<'transactions'>, '_id' | '_creationTime' | 'approved'> & {
+type TransactionFields = Omit<Doc<'transactions'>, '_id' | '_creationTime' | 'approved'> & {
 	approved: boolean;
 };
 
-export interface SplitInput {
+interface SplitInput {
 	categoryId: Id<'categories'>;
 	amount: number;
 	memo: string;
 }
 
-export type SplitLine = Pick<Doc<'transactionSplits'>, 'categoryId' | 'amount' | 'memo'>;
+type SplitLine = Pick<Doc<'transactionSplits'>, 'categoryId' | 'amount' | 'memo'>;
 
-export interface TransactionInput {
+interface TransactionInput {
 	accountId: Id<'accounts'>;
 	date: string;
 	amount: number;
@@ -273,7 +273,7 @@ function requireSameTarget(
 	}
 }
 
-export interface SaveOptions {
+interface SaveOptions {
 	approve?: boolean;
 	expectedTransfer?: ExpectedTransfer;
 
@@ -304,8 +304,8 @@ export async function saveTransaction(
 			throw publicError('INVALID_INPUT', 'Pick the Account to transfer with.');
 		}
 		if (counterpart !== null) await deleteOtherSide(ctx, counterpart);
-		if (existing === null) return await insertTransaction(ctx, fields, lines);
-		await replaceTransaction(ctx, existing, fields, lines);
+		if (existing === null) return await insertWithLines(ctx, fields, lines);
+		await replaceWithLines(ctx, existing, fields, lines);
 		return existing._id;
 	}
 
@@ -636,7 +636,7 @@ export async function linkImportedTransfer(
 	};
 }
 
-export interface RestoredTransferSide {
+interface RestoredTransferSide {
 	existing: Doc<'transactions'>;
 	date: string;
 	payeeId?: Id<'payees'> | undefined;
@@ -729,10 +729,14 @@ async function writeTransfer(ctx: MutationCtx, first: Side, second: Side) {
 	return firstId;
 }
 
-export async function insertTransaction(
+export async function insertTransaction(ctx: MutationCtx, fields: TransactionFields) {
+	return await insertWithLines(ctx, fields, []);
+}
+
+async function insertWithLines(
 	ctx: MutationCtx,
 	fields: TransactionFields,
-	lines: readonly SplitLine[] = []
+	lines: readonly SplitLine[]
 ) {
 	const id = await insertCounted(ctx, fields, lines);
 	await refreshDerivedFields(ctx, id);
@@ -752,6 +756,14 @@ async function insertCounted(
 export async function replaceTransaction(
 	ctx: MutationCtx,
 	existing: Doc<'transactions'>,
+	fields: TransactionFields
+) {
+	await replaceWithLines(ctx, existing, fields, []);
+}
+
+async function replaceWithLines(
+	ctx: MutationCtx,
+	existing: Doc<'transactions'>,
 	fields: TransactionFields,
 	lines: readonly SplitLine[]
 ) {
@@ -767,7 +779,7 @@ export async function replaceTransaction(
 
 export type ImportedFields = Omit<TransactionFields, 'cleared' | 'approved'>;
 
-export type IncomingBankRow = Omit<
+type IncomingBankRow = Omit<
 	Doc<'imports'>,
 	'_id' | '_creationTime' | 'accountId' | 'transactionId' | 'matched' | 'state' | 'merchantName'
 > & { accountId: Id<'accounts'>; heldId?: Id<'imports'> | undefined };
@@ -851,7 +863,7 @@ export async function keepAfterBankRemoval(
 	await refreshDerivedFields(ctx, transactionId);
 }
 
-export interface BankRowChange {
+interface BankRowChange {
 	date?: string;
 	amount?: number;
 	bankText?: string;
@@ -904,7 +916,7 @@ export async function markUnapproved(ctx: MutationCtx, transactionId: Id<'transa
 	await ctx.db.patch('transactions', transactionId, { approved: false });
 }
 
-export async function moveCategoryHistory(
+export async function recategorizeTransactions(
 	ctx: MutationCtx,
 	from: Id<'categories'>,
 	to: Id<'categories'>
@@ -951,7 +963,28 @@ export async function refreshPayeeSearchText(
 	}
 }
 
-export async function refreshDerivedFields(ctx: MutationCtx, transactionId: Id<'transactions'>) {
+const DERIVED_REBUILD_BATCH = 50;
+
+export async function rebuildDerivedFields(ctx: MutationCtx, cursor: string | null) {
+	const { page, isDone, continueCursor } = await ctx.db
+		.query('transactions')
+		.paginate({ numItems: DERIVED_REBUILD_BATCH, cursor });
+	for (const transaction of page) await refreshDerivedFields(ctx, transaction._id);
+	return isDone ? null : continueCursor;
+}
+
+export async function convertToStartingBalance(
+	ctx: MutationCtx,
+	transactionId: Id<'transactions'>
+) {
+	await ctx.db.patch('transactions', transactionId, {
+		kind: 'startingBalance',
+		payeeId: undefined
+	});
+	await refreshDerivedFields(ctx, transactionId);
+}
+
+async function refreshDerivedFields(ctx: MutationCtx, transactionId: Id<'transactions'>) {
 	const transaction = await ctx.db.get('transactions', transactionId);
 	if (transaction === null) return;
 	const lines = transaction.split === true ? await splitLinesOf(ctx, transactionId) : [];
@@ -1037,23 +1070,20 @@ async function keepAsBankMemory(ctx: MutationCtx, bankRowIds: readonly Id<'impor
 	}
 }
 
-export interface EarlierTransaction {
+export interface WholeTransaction {
 	transaction: Doc<'transactions'>;
 	lines: readonly Doc<'transactionSplits'>[];
 	bankRows: readonly Doc<'imports'>[];
 }
 
-export async function removeEarlierHistory(
-	ctx: MutationCtx,
-	history: readonly EarlierTransaction[]
-) {
+export async function removeTransactions(ctx: MutationCtx, history: readonly WholeTransaction[]) {
 	const removed = new Set(history.map(({ transaction }) => transaction._id));
 	const oneSided = history.some(
 		({ transaction: { transferTransactionId } }) =>
 			transferTransactionId !== undefined && !removed.has(transferTransactionId)
 	);
 	if (oneSided) {
-		throw publicError('INVALID_INPUT', 'Both sides of a Transfer must fold in together.');
+		throw publicError('INVALID_INPUT', 'Both sides of a Transfer must be removed together.');
 	}
 	await countTransactions(
 		ctx,
@@ -1074,14 +1104,14 @@ export async function removeEarlierHistory(
 	}
 }
 
-export interface RestoredTransaction {
+interface RestoredTransaction {
 	transactionId: Id<'transactions'>;
 	transaction: WithoutSystemFields<Doc<'transactions'>>;
 	lines: readonly SplitLine[];
 	bankRows: readonly { bankRowId: Id<'imports'>; matched: boolean }[];
 }
 
-export async function restoreEarlierHistory(
+export async function restoreTransactions(
 	ctx: MutationCtx,
 	history: readonly RestoredTransaction[]
 ) {
@@ -1091,7 +1121,7 @@ export async function restoreEarlierHistory(
 			transferTransactionId !== undefined && !restored.has(transferTransactionId)
 	);
 	if (oneSided) {
-		throw publicError('INVALID_INPUT', 'Both sides of a Transfer must come back together.');
+		throw publicError('INVALID_INPUT', 'Both sides of a Transfer must be restored together.');
 	}
 	const newIdOf = new Map<Id<'transactions'>, Id<'transactions'>>();
 	for (const { transactionId, transaction } of history) {

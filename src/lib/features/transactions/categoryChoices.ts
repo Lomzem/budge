@@ -2,7 +2,7 @@ import type { FunctionReturnType } from 'convex/server';
 
 import type { api } from '$convex/_generated/api';
 import type { Choices } from '$lib/shared/choices';
-import { optionOf, unlisted, type AccountChoice } from './transactionEditor';
+import { optionOf, unlisted, type AccountChoice } from './transactionDraft';
 
 type CategoryList = FunctionReturnType<typeof api.categories.functions.list>;
 

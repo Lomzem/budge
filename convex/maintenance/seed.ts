@@ -3,7 +3,7 @@ import { v } from 'convex/values';
 import { localIsoDate, monthOf } from '../../src/lib/shared/domain/date';
 import type { Id } from '../_generated/dataModel';
 import { env, internalMutation, type MutationCtx } from '../_generated/server';
-import { keyOf, lineCounted, type Counted } from '../transactions/totals';
+import { MonthlyTally } from '../transactions/totals';
 import { publicError } from '../shared/errors';
 
 const PAYEES = {
@@ -453,17 +453,9 @@ function computeMonthlyTotals(
 		lines: readonly { categoryId: Id<'categories'>; amount: number }[];
 	}
 ) {
-	const totals = new Map<string, ReturnType<typeof keyOf> & { amount: number; count: number }>();
-	const add = (counted: Counted) => {
-		const key = keyOf(counted);
-		const id = `${key.month}|${key.accountId}|${key.bucket}`;
-		const total = totals.get(id) ?? { ...key, amount: 0, count: 0 };
-		total.amount += counted.amount;
-		total.count += 1;
-		totals.set(id, total);
-	};
+	const totals = new MonthlyTally();
 	for (const row of startingBalances) {
-		add({
+		totals.count({
 			accountId: row.accountId,
 			date: cutoverDate,
 			amount: row.amount,
@@ -471,21 +463,22 @@ function computeMonthlyTotals(
 		});
 	}
 	for (const row of planned) {
-		add({
+		totals.count({
 			accountId: row.accountId,
 			date: row.date,
 			amount: row.amount,
 			...(row.categoryId === undefined ? {} : { categoryId: row.categoryId })
 		});
 	}
-	for (const row of reviewRows) add(row);
+	for (const row of reviewRows) totals.count(row);
 	for (const { from, into, date, amount } of transfers) {
 		const transferId = '' as Id<'transactions'>;
-		add({ accountId: into, date, amount, transferTransactionId: transferId });
-		add({ accountId: from, date, amount: -amount, transferTransactionId: transferId });
+		totals.count({ accountId: into, date, amount, transferTransactionId: transferId });
+		totals.count({ accountId: from, date, amount: -amount, transferTransactionId: transferId });
 	}
-	for (const line of split.lines) {
-		add(lineCounted({ accountId: split.accountId }, { ...line, date: split.date }));
-	}
-	return [...totals.values()];
+	totals.countLines(
+		split,
+		split.lines.map((line) => ({ ...line, date: split.date }))
+	);
+	return totals.rows();
 }

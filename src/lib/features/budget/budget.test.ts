@@ -159,9 +159,7 @@ function receiptFor(args: PlanArgs): PlanReceipt {
 
 function createBudget(view: ReturnType<typeof makeView>) {
 	harness.data = view;
-	const budget = new BudgetMonth(() => true, view.month);
-	budget.today = `${view.month}-15`;
-	return budget;
+	return new BudgetMonth(() => true, view.month);
 }
 
 describe('BudgetMonth optimistic batch plans and undo/redo', () => {
@@ -170,7 +168,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		harness.isStale = false;
 		harness.calls = [];
 		harness.handlers.clear();
-		vi.useFakeTimers();
+		vi.useFakeTimers({ now: new Date(2026, 3, 15, 12) });
 	});
 
 	afterEach(() => {
@@ -370,7 +368,10 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		handle(api.budget.functions.setAssigned, () =>
 			Promise.resolve({ applied: [{ categoryId: catA, before: 35_000, after: 40_000 }] })
 		);
-		await budget.setAssigned('2026-04', catA, 40_000);
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 40_000 }, 35_000);
+		await vi.waitFor(() => {
+			expect(budget.assignment('2026-04', catA).saving).toBe(false);
+		});
 		expect(budget.actionError).toBe('');
 		expect(budget.canUndo).toBe(true);
 
@@ -393,7 +394,6 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 
 		budget.next();
 		harness.data = makeView(5_000, 5_000, { month: '2026-05' });
-		budget.today = '2026-05-15';
 		expect(budget.canUndo).toBe(false);
 		expect(budget.undoLabel).toBeNull();
 		expect(budget.undoNotice).toBeNull();
@@ -405,7 +405,6 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 
 		budget.previous();
 		harness.data = makeView(25_000, 10_000, { month: '2026-04' });
-		budget.today = '2026-04-15';
 		expect(budget.canUndo).toBe(true);
 		expect(budget.undoLabel).toBe('April plan');
 		expect(budget.undoNotice).toBeNull();
@@ -481,7 +480,10 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 
 		const budget = createBudget(makeView(20_000, 10_000));
 
-		await budget.setAssigned('2026-04', catA, 25_000);
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 25_000 }, 20_000);
+		await vi.waitFor(() => {
+			expect(budget.assignment('2026-04', catA).saving).toBe(false);
+		});
 		expect(budget.canUndo).toBe(true);
 		expect(budget.undoLabel).toBe('Assign Groceries');
 		expect(budget.undoNotice).toBeNull();
@@ -493,6 +495,26 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 			changes: [{ categoryId: catA, amount: 22_000 }],
 			expected: [{ categoryId: catA, assigned: 25_000 }]
 		});
+	});
+
+	test('moveMoney projects both Categories on submit and leaves no undo when the server refuses', async () => {
+		const pending = deferred<never>();
+		handle(api.budget.functions.moveMoney, () => pending.promise);
+
+		const budget = createBudget(makeView(20_000, 10_000));
+		const moving = budget.moveMoney(catA, catB, 5_000);
+		await Promise.resolve();
+
+		const assigned = () => harness.data?.groups[0]?.categories.map((category) => category.assigned);
+		expect(assigned()).toEqual([15_000, 15_000]);
+		expect(harness.data?.readyToAssign.amount).toBe(70_000);
+		expect(budget.assignment('2026-04', catA).pending).toBe(true);
+		expect(budget.assignment('2026-04', catB).pending).toBe(true);
+
+		pending.reject(publicError('INVALID_INPUT', 'Budget changed.'));
+		await expect(moving).rejects.toThrow();
+		expect(budget.assignment('2026-04', catA).pending).toBe(false);
+		expect(budget.canUndo).toBe(false);
 	});
 
 	test('moveMoney and assignNeeded record the server before/after, and assignNeeded undo survives month switches', async () => {
@@ -532,7 +554,6 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		await Promise.resolve();
 		budget.next();
 		harness.data = makeView(0, 0, { month: '2026-05' });
-		budget.today = '2026-05-15';
 
 		pendingAssign.resolve({
 			added: 15_000,
@@ -543,7 +564,6 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 
 		budget.previous();
 		harness.data = makeView(30_000, 10_000, { month: '2026-04', targetA: 30_000 });
-		budget.today = '2026-04-15';
 		expect(budget.canUndo).toBe(true);
 		expect(budget.undoLabel).toBe('Assign Groceries');
 		expect(await budget.undo()).toBe(true);
@@ -590,7 +610,7 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		expect(budget.canUndo).toBe(true);
 		expect(budget.undoLabel).toBe('Cover overspending');
 
-		const saving = budget.setAssigned('2026-04', catA, 12_000);
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 12_000 }, 10_000);
 		await Promise.resolve();
 		expect(budget.canUndo).toBe(false);
 		expect(await budget.undo()).toBe(false);
@@ -598,7 +618,9 @@ describe('BudgetMonth optimistic batch plans and undo/redo', () => {
 		pendingSave.resolve({
 			applied: [{ categoryId: catA, before: 10_000, after: 12_000 }]
 		});
-		await saving;
+		await vi.waitFor(() => {
+			expect(budget.assignment('2026-04', catA).saving).toBe(false);
+		});
 		expect(budget.canUndo).toBe(true);
 		expect(budget.undoLabel).toBe('Assign Groceries');
 	});

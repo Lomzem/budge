@@ -143,8 +143,8 @@ export default {
 				.split('/')
 				.at(-1);
 			if (
-				(name === 'ledger' && has('refreshDerivedFields')) ||
-				(name === 'totals' && ['countTransaction', 'countTransactions', 'rebuildTotals'].some(has))
+				name === 'totals' &&
+				['countTransaction', 'countTransactions', 'lineCounted', 'rebuildTotals'].some(has)
 			)
 				return 'Call an operation in convex/transactions/ledger.ts to maintain derived fields and totals.';
 		}),

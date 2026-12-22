@@ -1091,9 +1091,9 @@ function collectUpdatedRows<C extends string, G extends string, A extends string
 	const hasCards = hasCardPayments(budget);
 	const updatedById = new Map<C, CategoryBudget<C, A>>();
 	for (const { categoryId, amount } of changes) {
-		if (updatedById.has(categoryId) || waiting.has(categoryId)) return undefined;
+		if (updatedById.has(categoryId)) return undefined;
 		const row = rows.get(categoryId);
-		if (row === undefined) return undefined;
+		if (row === undefined || (waiting.has(categoryId) && amount < row.assigned)) return undefined;
 		const next = projectedCategory(row, budget.month, amount, allowOverspent);
 		if (next === undefined || createsUnprojectableObligation(row, next, today, hasCards)) {
 			return undefined;
@@ -1136,6 +1136,49 @@ function projectOverspentForBatch<C extends string, G extends string, A extends 
 	return overspent;
 }
 
+function cardPayments<C extends string, G extends string, A extends string>(
+	budget: Budget<C, G, A>
+): CategoryBudget<C, A>[] {
+	return [...budget.groups.flatMap((group) => group.categories), ...budget.hidden].filter(
+		(row) => row.payment !== null
+	);
+}
+
+function projectWaitingCards<C extends string, G extends string, A extends string>(
+	budget: Budget<C, G, A>,
+	updatedById: ReadonlyMap<C, CategoryBudget<C, A>>
+): Budget<C, G, A> | undefined {
+	const cards = cardPayments(budget);
+	const shortOf = new Map<C, number>();
+	for (const [id, row] of updatedById) {
+		const waiting = cards.filter((card) => card.payment?.waitingOn.some((item) => item.id === id));
+		if (waiting.length === 0) continue;
+		const orderUnknown = waiting.length > 1 && waiting.some((card) => budget.hidden.includes(card));
+		if (orderUnknown) return undefined;
+		shortOf.set(id, Math.max(0, -row.available));
+	}
+	if (shortOf.size === 0) return budget;
+	const project = (row: CategoryBudget<C, A>): CategoryBudget<C, A> => {
+		if (row.payment === null) return row;
+		const waitingOn: typeof row.payment.waitingOn = [];
+		for (const item of row.payment.waitingOn) {
+			const short = shortOf.get(item.id);
+			const amount = Math.min(short ?? item.amount, item.amount);
+			if (short !== undefined) shortOf.set(item.id, short - amount);
+			if (amount > 0) waitingOn.push({ ...item, amount });
+		}
+		return { ...row, payment: { ...row.payment, waitingOn } };
+	};
+	return {
+		...budget,
+		groups: budget.groups.map((group) => ({
+			...group,
+			categories: group.categories.map(project)
+		})),
+		hidden: budget.hidden.map(project)
+	};
+}
+
 export function applyAssignedBatch<C extends string, G extends string, A extends string>(
 	budget: Budget<C, G, A>,
 	today: string,
@@ -1153,7 +1196,7 @@ export function applyAssignedBatch<C extends string, G extends string, A extends
 	const ready = budget.readyToAssign.amount - projected.totalDelta;
 	const assignedThisMonth = budget.readyToAssign.breakdown.assignedThisMonth + projected.totalDelta;
 	if (!Number.isSafeInteger(ready) || !Number.isSafeInteger(assignedThisMonth)) return undefined;
-	return {
+	const next: Budget<C, G, A> = {
 		...budget,
 		groups: projected.groups,
 		readyToAssign: {
@@ -1164,6 +1207,7 @@ export function applyAssignedBatch<C extends string, G extends string, A extends
 		overspent: projectOverspentForBatch(budget, projected.groups, updatedById, allowOverspent),
 		upcoming: projectUpcomingForBatch(budget.upcoming, updatedById, budget.month)
 	};
+	return projectWaitingCards(next, updatedById);
 }
 
 function targetAmountForChange<C extends string, A extends string>(
@@ -1186,19 +1230,24 @@ export function applyAssignedDelta<C extends string, G extends string, A extends
 	change: BudgetChange<C>
 ): Budget<C, G, A> | undefined {
 	if (view.month !== monthOf(today) || !view.firstMonth || view.month < view.firstMonth) return;
-	const rows = rowsById(view, false);
 	if (change.kind === 'moveMoney') {
 		const { fromCategoryId, toCategoryId, amount } = change;
 		if (fromCategoryId === toCategoryId || amount <= 0) return undefined;
+		const rows = rowsById(view, true);
 		const fromRow = rows.get(fromCategoryId);
 		const toRow = rows.get(toCategoryId);
 		if (fromRow === undefined || toRow === undefined) return undefined;
-		return applyAssignedBatch(view, today, [
-			{ categoryId: fromCategoryId, amount: fromRow.assigned - amount },
-			{ categoryId: toCategoryId, amount: toRow.assigned + amount }
-		]);
+		return applyAssignedBatch(
+			view,
+			today,
+			[
+				{ categoryId: fromCategoryId, amount: fromRow.assigned - amount },
+				{ categoryId: toCategoryId, amount: toRow.assigned + amount }
+			],
+			{ allowOverspent: true }
+		);
 	}
-	const row = rows.get(change.categoryId);
+	const row = rowsById(view, false).get(change.categoryId);
 	if (row === undefined) return undefined;
 	return applyAssignedBatch(view, today, [
 		{ categoryId: change.categoryId, amount: targetAmountForChange(row, change) }

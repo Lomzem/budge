@@ -58,7 +58,7 @@ export const leaseResult = v.union(
 		accountsCheckRequestedAt: v.union(v.number(), v.null())
 	})
 );
-export type LeaseResult = Infer<typeof leaseResult>;
+type LeaseResult = Infer<typeof leaseResult>;
 
 export const applyArgs = {
 	connectionId: v.id('bankConnections'),
@@ -88,7 +88,7 @@ export const applyResult = v.union(
 		accountsCheckRequestedAt: v.union(v.number(), v.null())
 	})
 );
-export type ApplyResult = Infer<typeof applyResult>;
+type ApplyResult = Infer<typeof applyResult>;
 
 export const failArgs = {
 	connectionId: v.id('bankConnections'),
@@ -124,7 +124,7 @@ export const startingBalanceBasis = v.union(
 		imported: bankImports
 	})
 );
-export type StartingBalanceBasis = Infer<typeof startingBalanceBasis>;
+type StartingBalanceBasis = Infer<typeof startingBalanceBasis>;
 
 export const saveArgs = {
 	name: v.string(),
@@ -189,7 +189,7 @@ interface SyncStoreShape {
 	readonly startingBalanceBasis: (accountId: Id<'accounts'>) => Effect.Effect<StartingBalanceBasis>;
 }
 
-export type MutationRunner = Pick<GenericActionCtx<DataModel>, 'runMutation' | 'runQuery'>;
+type MutationRunner = Pick<GenericActionCtx<DataModel>, 'runMutation' | 'runQuery'>;
 
 export class SyncStore extends Context.Service<SyncStore, SyncStoreShape>()('budge/SyncStore') {
 	static layer({ runMutation, runQuery }: MutationRunner): Layer.Layer<SyncStore> {
@@ -224,7 +224,7 @@ export const syncedResult = v.object({
 	refresh: v.optional(v.union(v.literal('requested'), v.literal('failed')))
 });
 
-export type SyncOutcome =
+type SyncOutcome =
 	| Infer<typeof syncedResult>
 	| { kind: 'busy' }
 	| { kind: 'noToken' }
@@ -373,7 +373,7 @@ function namesOf({ externalId, name, mask, kind }: BankAccount) {
 	};
 }
 
-export type StartingBalanceSuggestion =
+type StartingBalanceSuggestion =
 	| {
 			kind: 'suggested';
 			startingBalance: number;

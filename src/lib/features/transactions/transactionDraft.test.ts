@@ -26,7 +26,7 @@ import {
 	transferToReplace,
 	view,
 	type World
-} from './transactionEditor';
+} from './transactionDraft';
 
 const accountNamed = (name: string, kind: AccountChoice['kind'] = 'cash'): AccountChoice => ({
 	_id: name as Id<'accounts'>,

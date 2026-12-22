@@ -123,7 +123,7 @@
 			disabled ||
 			take <= 0 ||
 			budget.applyingPlan ||
-			budget.hasPendingBudgetMutation(budget.month, categoryId)
+			budget.assignment(budget.month, categoryId).pending
 		)
 			return;
 		error = '';
@@ -240,7 +240,7 @@
 											)} from {donor.name} for Ready to Assign"
 											disabled={disabled ||
 												budget.applyingPlan ||
-												budget.hasPendingBudgetMutation(budget.month, donor.categoryId) ||
+												budget.assignment(budget.month, donor.categoryId).pending ||
 												donor.take <= 0}
 											onclick={() => void takeFromDonor(donor.categoryId, donor.take, donorIndex)}
 										>

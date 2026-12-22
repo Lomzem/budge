@@ -17,14 +17,13 @@ import {
 	budgetMonth,
 	categoryIn,
 	MAX_ASSIGN_OPERATIONS,
-	overspendingOf,
 	planFunding,
 	readBudget,
 	readBudgetInput,
-	readCategoryBudget,
+	readOverspending,
+	readShortfall,
 	requireAssignable,
 	requireBudgetMonth,
-	shortfallOf,
 	updateAssigned,
 	writeAssigned
 } from './model';
@@ -117,9 +116,7 @@ export const cover = mutation({
 		await requireOwner(ctx);
 		await requireBudgetMonth(ctx, args.month);
 		await requireAssignable(ctx, args.categoryId);
-		const shortfall = overspendingOf(
-			await readCategoryBudget(ctx, { ...args, today: serverToday() })
-		);
+		const shortfall = await readOverspending(ctx, { ...args, today: serverToday() });
 		if (shortfall > 0) {
 			const result = await updateAssigned(
 				ctx,
@@ -140,7 +137,7 @@ export const assignNeeded = mutation({
 		await requireOwner(ctx);
 		await requireBudgetMonth(ctx, args.month);
 		await requireAssignable(ctx, args.categoryId);
-		const needed = shortfallOf(await readCategoryBudget(ctx, { ...args, today: serverToday() }));
+		const needed = await readShortfall(ctx, { ...args, today: serverToday() });
 		if (needed > 0) {
 			const result = await updateAssigned(
 				ctx,

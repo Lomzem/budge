@@ -87,13 +87,13 @@ cases.push(
 	[
 		'derived-imports',
 		'convex/unauthorized.ts',
-		"import {refreshDerivedFields} from './transactions/ledger';import {countTransaction,countTransactions,rebuildTotals} from './transactions/totals';import {countTransaction as update} from './transactions/totals.ts';",
+		"import {lineCounted} from './transactions/totals';import {countTransaction,countTransactions,rebuildTotals} from './transactions/totals';import {countTransaction as update} from './transactions/totals.ts';",
 		3
 	],
 	[
 		'derived-imports',
 		'convex/transactions/unauthorized.ts',
-		"import {refreshDerivedFields} from './ledger';import * as totals from './totals';export {rebuildTotals} from './totals';",
+		"import {lineCounted} from './totals';import * as totals from './totals';export {rebuildTotals} from './totals';",
 		3
 	],
 	[

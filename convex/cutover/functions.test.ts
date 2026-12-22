@@ -4,7 +4,6 @@ import { api, internal } from '../_generated/api';
 import type { Doc, Id, TableNames } from '../_generated/dataModel';
 import type { MutationCtx } from '../_generated/server';
 import { LATER_CUTOVER_READS } from './laterCutover';
-import { refreshDerivedFields } from '../transactions/ledger';
 import schema from '../schema';
 import {
 	newBackend,
@@ -250,7 +249,6 @@ describe('previewing a later cutover date', () => {
 				matched: true,
 				state: 'changed'
 			});
-			await refreshDerivedFields(ctx, changed);
 			const savingsSide = await ctx.db.insert('transactions', {
 				accountId: accounts.Savings,
 				date: '2026-10-31',
@@ -269,6 +267,7 @@ describe('previewing a later cutover date', () => {
 			await ctx.db.patch('transactions', savingsSide, { transferTransactionId: late });
 			return savingsSide;
 		});
+		await t.mutation(internal.maintenance.migrations.backfillDerivedFields, { cursor: null });
 		await t.mutation(internal.maintenance.migrations.rebuildMonthlyTotals, {});
 		const before = await persisted(t);
 

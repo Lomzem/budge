@@ -8,7 +8,6 @@ import type { Id } from '../_generated/dataModel';
 import { PlaidApi, PlaidClient, type SyncRequest } from '../bank/plaidClient';
 import { setupConnection, SyncStore, syncConnection } from '../bank/sync';
 import { TokenCipher } from '../bank/tokenCipher';
-import { refreshDerivedFields } from '../transactions/ledger';
 import {
 	publicErrorCode,
 	publicErrorMessage,
@@ -1057,7 +1056,9 @@ describe('the Bank changes list', () => {
 					date,
 					amount: -100,
 					cleared: 'cleared',
-					approved: true
+					approved: true,
+					searchText: bankText,
+					bankChange: true
 				});
 				await ctx.db.insert('imports', {
 					source: 'plaid',
@@ -1069,7 +1070,6 @@ describe('the Bank changes list', () => {
 					matched: true,
 					state: 'changed'
 				});
-				await refreshDerivedFields(ctx, transactionId);
 			};
 			await flag(accounts.Checking, '2026-08-20', 'SAMPLE CAFE');
 			for (let n = 0; n < 2 * BANK_CHANGE_LIMIT; n++) {

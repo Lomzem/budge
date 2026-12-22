@@ -5,7 +5,12 @@ import type { Doc, Id } from '../_generated/dataModel';
 import { internalMutation, type MutationCtx } from '../_generated/server';
 import { createPaymentCategory, readPaymentCategory } from '../categories/model';
 import { requireCutoverDate } from '../cutover/model';
-import { allBankRowsOf, refreshDerivedFields, replaceTransaction } from '../transactions/ledger';
+import {
+	allBankRowsOf,
+	convertToStartingBalance,
+	rebuildDerivedFields,
+	replaceTransaction
+} from '../transactions/ledger';
 import { rebuildMonthlyTotals as rebuildAll } from '../transactions/totals';
 
 export const backfillPaymentCategories = internalMutation({
@@ -29,12 +34,11 @@ export const backfillPaymentCategories = internalMutation({
 				startingBalance.categoryId === undefined &&
 				startingBalance.split !== true
 			) {
-				await replaceTransaction(
-					ctx,
-					startingBalance,
-					{ ...startingBalance, categoryId, approved: startingBalance.approved !== false },
-					[]
-				);
+				await replaceTransaction(ctx, startingBalance, {
+					...startingBalance,
+					categoryId,
+					approved: startingBalance.approved !== false
+				});
 			} else {
 				unmatched.push(account._id);
 			}
@@ -44,19 +48,14 @@ export const backfillPaymentCategories = internalMutation({
 	}
 });
 
-const DERIVED_BACKFILL_BATCH = 50;
-
 export const backfillDerivedFields = internalMutation({
 	args: { cursor: v.union(v.string(), v.null()) },
 	returns: v.null(),
 	handler: async (ctx, { cursor }) => {
-		const { page, isDone, continueCursor } = await ctx.db
-			.query('transactions')
-			.paginate({ numItems: DERIVED_BACKFILL_BATCH, cursor });
-		for (const transaction of page) await refreshDerivedFields(ctx, transaction._id);
-		if (!isDone) {
+		const next = await rebuildDerivedFields(ctx, cursor);
+		if (next !== null) {
 			await ctx.scheduler.runAfter(0, internal.maintenance.migrations.backfillDerivedFields, {
-				cursor: continueCursor
+				cursor: next
 			});
 		}
 		return null;
@@ -76,11 +75,7 @@ export const backfillStartingBalanceKind = internalMutation({
 				unresolved.push(accountId);
 				continue;
 			}
-			await ctx.db.patch('transactions', genuine._id, {
-				kind: 'startingBalance',
-				payeeId: undefined
-			});
-			await refreshDerivedFields(ctx, genuine._id);
+			await convertToStartingBalance(ctx, genuine._id);
 			converted++;
 		}
 		return { converted, unresolved };

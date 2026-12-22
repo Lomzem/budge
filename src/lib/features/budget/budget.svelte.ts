@@ -24,13 +24,13 @@ import {
 
 export type BudgetView = FunctionReturnType<typeof api.budget.functions.month>;
 
-export interface UndoEntry {
+interface UndoEntry {
 	readonly categoryId: Id<'categories'>;
 	readonly before: number;
 	readonly after: number;
 }
 
-export interface BudgetUndoRecord {
+interface BudgetUndoRecord {
 	readonly id: number;
 	readonly label: string;
 	readonly month: string;
@@ -38,12 +38,12 @@ export interface BudgetUndoRecord {
 	readonly showNotice: boolean;
 }
 
-export interface UndoNotice {
+interface UndoNotice {
 	readonly label: string;
 	readonly count: number;
 }
 
-export interface ApplyPlanOptions {
+interface ApplyPlanOptions {
 	readonly label: string;
 	readonly month?: string;
 	readonly expected?: readonly { categoryId: Id<'categories'>; assigned: number }[];
@@ -69,6 +69,14 @@ function uniqueCategoryIds(ids: readonly Id<'categories'>[]): Id<'categories'>[]
 interface AssignmentEdit {
 	amount: number;
 	status: 'saving' | 'refused';
+}
+
+export interface AssignmentState {
+	readonly amount: number | undefined;
+	readonly saving: boolean;
+	readonly refused: boolean;
+	readonly pending: boolean;
+	readonly queued: AssignmentIntent | undefined;
 }
 
 interface FundingRefusal {
@@ -101,14 +109,13 @@ export class BudgetMonth {
 		return (
 			view !== undefined &&
 			[...view.groups.flatMap((group) => group.categories), ...view.hidden].some(
-				(category) => this.assignmentEdit(view.month, category.id)?.status === 'refused'
+				(category) => this.assignment(view.month, category.id).refused
 			)
 		);
 	});
 
-	month = $state('');
-
-	today = $state(localToday());
+	#month = $state('');
+	#today = $state(localToday());
 	readonly #client = useConvexClient();
 	readonly #query: UseQueryReturn<typeof api.budget.functions.month>;
 	readonly #setAssigned = useMutation(api.budget.functions.setAssigned);
@@ -157,7 +164,7 @@ export class BudgetMonth {
 	});
 
 	constructor(enabled: () => boolean, linkedMonth?: string) {
-		this.month = linkedMonth ?? monthOf(localToday());
+		this.#month = linkedMonth ?? monthOf(localToday());
 		this.#query = useQuery(
 			api.budget.functions.month,
 			() => (enabled() ? { month: this.month, today: this.today } : 'skip'),
@@ -187,33 +194,41 @@ export class BudgetMonth {
 		});
 	}
 
-	#setMonth(next: string) {
+	get month() {
+		return this.#month;
+	}
+
+	get today() {
+		return this.#today;
+	}
+
+	setMonth(next: string) {
 		if (next === this.month) return;
 		this.#activeNoticeId = null;
-		this.month = next;
+		this.#month = next;
 	}
 
 	previous() {
-		if (this.canGoBack) this.#setMonth(addMonths(this.month, -1));
+		if (this.canGoBack) this.setMonth(addMonths(this.month, -1));
 	}
 
 	next() {
-		this.#setMonth(addMonths(this.month, 1));
+		this.setMonth(addMonths(this.month, 1));
 	}
 
 	goTo(month: string) {
 		const first = this.firstMonth;
-		this.#setMonth(first !== null && month < first ? first : month);
+		this.setMonth(first !== null && month < first ? first : month);
 	}
 
 	readonly onThisMonth = $derived.by(() => this.month === monthOf(this.today));
 
 	thisMonth() {
-		this.#setMonth(monthOf(this.today));
+		this.setMonth(monthOf(this.today));
 	}
 
 	refreshToday() {
-		this.today = localToday();
+		this.#today = localToday();
 	}
 
 	dismissUndoNotice() {
@@ -257,11 +272,19 @@ export class BudgetMonth {
 		return `${month}:${categoryId}`;
 	}
 
-	assignmentEdit(month: string, categoryId: Id<'categories'>) {
-		return this.#assignmentEdits.get(this.#key(month, categoryId));
+	assignment(month: string, categoryId: Id<'categories'>): AssignmentState {
+		const key = this.#key(month, categoryId);
+		const edit = this.#assignmentEdits.get(key);
+		return {
+			amount: edit?.amount,
+			saving: edit?.status === 'saving',
+			refused: edit?.status === 'refused',
+			pending: this.#isPending(month, categoryId),
+			queued: this.#queuedAssignments.get(key)
+		};
 	}
 
-	hasPendingBudgetMutation(month: string, categoryId: Id<'categories'>) {
+	#isPending(month: string, categoryId: Id<'categories'>) {
 		return (this.#pendingBudgetMutations.get(this.#key(month, categoryId)) ?? 0) > 0;
 	}
 
@@ -279,34 +302,30 @@ export class BudgetMonth {
 		return false;
 	}
 
-	queuedAssignment(month: string, categoryId: Id<'categories'>) {
-		return this.#queuedAssignments.get(this.#key(month, categoryId));
-	}
-
-	queueAssignment(
+	submitAssignment(
 		month: string,
 		categoryId: Id<'categories'>,
 		intent: AssignmentIntent,
 		fallback: number
 	) {
 		const key = this.#key(month, categoryId);
-		if (!this.hasPendingBudgetMutation(month, categoryId) && !this.#queuedAssignments.has(key)) {
+		if (!this.#isPending(month, categoryId) && !this.#queuedAssignments.has(key)) {
 			const current = this.#savedAssigned(month, categoryId) ?? fallback;
 			const next = applyAssignmentIntent(intent, current);
 			if (next === undefined) return false;
-			void this.setAssigned(month, categoryId, next);
+			void this.#saveAssigned(month, categoryId, next);
 			return true;
 		}
 		const composed = composeAssignmentIntent(this.#queuedAssignments.get(key), intent);
 		if (composed === undefined) return false;
 		this.#queuedAssignments.set(key, composed);
-		if (!this.hasPendingBudgetMutation(month, categoryId) && composed.kind === 'set') {
+		if (!this.#isPending(month, categoryId) && composed.kind === 'set') {
 			this.#flushQueued(month, categoryId, key);
 		}
 		return true;
 	}
 
-	cancelQueuedAssignment(month: string, categoryId: Id<'categories'>) {
+	cancelQueued(month: string, categoryId: Id<'categories'>) {
 		const key = this.#key(month, categoryId);
 		this.#clearQueuedRetry(key);
 		this.#queuedAssignments.delete(key);
@@ -325,8 +344,16 @@ export class BudgetMonth {
 			: undefined;
 	}
 
-	discardRefusedAssignment(month: string, categoryId: Id<'categories'>) {
+	retry(month: string, categoryId: Id<'categories'>) {
+		const { amount, refused, pending } = this.assignment(month, categoryId);
+		if (amount === undefined || !refused || pending) return;
+		if (amount === this.#savedAssigned(month, categoryId)) this.restore(month, categoryId);
+		else void this.#saveAssigned(month, categoryId, amount);
+	}
+
+	restore(month: string, categoryId: Id<'categories'>) {
 		const key = this.#key(month, categoryId);
+		this.cancelQueued(month, categoryId);
 		if (this.#assignmentEdits.get(key)?.status === 'refused') this.#assignmentEdits.delete(key);
 	}
 
@@ -347,9 +374,7 @@ export class BudgetMonth {
 		const args = { month, today: this.today };
 		const bases = ids.map((id) => ({ id, assigned: this.#assignedIn(view, id) }));
 		const conflict = ids.some(
-			(id) =>
-				this.hasPendingBudgetMutation(month, id) ||
-				this.assignmentEdit(month, id)?.status === 'saving'
+			(id) => this.#isPending(month, id) || this.assignment(month, id).saving
 		);
 		return {
 			optimisticUpdate: (store) => {
@@ -388,9 +413,7 @@ export class BudgetMonth {
 		const ids = uniqueCategoryIds(changes.map((change) => change.categoryId));
 		const bases = ids.map((id) => ({ id, assigned: this.#assignedIn(view, id) }));
 		const conflict = ids.some(
-			(id) =>
-				this.hasPendingBudgetMutation(month, id) ||
-				this.assignmentEdit(month, id)?.status === 'saving'
+			(id) => this.#isPending(month, id) || this.assignment(month, id).saving
 		);
 		if (conflict) return;
 		return {
@@ -411,8 +434,8 @@ export class BudgetMonth {
 		};
 	}
 
-	async setAssigned(month: string, categoryId: Id<'categories'>, amount: number) {
-		if (this.hasPendingBudgetMutation(month, categoryId)) return;
+	async #saveAssigned(month: string, categoryId: Id<'categories'>, amount: number) {
+		if (this.#isPending(month, categoryId)) return;
 		const key = this.#key(month, categoryId);
 		const categoryName = this.view ? categoryIn(this.view, categoryId)?.name : undefined;
 		this.#clearQueuedRetry(key);
@@ -460,7 +483,7 @@ export class BudgetMonth {
 			return;
 		}
 		if (current === undefined || next !== current || stillRefused) {
-			void this.setAssigned(month, categoryId, next);
+			void this.#saveAssigned(month, categoryId, next);
 		}
 	}
 
@@ -501,7 +524,7 @@ export class BudgetMonth {
 			this.#client.query(api.budget.functions.month, { month, today: this.today })
 		);
 		this.#adjustPending([key], -1);
-		if (this.#destroyed || this.hasPendingBudgetMutation(month, categoryId)) return;
+		if (this.#destroyed || this.#isPending(month, categoryId)) return;
 		const latest = this.#queuedAssignments.get(key);
 		if (latest === undefined) return;
 		if ((this.#mutationEpoch.get(key) ?? 0) !== epoch) {
@@ -524,7 +547,7 @@ export class BudgetMonth {
 	}
 
 	#flushQueued(month: string, categoryId: Id<'categories'>, key: string, attemptCount = 0) {
-		if (this.#destroyed || this.hasPendingBudgetMutation(month, categoryId)) return;
+		if (this.#destroyed || this.#isPending(month, categoryId)) return;
 		this.#clearQueuedRetry(key);
 		const queued = this.#queuedAssignments.get(key);
 		if (queued === undefined) return;
@@ -626,7 +649,7 @@ export class BudgetMonth {
 
 	async assignNeeded(categoryId: Id<'categories'>, source: FundingRefusal['source']) {
 		const month = this.month;
-		if (!this.view || this.hasPendingBudgetMutation(month, categoryId)) return;
+		if (!this.view || this.#isPending(month, categoryId)) return;
 		const row = categoryIn(this.view, categoryId);
 		if (!row || neededOf(row) <= 0) return;
 		const key = this.#key(month, categoryId);
@@ -777,8 +800,8 @@ export class BudgetMonth {
 			!view ||
 			amountCents <= 0 ||
 			this.#query.isStale ||
-			this.hasPendingBudgetMutation(view.month, categoryId) ||
-			this.assignmentEdit(view.month, categoryId)?.status === 'saving'
+			this.#isPending(view.month, categoryId) ||
+			this.assignment(view.month, categoryId).saving
 		) {
 			return false;
 		}

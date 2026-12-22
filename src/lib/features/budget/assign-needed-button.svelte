@@ -22,7 +22,7 @@
 
 	const budget = getBudgetMonth();
 	const source = $derived(label === undefined ? 'inspector' : 'table');
-	const busy = $derived(budget.hasPendingBudgetMutation(budget.month, categoryId));
+	const busy = $derived(budget.assignment(budget.month, categoryId).pending);
 	const error = $derived(budget.fundingError(categoryId, source));
 	const errorId = $props.id();
 	let button: HTMLElement | null = $state(null);

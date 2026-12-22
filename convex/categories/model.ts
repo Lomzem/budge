@@ -4,7 +4,7 @@ import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { moveCategoryAssignments } from '../budget/model';
 import { publicError } from '../shared/errors';
-import { moveCategoryHistory } from '../transactions/ledger';
+import { recategorizeTransactions } from '../transactions/ledger';
 
 export async function readReadyToAssign(ctx: QueryCtx): Promise<Doc<'categories'> | null> {
 	for await (const group of ctx.db.query('categoryGroups')) {
@@ -315,7 +315,7 @@ export async function mergeCategory(
 		throw publicError('INVALID_INPUT', 'Pick another Category to move its history to.');
 	}
 
-	await moveCategoryHistory(ctx, category._id, destination._id);
+	await recategorizeTransactions(ctx, category._id, destination._id);
 	await moveCategoryAssignments(ctx, category._id, destination._id);
 
 	await ctx.db.delete('categories', category._id);
