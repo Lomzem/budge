@@ -47,6 +47,7 @@ interface Watch {
 const harness = {
 	data: undefined as ReturnType<typeof makeView> | undefined,
 	isStale: false,
+	answered: true,
 	calls: [] as MutationCall[],
 	watches: [] as Watch[],
 	query: vi.fn<() => Promise<unknown>>(),
@@ -68,7 +69,9 @@ vi.mock('convex-svelte', () => ({
 		) => {
 			const stop = vi.fn();
 			harness.watches.push({ args, deliver, fail, stop });
-			return stop;
+			return Object.assign(() => void stop(), {
+				getCurrentValue: () => (harness.answered ? harness.data : undefined)
+			});
 		}
 	}),
 	useQuery: () => ({
@@ -717,6 +720,7 @@ describe('BudgetMonth arrivals', () => {
 	beforeEach(() => {
 		harness.data = undefined;
 		harness.isStale = false;
+		harness.answered = true;
 		harness.calls = [];
 		harness.watches = [];
 		harness.query.mockReset();
@@ -765,6 +769,123 @@ describe('BudgetMonth arrivals', () => {
 			});
 		});
 		expect(budget.assignment('2026-04', catA).queued).toBeUndefined();
+		unmount();
+	});
+
+	const savedAmounts = () =>
+		harness.calls.flatMap(({ args }) =>
+			typeof args === 'object' && args !== null && 'amount' in args && 'categoryId' in args
+				? [args.amount]
+				: []
+		);
+
+	test('a queued relative edit waits for an earlier typed amount to be saved, even after a move is refused', async () => {
+		const saving = deferred<{ applied: [] }>();
+		const refused = deferred<never>();
+		handle(api.budget.functions.setAssigned, () => saving.promise);
+		handle(api.budget.functions.moveMoney, () => refused.promise);
+		const budget = createBudget(makeView(1_000, 1_000));
+		const unmount = budget.mount();
+
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 5_000 }, 1_000);
+		const moving = budget.moveMoney(catA, catB, 300);
+		budget.submitAssignment('2026-04', catA, { kind: 'delta', amount: 200 }, 5_000);
+		refused.reject(new Error('refused'));
+		await expect(moving).rejects.toThrow('refused');
+		expect(savedAmounts()).toEqual([5_000]);
+		expect(budget.assignment('2026-04', catA).queued).toEqual({ kind: 'delta', amount: 200 });
+
+		await arrive(makeView(5_000, 1_000));
+		saving.resolve({ applied: [] });
+		await vi.waitFor(() => {
+			expect(savedAmounts()).toEqual([5_000, 5_200]);
+		});
+		unmount();
+	});
+
+	test('a relative edit submitted while a typed amount is saving adds to that amount', async () => {
+		const saving = deferred<{ applied: [] }>();
+		handle(api.budget.functions.setAssigned, () => saving.promise);
+		const budget = createBudget(makeView(1_000, 1_000));
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 5_000 }, 1_000);
+		budget.submitAssignment('2026-04', catA, { kind: 'delta', amount: 200 }, 5_000);
+		expect(savedAmounts()).toEqual([5_000]);
+
+		harness.data = makeView(5_000, 1_000);
+		saving.resolve({ applied: [] });
+		await vi.waitFor(() => {
+			expect(savedAmounts()).toEqual([5_000, 5_200]);
+		});
+	});
+
+	test('retrying a refused amount sends it when an earlier typed amount is still saving', async () => {
+		const answers = [deferred<{ applied: [] }>(), deferred<never>(), deferred<never>()];
+		handle(api.budget.functions.setAssigned, () => {
+			const answer = answers[harness.calls.length - 1];
+			assert(answer, 'Unexpected setAssigned call');
+			return answer.promise;
+		});
+		const budget = createBudget(makeView(1_000, 1_000));
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 5_000 }, 1_000);
+		budget.submitAssignment('2026-04', catA, { kind: 'set', amount: 1_000 }, 5_000);
+		answers[1]?.reject(new Error('refused'));
+		await vi.waitFor(() => {
+			expect(budget.assignment('2026-04', catA).refused).toBe(true);
+		});
+
+		budget.retry('2026-04', catA);
+		expect(savedAmounts()).toEqual([5_000, 1_000, 1_000]);
+	});
+
+	test('a queued relative edit ignores the old amounts of a reopened month until it reloads', async () => {
+		const moved = deferred<{ applied: [] }>();
+		const reload = deferred<unknown>();
+		handle(api.budget.functions.moveMoney, () => moved.promise);
+		handle(api.budget.functions.setAssigned, () => Promise.resolve({ applied: [] }));
+		harness.query.mockReturnValue(reload.promise);
+		const beforeMove = makeView(1_000, 1_000);
+		const budget = createBudget(beforeMove);
+		const unmount = budget.mount();
+		const moving = budget.moveMoney(catA, catB, 300);
+		budget.submitAssignment('2026-04', catA, { kind: 'delta', amount: 200 }, 1_000);
+
+		budget.next();
+		budget.previous();
+		harness.answered = false;
+		harness.data = beforeMove;
+		harness.watches[0]?.deliver(beforeMove);
+		moved.resolve({ applied: [] });
+		await moving;
+		await Promise.resolve();
+		expect(savedAmounts()).toEqual([]);
+
+		harness.answered = true;
+		await arrive(makeView(700, 1_300));
+		reload.resolve(harness.data);
+		await vi.waitFor(() => {
+			expect(savedAmounts()).toEqual([900]);
+		});
+		unmount();
+	});
+
+	test('undo keeps its history when a reopened month still shows old amounts', async () => {
+		handle(api.budget.functions.applyPlan, (raw) => Promise.resolve(receiptFor(raw as PlanArgs)));
+		const beforePlan = makeView(1_000, 1_000);
+		const budget = createBudget(beforePlan);
+		const unmount = budget.mount();
+		await budget.applyPlan([{ categoryId: catA, amount: 5_000 }], { label: 'Plan' });
+
+		budget.next();
+		budget.previous();
+		harness.answered = false;
+		harness.data = beforePlan;
+		expect(await budget.undo()).toBe(false);
+		expect(budget.canUndo).toBe(true);
+		expect(budget.actionError).toBe('');
+
+		harness.answered = true;
+		await arrive(makeView(5_000, 1_000));
+		expect(await budget.undo()).toBe(true);
 		unmount();
 	});
 
