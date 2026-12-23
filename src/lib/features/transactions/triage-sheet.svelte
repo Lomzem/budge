@@ -154,7 +154,7 @@
 					<span class={['flex', card.row.startingBalance && 'invisible']}>
 						<Button
 							variant="outline"
-							disabled={triage.lookingUp}
+							disabled={triage.locked}
 							onclick={() => {
 								triage.split();
 							}}
@@ -175,7 +175,7 @@
 					{#if suggestion}
 						<span class="ml-auto flex min-w-0">
 							<Button
-								disabled={triage.lookingUp}
+								disabled={triage.locked}
 								aria-label="Categorize as {suggestion.label}"
 								onclick={() =>
 									act(() => {

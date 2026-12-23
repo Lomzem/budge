@@ -43,7 +43,6 @@ type Opened = { readonly kind: 'add' | 'edit' } | { readonly kind: 'review'; rea
 
 const RECEIPT_MS = 3000;
 const PRELOAD_MS = 1000;
-const NOTHING_SAVED: ReadonlySet<TransactionId> = new Set();
 
 function whenIdle(work: () => void) {
 	if ('requestIdleCallback' in window) {
@@ -66,6 +65,7 @@ export class Composer {
 	#opened: Opened = { kind: 'add' };
 	#outgoing = $state.raw<readonly Outgoing[]>([]);
 	#refused = $state.raw<readonly KeptDraft[]>([]);
+	#created: ReadonlySet<TransactionId> = new Set();
 	#nextTempId = 0;
 	#receipt = $state('');
 	#receiptTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -218,7 +218,7 @@ export class Composer {
 			{
 				tempId,
 				fingerprint,
-				knownServerIds: this.#host?.savedIds ?? NOTHING_SAVED,
+				knownServerIds: new Set([...(this.#host?.savedIds ?? []), ...this.#created]),
 				serverId: undefined,
 				status: 'saving',
 				draft: creation
@@ -230,6 +230,7 @@ export class Composer {
 			this.#keep({ row: undefined, draft, problem: refusalOf(created.error, 'Save') });
 			return;
 		}
+		this.#created = new Set([...this.#created, created.value]);
 		this.#outgoing = resolveOutgoing(this.#outgoing, tempId, created.value);
 		if (this.#host) this.#host.onadded(fingerprint);
 		else this.#show('Transaction added');

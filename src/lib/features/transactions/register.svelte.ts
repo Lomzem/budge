@@ -412,6 +412,7 @@ export class RegisterController {
 			movesAccounts: (row) => this.#pick(row)?.phase === 'transfer',
 			editing: () => this.#composer.editing,
 			categoryChange: (pick) => this.categoryChange(pick),
+			isPickerLocked: (row) => this.isPickerLocked(row),
 			choicesFor: (row) => this.choicesFor(row),
 			rememberingFor: (row) => this.rememberingFor(row),
 			saveCategory: (row, change, options) => this.saveCategory(row, change, options),
@@ -539,12 +540,13 @@ export class RegisterController {
 		return id;
 	}
 
-	#confirm(row: Row, id: OperationId, change: OperationChange) {
+	#confirm(rows: readonly TransactionId[], id: OperationId, change: OperationChange) {
 		this.#ops = settle(this.#ops, id, 'confirmed');
-		this.#held.update(row._id, (snapshot) => {
-			const movesAccounts = change.kind === 'categorize' && change.phase !== 'category';
-			return movesAccounts ? undefined : applied(keyed(snapshot), change);
-		});
+		const movesAccounts = change.kind === 'categorize' && change.phase !== 'category';
+		for (const row of rows)
+			this.#held.update(row, (snapshot) =>
+				movesAccounts ? undefined : applied(keyed(snapshot), change)
+			);
 	}
 
 	#refuse(row: Row, id: OperationId, startedHold: boolean) {
@@ -554,7 +556,7 @@ export class RegisterController {
 
 	#hold(row: Row) {
 		const saved = this.#byId.get(row._id) ?? this.#held.snapshotOf(row._id) ?? row;
-		return this.#held.hold(saved, this.#listed, this.filters.filtering ? '' : sectionOf(saved));
+		return this.#held.hold(saved, this.#arranged);
 	}
 
 	clearHeldOrder() {
@@ -637,7 +639,7 @@ export class RegisterController {
 	}
 
 	edit(row: Row, option?: string) {
-		if (this.isBusy(row)) return;
+		if (this.#destroyed || this.isBusy(row)) return;
 		this.#waitingAtHandOff = undefined;
 		this.#deleted = null;
 		this.#edited = row;
@@ -665,7 +667,7 @@ export class RegisterController {
 			return;
 		}
 		retire([row._id]);
-		this.#confirm(row, id, { kind: 'edit', patch });
+		this.#confirm([row._id], id, { kind: 'edit', patch });
 		this.#held.release(row._id);
 		this.#announce(outcome.message);
 	}
@@ -848,7 +850,7 @@ export class RegisterController {
 			return outcome ?? { kind: 'refused', reason: errorLabel(saved.error, 'Category change') };
 		}
 		retire([row._id]);
-		this.#confirm(row, id, sent);
+		this.#confirm([row._id], id, sent);
 		return outcome ?? { kind: 'saved' };
 	}
 
@@ -871,7 +873,7 @@ export class RegisterController {
 			this.#setCleared({ transactionId: row._id, cleared: checked })
 		);
 		const superseded = latest(this.#ops, row._id, 'cleared')?.id !== id;
-		if (changed.ok) this.#confirm(row, id, change);
+		if (changed.ok) this.#confirm([row._id], id, change);
 		else this.#refuse(row, id, false);
 		if (superseded) return;
 		if (!changed.ok) this.#surface(operation, row, errorLabel(changed.error, 'Cleared change'));
@@ -897,7 +899,7 @@ export class RegisterController {
 			if (operation.inView()) this.focus.afterRefusal(row);
 			return;
 		}
-		this.#confirm(row, id, { kind: 'approve' });
+		this.#confirm([row._id], id, { kind: 'approve' });
 		operation.retireOverlapping([row._id]);
 		if (
 			!operation.claimUndo({
@@ -930,12 +932,13 @@ export class RegisterController {
 		const operation = this.#begin(true);
 		const transactionIds = this.#approvable;
 		if (this.#selectMode) this.#beginBulk(operation);
+		const change = { kind: 'approve' as const };
 		const [ops, id] = begin(
 			this.#ops,
 			transactionIds === null
 				? { kind: 'scope', accountId: this.filters.scopeAccountId }
 				: { kind: 'selection', ids: new Set(transactionIds) },
-			{ kind: 'approve' }
+			change
 		);
 		this.#ops = ops;
 		const approved = await attempt(() =>
@@ -943,12 +946,13 @@ export class RegisterController {
 				? this.#approveAll(this.filters.scope)
 				: this.#approveMany({ transactionIds })
 		);
-		this.#ops = settle(this.#ops, id, approved.ok ? 'confirmed' : 'refused');
 		if (!approved.ok) {
+			this.#ops = settle(this.#ops, id, 'refused');
 			this.#bulk = undefined;
 			if (operation.inView()) this.#problem = 'Approve failed';
 			return;
 		}
+		this.#confirm(transactionIds ?? approved.value, id, change);
 		operation.retireOverlapping(approved.value);
 		const text = approvedText(approved.value.length);
 		if (!operation.ownsSelection()) {
@@ -971,37 +975,36 @@ export class RegisterController {
 	async categorizeSelected(option: string, approveToo: boolean) {
 		const choice = rowChoiceFor(option);
 		const changing = this.categorizable;
+		const transactionIds = changing.map((row) => row._id);
 		if (choice === undefined || choice.kind === 'transfer' || this.bulkCategoryBlocked) return;
 		const operation = this.#begin(true);
 		this.#beginBulk(operation);
 		const label = labelOf(this.bulkChoices, option) ?? 'Category';
-		const [ops, id] = begin(
-			this.#ops,
-			{ kind: 'selection', ids: new Set(changing.map((row) => row._id)) },
-			{
-				kind: 'categorize',
-				option,
-				categoryLabel: label,
-				approves: approveToo,
-				phase: 'category'
-			}
-		);
+		const change: CategorizeChange = {
+			kind: 'categorize',
+			option,
+			categoryLabel: label,
+			approves: approveToo,
+			phase: 'category'
+		};
+		const [ops, id] = begin(this.#ops, { kind: 'selection', ids: new Set(transactionIds) }, change);
 		this.#ops = ops;
 		const saved = await attempt(() =>
 			this.#categorizeMany({
-				transactionIds: changing.map((row) => row._id),
+				transactionIds,
 				categoryId: choice.kind === 'category' ? choice.categoryId : null,
 				approve: approveToo
 			})
 		);
-		this.#ops = settle(this.#ops, id, saved.ok ? 'confirmed' : 'refused');
 		this.bulkPick = NOTHING_PICKED;
 		if (!saved.ok) {
+			this.#ops = settle(this.#ops, id, 'refused');
 			this.#bulk = undefined;
 			if (operation.inView()) this.#problem = errorLabel(saved.error, 'Category change');
 			return;
 		}
-		operation.retireOverlapping(saved.value.changes.map((change) => change.transactionId));
+		this.#confirm(transactionIds, id, change);
+		operation.retireOverlapping(saved.value.changes.map(({ transactionId }) => transactionId));
 		const text = categorizedText(changing.length, label, approveToo);
 		if (!operation.ownsSelection()) {
 			if (operation.inView()) this.#announce(text);

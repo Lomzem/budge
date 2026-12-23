@@ -71,9 +71,15 @@ export class PageSubscription<Query extends FunctionReference<'query'>> {
 		return this.#current;
 	}
 
-	start(onarrival: () => void): () => void {
+	start(onupdate: () => void, onarrival: () => void): () => void {
 		let stopped = false;
 		let close: (() => void) | undefined;
+		const arrive = () => {
+			onupdate();
+			queueMicrotask(() => {
+				if (!stopped) onarrival();
+			});
+		};
 		const fail = (error: Error) => {
 			if (!this.#mayReset || !isInvalidCursor(error)) {
 				this.#current = { ...this.#current, error };
@@ -85,7 +91,7 @@ export class PageSubscription<Query extends FunctionReference<'query'>> {
 				if (stopped) return;
 				close?.();
 				open();
-				onarrival();
+				arrive();
 			});
 		};
 		const open = () => {
@@ -97,12 +103,12 @@ export class PageSubscription<Query extends FunctionReference<'query'>> {
 					(pages) => {
 						if (stopped) return;
 						this.#receive(pages as unknown as Pages<PageItem<Query>> | undefined);
-						onarrival();
+						arrive();
 					},
 					(error) => {
 						if (stopped) return;
 						fail(error);
-						onarrival();
+						arrive();
 					}
 				)
 			);
@@ -159,12 +165,7 @@ export function usePaginatedQuery<Query extends FunctionReference<'query'>>(
 		const parsed = jsonToConvex(JSON.parse(argsKey) as JSONValue) as ArgsOrSkip<Query>;
 		if (parsed === 'skip') return undefined;
 		const subscription = new PageSubscription(client, query, parsed, options.initialNumItems);
-		const subscribe = createSubscriber((update) =>
-			subscription.start(() => {
-				update();
-				options.onarrival();
-			})
-		);
+		const subscribe = createSubscriber((update) => subscription.start(update, options.onarrival));
 		return {
 			get current() {
 				subscribe();

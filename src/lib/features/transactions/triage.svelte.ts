@@ -19,7 +19,7 @@ type Queue = TriageQueue<TransactionId>;
 
 export interface TriageHost extends Pick<
 	RegisterController,
-	'categoryChange' | 'choicesFor' | 'edit' | 'rememberingFor' | 'saveCategory'
+	'categoryChange' | 'choicesFor' | 'edit' | 'isPickerLocked' | 'rememberingFor' | 'saveCategory'
 > {
 	readonly filters: RegisterFilters;
 	readonly loaded: () => readonly Row[];
@@ -95,6 +95,9 @@ export class Triage {
 	readonly left = $derived.by(() => `${String(this.#left)}${this.#mayGrow ? '+' : ''} left`);
 	readonly canGoBack = $derived.by(() => this.#queue.trail.length > 0 && !this.#lookingUp);
 	readonly lookingUp = $derived.by(() => this.#lookingUp);
+	readonly locked = $derived.by(
+		() => this.#lookingUp || (this.card !== undefined && this.#host.isPickerLocked(this.card.row))
+	);
 	readonly alert = $derived.by(() => {
 		const { current, refused } = this.#queue;
 		const shown = [...refused].find(([id]) => id === current?.id) ?? [...refused].at(-1);
@@ -172,7 +175,7 @@ export class Triage {
 
 	pick(option: string) {
 		const row = this.#ready();
-		if (row === undefined) return;
+		if (row === undefined || this.#host.isPickerLocked(row)) return;
 		if (option === UNCATEGORIZED_OPTION && needsCategory(row)) {
 			this.#show(skip(this.#queue, this.#open));
 			return;

@@ -41,22 +41,45 @@ function fakeClient(cached: () => unknown = () => undefined) {
 function start(cached?: () => unknown) {
 	const fake = fakeClient(cached);
 	const subscription = new PageSubscription(fake.client, list, {} as never, 50);
+	const onupdate = vi.fn();
 	const onarrival = vi.fn();
-	const stop = subscription.start(onarrival);
-	return { ...fake, subscription, onarrival, stop };
+	const stop = subscription.start(onupdate, onarrival);
+	return { ...fake, subscription, onupdate, onarrival, stop };
 }
 
 const invalidCursor = () => new Error('InvalidCursor: the page moved');
 
 describe('PageSubscription', () => {
-	test('reports every arrival after its rows are readable', () => {
-		const { live, subscription, onarrival } = start();
+	test('its rows are readable at every update', () => {
+		const { live, subscription, onupdate } = start();
 		const seen: unknown[] = [];
-		onarrival.mockImplementation(() => seen.push(subscription.current.results));
+		onupdate.mockImplementation(() => seen.push(subscription.current.results));
 		live().deliver(pagesOf(['a']));
 		live().deliver(pagesOf(['a', 'b'], 'Exhausted'));
 		expect(seen).toEqual([['a'], ['a', 'b']]);
 		expect(subscription.current.status).toBe('Exhausted');
+	});
+
+	test('an arrival waits until every query of the same transition has its new rows', async () => {
+		const { client, opened } = fakeClient();
+		const waiting = new PageSubscription(client, list, {} as never, 50);
+		const done = new PageSubscription(client, list, {} as never, 50);
+		const seen: unknown[] = [];
+		const onarrival = () => seen.push([...waiting.current.results, ...done.current.results]);
+		waiting.start(vi.fn(), onarrival);
+		done.start(vi.fn(), onarrival);
+		opened[0]?.deliver(pagesOf(['moves', 'stays']));
+		opened[1]?.deliver(pagesOf([]));
+		await Promise.resolve();
+		opened[0]?.deliver(pagesOf(['stays']));
+		opened[1]?.deliver(pagesOf(['moves']));
+		await Promise.resolve();
+		expect(seen).toEqual([
+			['moves', 'stays'],
+			['moves', 'stays'],
+			['stays', 'moves'],
+			['stays', 'moves']
+		]);
 	});
 
 	test('shows a cached result before the first arrival', () => {
@@ -85,6 +108,7 @@ describe('PageSubscription', () => {
 		expect(opened[0]?.unsubscribe).toHaveBeenCalledOnce();
 		live().deliver(pagesOf(['fresh']));
 		expect(subscription.current.results).toEqual(['fresh']);
+		await Promise.resolve();
 		expect(onarrival).toHaveBeenCalled();
 	});
 
@@ -111,12 +135,13 @@ describe('PageSubscription', () => {
 		expect(subscription.current.error).toBeUndefined();
 	});
 
-	test('any other error is delivered beside the rows already shown, and the next page clears it', () => {
+	test('any other error is delivered beside the rows already shown, and the next page clears it', async () => {
 		const { live, opened, subscription, onarrival } = start();
 		live().deliver(pagesOf(['kept']));
 		const refused = new Error('Server Error');
 		live().fail(refused);
 		expect(subscription.current).toMatchObject({ results: ['kept'], error: refused });
+		await Promise.resolve();
 		expect(onarrival).toHaveBeenCalledTimes(2);
 		expect(opened).toHaveLength(1);
 		live().deliver(pagesOf(['kept', 'more']));
@@ -131,7 +156,7 @@ describe('PageSubscription', () => {
 			}) as unknown as Subscribe
 		};
 		const subscription = new PageSubscription(client, list, {} as never, 50);
-		const stop = subscription.start(vi.fn());
+		const stop = subscription.start(vi.fn(), vi.fn());
 		expect(subscription.current.error).toBe(refused);
 		expect(stop).not.toThrow();
 	});
@@ -139,7 +164,6 @@ describe('PageSubscription', () => {
 	test('nothing arrives or resubscribes once stopped', async () => {
 		const { live, opened, onarrival, stop } = start();
 		live().fail(invalidCursor());
-		onarrival.mockClear();
 		stop();
 		await Promise.resolve();
 		live().deliver(pagesOf(['late']));

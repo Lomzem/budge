@@ -19,6 +19,7 @@
 	const payee = $derived(payeeOf(row));
 	const byPayee = $derived(register.filters.byPayee);
 	const action = $derived(rowAction(row, scope));
+	const settled = $derived(!register.selectMode && action.kind === 'none');
 	const bankChanges = $derived(row.bankRows.filter((bankRow) => bankRow.state !== 'linked'));
 </script>
 
@@ -30,7 +31,7 @@
 	</span>
 {/snippet}
 
-<Table.Cell>
+<Table.Cell colspan={settled ? 2 : undefined}>
 	<div class="-my-1.5">
 		<div class="flex items-start gap-2">
 			{#if register.selectMode}
@@ -52,7 +53,10 @@
 					{@render headline()}
 				</button>
 			{/if}
-			<span class="shrink-0 pt-1.5 leading-5 tabular-nums">{formatCents(row.amount)}</span>
+			<span class="flex shrink-0 items-center gap-1.5 pt-1.5 leading-5 tabular-nums">
+				{#if settled}<RowCleared {register} {row} still />{/if}
+				{formatCents(row.amount)}
+			</span>
 		</div>
 		<span class="sr-only">{row.approved ? 'Approved' : 'Unapproved'}</span>
 		<div
@@ -73,7 +77,7 @@
 		{/each}
 	</div>
 </Table.Cell>
-{#if !register.selectMode}
+{#if !register.selectMode && !settled}
 	<Table.Cell width="trailing">
 		<div class="-my-1.5 flex min-h-11 items-center justify-center">
 			{#if action.kind === 'review'}
@@ -91,7 +95,7 @@
 			{:else if action.kind === 'approve'}
 				<RowApprove {register} {row} />
 			{:else}
-				<RowCleared {register} {row} still={action.kind === 'none'} />
+				<RowCleared {register} {row} />
 			{/if}
 		</div>
 	</Table.Cell>

@@ -262,8 +262,8 @@
 			{#if connection.feeds.length > 0}
 				<ul aria-label="Where {connection.name} goes" class="flex flex-col gap-2">
 					{#each connection.feeds as feed (feed.connectionAccountId)}
-						<li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-							<div class="flex min-w-0 flex-1 basis-48 flex-col text-sm">
+						<li class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+							<div class="flex min-w-0 flex-col text-sm">
 								<span class="break-words text-muted-foreground">
 									<a
 										href={resolve('/(app)/transactions/[accountId]', { accountId: feed.accountId })}
@@ -282,17 +282,19 @@
 								{@render earlierHistory(feed)}
 							</div>
 							{#if !feed.startingBalanceConfirmed}
-								<Button
-									variant="outline"
-									size="sm"
-									data-check={feed.connectionAccountId}
-									aria-label="Check {feed.name}'s starting balance"
-									onclick={() => {
-										oncheck(feed.accountId);
-									}}
-								>
-									Check balance
-								</Button>
+								<div class="shrink-0">
+									<Button
+										variant="outline"
+										size="sm"
+										data-check={feed.connectionAccountId}
+										aria-label="Check {feed.name}'s starting balance"
+										onclick={() => {
+											oncheck(feed.accountId);
+										}}
+									>
+										Check balance
+									</Button>
+								</div>
 							{/if}
 						</li>
 					{/each}

@@ -31,10 +31,11 @@ export class HeldOrderPerView {
 		if (held !== this.#held) this.#kept = { view: this.#view, held };
 	}
 
-	hold(row: Row, listed: readonly Row[], section: string): boolean {
-		if (this.#filters.byPayee || !listed.some(({ _id }) => _id === row._id)) return false;
+	hold(row: Row, shown: readonly Section<Row>[]): boolean {
+		const listed = shown.some(({ rows }) => rows.some(({ _id }) => _id === row._id));
+		if (this.#filters.byPayee || !listed) return false;
 		const already = this.has(row._id);
-		this.#keep(hold(this.#held, listed, row, section));
+		this.#keep(hold(this.#held, shown, row));
 		return !already;
 	}
 
@@ -51,11 +52,11 @@ export class HeldOrderPerView {
 	}
 
 	has(id: Row['_id']) {
-		return this.#held.rows.has(id);
+		return this.#held.snapshots.has(id);
 	}
 
 	snapshotOf(id: Row['_id']): Row | undefined {
-		return this.#held.rows.get(id)?.snapshot;
+		return this.#held.snapshots.get(id);
 	}
 
 	arrange(sections: readonly Section<Row>[], showsSnapshots: boolean) {
