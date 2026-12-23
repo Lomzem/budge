@@ -6,16 +6,12 @@
 	let {
 		field,
 		onoperator,
-		preview,
-		ontoggle
-	}: { field: HTMLInputElement } & (
-		| {
-				onoperator: (operator: Operator) => Promise<void>;
-				preview: number | undefined;
-				ontoggle?: never;
-		  }
-		| { onoperator?: never; preview?: never; ontoggle: () => Promise<void> }
-	) = $props();
+		preview
+	}: {
+		field: HTMLInputElement;
+		onoperator: (operator: Operator) => Promise<void>;
+		preview: number | undefined;
+	} = $props();
 
 	function footerHeightUnder(footer: HTMLElement, limit: number) {
 		const covered = footer.getBoundingClientRect().bottom - limit;
@@ -95,15 +91,11 @@
 	{@attach dock}
 	class="fixed inset-x-0 top-auto bottom-0 z-50 m-0 flex h-fit w-full touch-manipulation items-center gap-2 border-t bg-popover px-3 py-1 text-popover-foreground"
 >
-	{#if onoperator}
-		{@render key('Subtract', '−', () => onoperator('−'))}
-		{@render key('Add', '+', () => onoperator('+'))}
-		{#if preview !== undefined}
-			<span aria-hidden="true" class="ml-auto text-right text-base font-medium tabular-nums">
-				= {formatCents(preview)}
-			</span>
-		{/if}
-	{:else if ontoggle}
-		{@render key('Toggle sign', '±', ontoggle)}
+	{@render key('Subtract', '−', () => onoperator('−'))}
+	{@render key('Add', '+', () => onoperator('+'))}
+	{#if preview !== undefined}
+		<span aria-hidden="true" class="ml-auto text-right text-base font-medium tabular-nums">
+			= {formatCents(preview)}
+		</span>
 	{/if}
 </div>

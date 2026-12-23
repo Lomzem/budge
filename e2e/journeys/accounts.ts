@@ -19,6 +19,7 @@ import {
 	openAddTransaction,
 	openBudget,
 	reloadOnceSaved,
+	tap,
 	typed,
 	useATouchScreen,
 	type Journey
@@ -632,6 +633,12 @@ export const accounts = {
 					await expectClearOf(starting.getByRole('button', { name: 'Skip' }), toggle);
 					await expectClearOf(starting.getByRole('button', { name: 'Confirm' }), toggle);
 					await expectNothingPastTheRightEdge(page);
+					for (const toggled of ['−75', '75']) {
+						await tap(page, toggle);
+						await expect(field).toHaveValue(toggled);
+						await expect(field).toBeFocused();
+					}
+					expect(await balanceControls(starting)).toEqual(before);
 					await starting.getByRole('button', { name: 'Skip' }).click();
 					await expect(starting).toBeHidden();
 					await expect(

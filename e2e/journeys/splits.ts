@@ -1,10 +1,12 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 
 import { withholdQueryResult } from '../heldResponse';
 import { withCleanup } from '../../scripts/local/cleanup';
 import {
 	centsIn,
 	choose,
+	expectNothingPastTheRightEdge,
+	expectTapTargetHeight,
 	openAccount,
 	openAddTransaction,
 	reloadOnceSaved,
@@ -12,6 +14,26 @@ import {
 	useATouchScreen,
 	type Journey
 } from './journey';
+
+async function tapToggleTwice(dialog: Locator, line: number, amount: string, negated: string) {
+	const field = dialog.getByLabel(`Line ${String(line)} amount`);
+	const toggle = dialog.getByRole('button', { name: `Toggle sign for Line ${String(line)}` });
+	await expectTapTargetHeight(toggle, 44);
+	for (const [value, pressed] of [
+		[negated, 'true'],
+		[amount, 'false']
+	] as const) {
+		await tap(dialog.page(), toggle);
+		await expect(field).toHaveValue(value);
+		await expect(field).toBeFocused();
+		await expect(toggle).toHaveAttribute('aria-pressed', pressed);
+		await expect
+			.poll(() =>
+				field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])
+			)
+			.toEqual([value.length, value.length]);
+	}
+}
 
 export const splits = {
 	'manual-touch': {
@@ -34,11 +56,14 @@ export const splits = {
 					await choose(dialog.getByLabel('Line 1 Category'), 'Groceries');
 					await dialog.getByLabel('Line 1 amount').fill('6.00');
 					await choose(dialog.getByLabel('Line 2 Category'), 'Gifts');
+					await tapToggleTwice(dialog, 1, '6.00', '−6.00');
 					const last = dialog.getByLabel('Line 2 amount');
 					await last.fill('4');
 					await expect(dialog.getByText('Fully split')).toBeVisible();
 					await expect(last).toBeFocused();
-					await expect(dialog.getByRole('button', { name: 'Toggle sign' })).toBeVisible();
+					await tapToggleTwice(dialog, 2, '4', '−4');
+					await expectNothingPastTheRightEdge(page);
+					await expect(dialog.getByText('Fully split')).toBeVisible();
 					const save = dialog.getByRole('button', { name: 'Save', exact: true });
 					await tap(page, save);
 					await expect(dialog).toBeHidden();
