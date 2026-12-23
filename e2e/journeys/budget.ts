@@ -573,7 +573,14 @@ export const budget = {
 								page.getByRole('button', { name: 'Groceries', exact: true })
 							).toBeFocused();
 
+							await keypad.open(cell);
+							await keypad.spell('99');
+							await expect(keypad.expression('99')).toBeVisible();
+							await tableRestore.evaluate((button) => {
+								button.scrollIntoView({ block: 'nearest' });
+							});
 							await tap(page, tableRestore);
+							await expect(keypad.dock).toHaveCount(0);
 							await expect(cell).toBeFocused();
 							await expect(cell).toHaveText(typed(savedAmount));
 							await expect(cell).not.toHaveAttribute('aria-busy', 'true');

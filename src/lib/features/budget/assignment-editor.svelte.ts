@@ -69,7 +69,7 @@ export class AssignmentEditor {
 			queued === undefined
 				? formatCents(this.#base).replace('$', '')
 				: formatAssignmentIntent(queued);
-		return { text, operator: null };
+		return { text, trailing: null };
 	}
 
 	get text() {
@@ -102,14 +102,14 @@ export class AssignmentEditor {
 
 	beginReplacing(text: string) {
 		if (this.#draft !== null)
-			this.#draft = { entry: { text, operator: null }, prior: this.#draft.prior };
+			this.#draft = { entry: { text, trailing: null }, prior: this.#draft.prior };
 	}
 
 	beginAppending(text: string) {
 		if (this.#draft !== null) return;
 		const { pending, queued } = this.#assignment;
 		this.#draft = {
-			entry: { text, operator: null },
+			entry: { text, trailing: null },
 			appendedTo: queued === undefined ? text : undefined,
 			relative: pending,
 			absolute: queued === undefined ? this.#base < 0 : queued.kind === 'set'
@@ -117,13 +117,13 @@ export class AssignmentEditor {
 	}
 
 	type(text: string) {
-		this.#write({ text, operator: null });
+		this.#write({ text, trailing: null });
 	}
 
 	press(key: KeypadKey) {
 		const entry = press(this.entry, this.fresh, key);
 		if (key === 'clear') this.#draft = { entry };
-		else if (entry.operator !== null) this.beginAppending(entry.text);
+		else if (entry.trailing !== null && entry.trailing !== '.') this.beginAppending(entry.text);
 		this.#invalid = false;
 		this.#write(entry);
 	}

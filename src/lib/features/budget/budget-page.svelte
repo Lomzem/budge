@@ -71,8 +71,12 @@
 
 	onMount(() => {
 		keepMonthInUrl();
+		let activeMonth = budget.month;
 		const stopMonth = budget.onMonthChange(() => {
-			keypad.close();
+			if (budget.month !== activeMonth) {
+				activeMonth = budget.month;
+				keypad.close();
+			}
 			keepMonthInUrl();
 		});
 		const stopArrivals = budget.onArrival(followArrival);

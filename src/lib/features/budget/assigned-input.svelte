@@ -204,6 +204,7 @@
 			</button>
 			<button
 				type="button"
+				data-assigned-restore={categoryId}
 				aria-label="Restore {label}"
 				class="min-h-7 rounded-sm text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
 				onpointerdown={(event) => {

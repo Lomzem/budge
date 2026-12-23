@@ -589,7 +589,7 @@
 											<div class="relative -mr-2 sm:-mr-3">
 												{@render assigned(category)}
 											</div>
-											<div class="-mt-1">
+											<div class="mt-0.5 @md:hidden">
 												{@render stackedAvailable(category.available, status?.class ?? '')}
 											</div>
 										</Table.Cell>

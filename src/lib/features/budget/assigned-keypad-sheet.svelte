@@ -56,7 +56,7 @@
 	}
 
 	const MOVES: Readonly<Partial<Record<string, () => boolean>>> = {
-		Enter: () => (keypad.hasNext ? keypad.next() : keypad.done()),
+		Enter: () => (!keypad.retries && keypad.hasNext ? keypad.next() : keypad.done()),
 		ArrowDown: () => keypad.next(),
 		ArrowUp: () => keypad.previous()
 	};
@@ -66,7 +66,7 @@
 		const { target } = event;
 		if (event.key === 'Enter' && (target === cancelButton || target === doneButton)) return;
 		const key = keypadKeyFor(event.key);
-		const move = MOVES[event.key];
+		const move = Object.hasOwn(MOVES, event.key) ? MOVES[event.key] : undefined;
 		if (key === undefined && move === undefined) return;
 		event.preventDefault();
 		if (key !== undefined) press(key);
@@ -111,7 +111,8 @@
 	const followsTheCell: Attachment = () => {
 		if (categoryId === undefined) return;
 		lastCategoryId = categoryId;
-		cellOf(categoryId)?.scrollIntoView({ block: 'nearest' });
+		const cell = cellOf(categoryId);
+		(cell?.closest('tr') ?? cell)?.scrollIntoView({ block: 'nearest' });
 	};
 
 	const leavesBeforeTheTappedControlActs: Attachment = (dock) =>
@@ -120,7 +121,13 @@
 			'click',
 			({ target }) => {
 				if (!(target instanceof Element) || dock.contains(target)) return;
-				if (target.closest('[data-assigned]') === null) keypad.leave();
+				if (target.closest('[data-assigned]') !== null) return;
+				if (
+					target.closest('[data-assigned-restore]')?.getAttribute('data-assigned-restore') ===
+					categoryId
+				)
+					keypad.cancel();
+				else keypad.leave();
 			},
 			{ capture: true }
 		);

@@ -125,7 +125,7 @@ function mobile(viewport: { width: number; height: number }): Journey {
 						}
 					);
 					await step(
-						'The inspector keeps arrow focus and adds $5 to a saved negative $20',
+						'The inspector keeps arrow focus and adds to and multiplies a saved negative amount',
 						async () => {
 							await tap(page, page.getByRole('button', { name: 'Groceries', exact: true }));
 							const dialog = page.getByRole('dialog', { name: 'Groceries', exact: true });
@@ -156,10 +156,19 @@ function mobile(viewport: { width: number; height: number }): Journey {
 							await expect(dock).toHaveCount(0);
 							await expect(editor).toHaveText('−15.00');
 							await expect(editor).toBeFocused();
+							await expect(editor).not.toHaveAttribute('aria-busy', 'true');
+							await keypad.open(editor);
+							await keypad.spell('×2');
+							await expect(expression('−15.00 × 2')).toBeVisible();
+							await expect(result).toHaveText('= −$30.00');
+							await page.keyboard.press('Enter');
+							await expect(dock).toHaveCount(0);
+							await expect(editor).toHaveText('−30.00');
+							await expect(editor).toBeFocused();
 							await reloadOnceSaved(page);
-							await expect(groceries).toHaveText('−15.00');
-							await totals(-11500);
-							expect(writes.callsTo(save)).toBe(3);
+							await expect(groceries).toHaveText('−30.00');
+							await totals(-13000);
+							expect(writes.callsTo(save)).toBe(4);
 						}
 					);
 					await step(
@@ -175,13 +184,13 @@ function mobile(viewport: { width: number; height: number }): Journey {
 							await keypad.spell('÷4');
 							await expect(expression('12 × 1.5 ÷ 4')).toBeVisible();
 							await expect(result).toHaveText('= $4.50');
-							expect(writes.callsTo(save)).toBe(3);
+							expect(writes.callsTo(save)).toBe(4);
 							await tap(page, key('Next'));
 							await expect(dock).toHaveAccessibleName('Assigned for Dining Out');
 							await expect(groceries).toHaveText('4.50');
 							await expectOnTop(diningOut);
 							await waitUntilSaved(page);
-							expect(writes.callsTo(save)).toBe(4);
+							expect(writes.callsTo(save)).toBe(5);
 						}
 					);
 					const dining = cents(await diningOut.textContent());
@@ -205,7 +214,7 @@ function mobile(viewport: { width: number; height: number }): Journey {
 							await expect(diningOut).toHaveText(typed(dining + 300));
 							expect(await opened.evaluate((element) => element.isConnected)).toBe(true);
 							await waitUntilSaved(page);
-							expect(writes.callsTo(save)).toBe(5);
+							expect(writes.callsTo(save)).toBe(6);
 						}
 					);
 					await step('Two thumbs that overlap both land, once each', async () => {
@@ -218,7 +227,7 @@ function mobile(viewport: { width: number; height: number }): Journey {
 						await tap(page, key('Cancel'));
 						await expect(dock).toHaveCount(0);
 						await expect(groceries).toHaveText('4.50');
-						expect(writes.callsTo(save)).toBe(5);
+						expect(writes.callsTo(save)).toBe(6);
 					});
 					await step(
 						'A hardware keyboard spells an amount, moves between rows, and Escape drops the draft',
@@ -239,7 +248,7 @@ function mobile(viewport: { width: number; height: number }): Journey {
 							await expect(dock).toHaveAccessibleName('Assigned for Dining Out');
 							await expect(groceries).toHaveText('10.00');
 							await waitUntilSaved(page);
-							expect(writes.callsTo(save)).toBe(6);
+							expect(writes.callsTo(save)).toBe(7);
 						}
 					);
 					await step(
@@ -259,7 +268,7 @@ function mobile(viewport: { width: number; height: number }): Journey {
 							await expect(groceries).toHaveText('10.00');
 							await expect(diningOut).toHaveText(typed(dining + 300));
 							await expect(ready).toHaveText(formatCents(before + 9000 - 300));
-							expect(writes.callsTo(save)).toBe(6);
+							expect(writes.callsTo(save)).toBe(7);
 						}
 					);
 				},

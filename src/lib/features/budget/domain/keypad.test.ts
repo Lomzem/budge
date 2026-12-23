@@ -33,7 +33,7 @@ const STARTS: readonly Start[] = [
 function pressAll(text: string, keys: readonly KeypadKey[]) {
 	return keys.reduce<KeypadEntry>((entry, key, index) => press(entry, index === 0, key), {
 		text,
-		operator: null
+		trailing: null
 	});
 }
 
@@ -132,7 +132,7 @@ describe('every sequence of five keys', () => {
 				visit(next, spelled, taken);
 			}
 		}
-		visit({ text: start.text, operator: null }, null, []);
+		visit({ text: start.text, trailing: null }, null, []);
 		expect(reached).toBe(111_110);
 		expect(wrong.slice(0, 5)).toEqual([]);
 	});
