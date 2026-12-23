@@ -8,13 +8,14 @@
 		base: "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring aria-invalid:outline-destructive rounded-md border border-transparent bg-clip-padding text-sm font-medium active:duration-0 [&_svg:not([class*='size-'])]:size-4 group/button inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-colors select-none disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
 		variants: {
 			variant: {
-				default: 'bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary-pressed',
+				default:
+					'bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary-pressed data-pressed:bg-primary-pressed',
 				outline:
-					'border-input bg-card hover:bg-muted hover:text-foreground active:bg-pressed aria-expanded:bg-muted aria-expanded:text-foreground',
+					'border-input bg-card hover:bg-muted hover:text-foreground active:bg-pressed data-pressed:bg-pressed aria-expanded:bg-muted aria-expanded:text-foreground',
 				secondary:
-					'bg-secondary text-secondary-foreground hover:bg-secondary-hover active:bg-pressed aria-expanded:bg-secondary aria-expanded:text-secondary-foreground',
+					'bg-secondary text-secondary-foreground hover:bg-secondary-hover active:bg-pressed data-pressed:bg-pressed aria-expanded:bg-secondary aria-expanded:text-secondary-foreground',
 				ghost:
-					'hover:bg-muted hover:text-foreground active:bg-pressed aria-expanded:bg-muted aria-expanded:text-foreground',
+					'hover:bg-muted hover:text-foreground active:bg-pressed data-pressed:bg-pressed aria-expanded:bg-muted aria-expanded:text-foreground',
 				destructive:
 					'bg-destructive-tint text-destructive hover:bg-destructive hover:text-background active:bg-destructive-pressed active:text-background focus-visible:outline-destructive',
 				link: 'text-primary underline underline-offset-4 hover:no-underline active:bg-pressed'
@@ -32,7 +33,8 @@
 					"size-6 rounded-button-xs pointer-coarse:size-11 in-data-[slot=button-group]:rounded-md [&_svg:not([class*='size-'])]:size-3.5",
 				'icon-sm':
 					'size-8 rounded-button-sm pointer-coarse:size-11 in-data-[slot=button-group]:rounded-md',
-				'icon-lg': 'size-11'
+				'icon-lg': 'size-11',
+				keypad: 'h-12 w-full touch-manipulation text-lg font-medium'
 			}
 		},
 		defaultVariants: {

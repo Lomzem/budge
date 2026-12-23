@@ -6,7 +6,7 @@
 (* A comment line such as `ctl:677 #flushQueued` names the code below it.  *)
 (* The text after the line number stands on that line. check.ts tests that.*)
 (*   ctl  src/lib/features/budget/budget.svelte.ts                         *)
-(*   inp  src/lib/features/budget/assigned-input.svelte                    *)
+(*   inp  src/lib/features/budget/assignment-editor.svelte.ts              *)
 (*   dom  src/lib/features/budget/domain/budget.ts                         *)
 (*   mon  src/lib/shared/domain/money.ts                                   *)
 (*   srv  convex/budget/functions.ts                                       *)
@@ -389,7 +389,7 @@ RecordUndo(s, call) ==
 Idle == ready = <<>>
 CanAct == Idle /\ ~destroyed /\ seen.month = month      \* a stale page is inert
 
-\* inp:138 function submit
+\* inp:150 #submit(typed
 \* ctl:408 submitAssignment
 \* ctl:420 (composed.kind === 'delta' && this.#hasSaveInFlight(month, categoryId));
 \* A relative edit reaches the queue only while the row is busy. Otherwise the input
@@ -418,7 +418,7 @@ EnterAssignment(c, kind) ==
           ELSE Become(IF ~Pending(s, k) /\ next.kind = "set" THEN FlushQueued(waiting, k)
                       ELSE waiting)
 
-\* inp:170 function restore
+\* inp:180 restore(
 \* ctl:482 restore(
 \* ctl:450 cancelQueued(
 RestoreAssignment(c) ==

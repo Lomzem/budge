@@ -1,12 +1,12 @@
 import type { Attachment } from 'svelte/attachments';
 import { on } from 'svelte/events';
 
-export interface BottomPadding {
+interface BottomPadding {
 	readonly set: (pixels: number) => void;
 	readonly release: () => void;
 }
 
-export function bottomPadding(node: HTMLElement): BottomPadding {
+function bottomPadding(node: HTMLElement): BottomPadding {
 	const before = node.style.paddingBottom;
 	const listeners = new AbortController();
 	const options = { capture: true, signal: listeners.signal };

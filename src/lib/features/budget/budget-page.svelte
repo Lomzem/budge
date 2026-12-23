@@ -31,6 +31,8 @@
 	import ReloadButton from '$lib/shared/reload-button.svelte';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 
+	import { AssignedKeypad, setAssignedKeypad } from './assigned-keypad.svelte';
+	import AssignedKeypadSheet from './assigned-keypad-sheet.svelte';
 	import AutoAssignMenu from './auto-assign-menu.svelte';
 	import BudgetTable from './budget-table.svelte';
 	import { getBudgetMonth, type BudgetView } from './budget.svelte';
@@ -69,7 +71,14 @@
 
 	onMount(() => {
 		keepMonthInUrl();
-		const stopMonth = budget.onMonthChange(keepMonthInUrl);
+		let activeMonth = budget.month;
+		const stopMonth = budget.onMonthChange(() => {
+			if (budget.month !== activeMonth) {
+				activeMonth = budget.month;
+				keypad.close();
+			}
+			keepMonthInUrl();
+		});
 		const stopArrivals = budget.onArrival(followArrival);
 		return () => {
 			stopMonth();
@@ -123,6 +132,15 @@
 	}
 
 	const view = $derived(budget.shown);
+	const keypad = setAssignedKeypad(
+		new AssignedKeypad(
+			budget,
+			() =>
+				view?.groups
+					.filter((group) => !collapsed.has(group.id))
+					.flatMap((group) => group.categories.map((category) => category.id)) ?? []
+		)
+	);
 	const readyToAssign = $derived(budget.readyToAssign);
 	const ready = $derived(view !== undefined && (bank.loaded || bank.failed));
 	const groupsACategoryCanJoin = $derived(
@@ -323,7 +341,7 @@
 		inspector
 			.closest('[data-slot="dialog-body"], [data-slot="scroll-area-viewport"]')
 			?.scrollTo({ top: 0 });
-		const input = edit ? inspector.querySelector<HTMLInputElement>('input[data-assigned]') : null;
+		const input = edit ? inspector.querySelector<HTMLElement>('[data-assigned]') : null;
 		(input ?? inspector).focus({ preventScroll: true });
 		if (wide.current) inspector.firstElementChild?.scrollIntoView({ block: 'nearest' });
 	}
@@ -905,6 +923,8 @@
 		</Dialog.Content>
 	</Dialog.Root>
 {/if}
+
+<AssignedKeypadSheet />
 
 <AccountDialog bind:this={accountDialog} />
 <AddCategoryDialog

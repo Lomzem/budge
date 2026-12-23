@@ -121,6 +121,7 @@
 	--text-4xl--line-height: 3rem;
 	--container-8xl: 88rem;
 	--breakpoint-xs: 22rem;
+	--spacing-keypad: 24rem;
 }
 
 @theme inline {
@@ -232,6 +233,19 @@
 	}
 	html:has([data-selection-bar='docked']) {
 		scroll-padding-bottom: calc(var(--selection-bar-height, 0px) + 1rem);
+	}
+	/* While the calculator dock is open, the last row and what scrolls into view stop clear of it. */
+	html:has([data-dock]) {
+		scroll-padding-bottom: calc(var(--spacing-keypad) + env(safe-area-inset-bottom) + 0.5rem);
+		@variant landscape {
+			--spacing-keypad: 17.5rem;
+		}
+		body {
+			padding-bottom: calc(var(--spacing-keypad) + env(safe-area-inset-bottom));
+		}
+		[data-slot='dialog-body'] {
+			scroll-padding-bottom: var(--spacing-keypad);
+		}
 	}
 	/* While a menu is open, a click or tap anywhere outside it lands on this layer and only closes the menu. */
 	[data-slot='menu-dismiss-layer'] {

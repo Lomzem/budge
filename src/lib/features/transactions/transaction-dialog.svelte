@@ -193,10 +193,11 @@
 								choices={editor.lineChoices(line.categoryId)}
 							/>
 						</div>
-						<div class="flex w-28 flex-col gap-1">
+						<div class="flex w-28 flex-col gap-1 pointer-coarse:w-36">
 							<Label for={`split-amount-${String(line.key)}`}>Line {number} amount</Label>
 							<SignedInput
 								id={`split-amount-${String(line.key)}`}
+								toggleLabel={`Toggle sign for Line ${String(number)}`}
 								bind:value={
 									() => line.amount,
 									(amount: string) => {

@@ -264,6 +264,11 @@ export async function clickTheSpotOf(
 	button: 'left' | 'right' = 'left'
 ) {
 	const { x, y } = await centerOf(target);
+	const viewport = page.viewportSize();
+	if (viewport !== null && (x < 0 || y < 0 || x > viewport.width || y > viewport.height))
+		throw new Error(
+			`${String(target)} center (${String(Math.round(x))}, ${String(Math.round(y))}) is outside the ${String(viewport.width)}×${String(viewport.height)} viewport.`
+		);
 	await page.mouse.click(x, y, { button });
 }
 

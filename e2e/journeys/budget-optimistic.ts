@@ -7,14 +7,19 @@ import {
 	cents,
 	centsIn,
 	choose,
+	expectClearOf,
+	expectNothingPastTheRightEdge,
+	expectOnTop,
 	expectTapTargetHeight,
 	openBudget,
 	reloadOnceSaved,
 	tap,
 	typed,
 	useATouchScreen,
+	waitUntilSaved,
 	type Journey
 } from './journey';
+import { assignedCell, keypadOn } from './keypad';
 
 const save = 'budget/functions:setAssigned';
 const move = 'budget/functions:moveMoney';
@@ -36,12 +41,15 @@ async function changeMonth(page: Page, direction: 'Previous' | 'Next', field: Lo
 function mobile(viewport: { width: number; height: number }): Journey {
 	return {
 		title:
-			'touch arithmetic keeps focus, updates the Budget before confirmation and persists the result',
+			'the touch calculator updates the Budget before confirmation, persists each result, and keeps every overlapping digit',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			await page.setViewportSize(viewport);
 			const stop = await useATouchScreen(page);
-			const groceries = page.getByRole('textbox', { name: 'Assigned for Groceries', exact: true });
+			const keypad = keypadOn(page);
+			const { dock, key, result, expression } = keypad;
+			const groceries = assignedCell(page, 'Groceries');
+			const diningOut = assignedCell(page, 'Dining Out');
 			const cell = page.getByRole('cell').filter({ has: groceries });
 			const ready = page.getByTestId('ready-to-assign');
 			const group = page
@@ -49,10 +57,6 @@ function mobile(viewport: { width: number; height: number }): Journey {
 				.filter({ has: page.getByRole('rowheader', { name: /^Everyday/ }) })
 				.getByRole('cell')
 				.first();
-			const subtract = page.getByRole('button', { name: 'Subtract', exact: true });
-			const add = page.getByRole('button', { name: 'Add', exact: true });
-			const selection = (field: Locator) =>
-				field.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]);
 			await withCleanup(
 				async () => {
 					await step(
@@ -60,16 +64,17 @@ function mobile(viewport: { width: number; height: number }): Journey {
 						async () => {
 							await openBudget(page);
 							await changeMonth(page, 'Previous', groceries);
-							await assign(groceries, '2000');
-							await expect(groceries).toHaveValue('2,000.00');
+							await keypad.assign(groceries, '2000');
+							await expect(groceries).toHaveText('2,000.00');
+							await expect(groceries).not.toHaveAttribute('aria-busy', 'true');
 							await changeMonth(page, 'Next', groceries);
-							await expect(groceries).toHaveValue('380.00');
-							await assign(groceries, '100');
+							await expect(groceries).toHaveText('380.00');
+							await keypad.assign(groceries, '100');
 						}
 					);
 					const writes = await failFirstCallTo(page, save);
 					await reloadOnceSaved(page);
-					await expect(groceries).toHaveValue('100.00');
+					await expect(groceries).toHaveText('100.00');
 					const amountIn = async (field: Locator) =>
 						cents(/−?\$[\d,]+\.\d{2}/.exec(await field.innerText())?.[0] ?? '');
 					const available = await amountIn(cell);
@@ -81,21 +86,23 @@ function mobile(viewport: { width: number; height: number }): Journey {
 						await expect(ready).toHaveText(formatCents(before - delta));
 					};
 					await step(
-						'Tap Subtract on the full selection, replace the operator twice, then enter 100',
+						'Tap Subtract on the saved amount, replace the operator twice, then enter 100',
 						async () => {
-							await tap(page, groceries);
-							await expect(groceries).toHaveAttribute('inputmode', 'decimal');
-							await expect.poll(() => selection(groceries)).toEqual([0, 6]);
-							await expectTapTargetHeight(subtract, 44);
-							await expectTapTargetHeight(add, 44);
-							for (const key of [subtract, add, subtract]) {
-								await tap(page, key);
-								await expect(groceries).toBeFocused();
-								await expect(groceries).toHaveValue(key === add ? '100.00+' : '100.00−');
-								expect(await selection(groceries)).toEqual([7, 7]);
+							await keypad.open(groceries);
+							await expectOnTop(groceries);
+							await expectNothingPastTheRightEdge(page);
+							for (const name of ['Subtract', 'Add', '0', 'Next', 'Done'])
+								await expectTapTargetHeight(key(name), 48);
+							for (const sign of ['−', '+', '−']) {
+								await keypad.spell(sign);
+								await expect(expression(`100.00 ${sign}`)).toBeVisible();
+								await expect(result).toHaveText('= $100.00');
+								await expect(dock).toBeFocused();
 							}
-							await page.keyboard.insertText('100');
-							await expect(page.getByText('= $0.00', { exact: true })).toBeVisible();
+							await keypad.spell('100');
+							await expect(expression('100.00 − 100')).toBeVisible();
+							await expect(result).toHaveText('= $0.00');
+							await expect(dock).toContainText(`Available ${formatCents(available - 10000)}`);
 							await totals(0);
 							expect(writes.callsTo(save)).toBe(0);
 						}
@@ -103,50 +110,165 @@ function mobile(viewport: { width: number; height: number }): Journey {
 					await step(
 						'Before the server sees the write, Available falls by $100 and Ready to Assign rises by $100',
 						async () => {
-							await page.keyboard.press('Enter');
+							await tap(page, key('Done'));
 							await writes.called(save);
+							await expect(dock).toHaveCount(0);
+							await expect(groceries).toBeFocused();
 							await expect(groceries).toHaveAttribute('aria-busy', 'true');
-							await expect(groceries).toHaveValue('0.00');
+							await expect(groceries).toHaveText('0.00');
 							await totals(-10000);
 							writes.forward(save);
 							await reloadOnceSaved(page);
 							expect(writes.callsTo(save)).toBe(1);
-							await expect(groceries).toHaveValue('0.00');
+							await expect(groceries).toHaveText('0.00');
 							await totals(-10000);
 						}
 					);
 					await step(
-						'The inspector keeps arrow focus and adds $5 to a saved negative $20',
+						'The inspector keeps arrow focus and adds to and multiplies a saved negative amount',
 						async () => {
 							await tap(page, page.getByRole('button', { name: 'Groceries', exact: true }));
 							const dialog = page.getByRole('dialog', { name: 'Groceries', exact: true });
-							const editor = dialog.getByRole('textbox', { name: 'Assigned this month' });
-							await tap(page, editor);
-							await expect(editor).toBeFocused();
-							for (const key of ['ArrowUp', 'ArrowDown']) {
-								await page.keyboard.press(key);
-								await expect(editor).toBeFocused();
+							const editor = dialog.getByRole('button', {
+								name: 'Assigned this month',
+								exact: true
+							});
+							await keypad.open(editor);
+							await expect(key('Next')).toHaveCount(0);
+							for (const arrow of ['ArrowUp', 'ArrowDown']) {
+								await page.keyboard.press(arrow);
+								await expect(dock).toBeFocused();
 							}
-							await tap(page, subtract);
-							await expect(editor).toHaveValue('0.00−');
-							await page.keyboard.insertText('20');
-							await editor.blur();
-							await expect(editor).toHaveValue('−20.00');
+							await keypad.spell('−');
+							await expect(expression('0.00 −')).toBeVisible();
+							await keypad.spell('20');
+							await tap(page, dialog.getByText('Carried forward', { exact: true }));
+							await expect(dock).toHaveCount(0);
+							await expect(dialog).toBeVisible();
+							await expect(editor).toHaveText('−20.00');
 							await expect(editor).not.toHaveAttribute('aria-busy', 'true');
-							await expect(subtract).toBeHidden();
-							await tap(page, editor);
-							await expect(editor).toBeFocused();
-							await tap(page, add);
-							await expect(editor).toBeFocused();
-							await expect(editor).toHaveValue('−20.00+');
-							await page.keyboard.insertText('5');
-							await expect(dialog.getByText('= −$15.00', { exact: true })).toBeVisible();
+							await keypad.open(editor);
+							await keypad.spell('+');
+							await expect(expression('−20.00 +')).toBeVisible();
+							await keypad.spell('5');
+							await expect(result).toHaveText('= −$15.00');
 							await page.keyboard.press('Enter');
-							await expect(editor).toHaveValue('−15.00');
+							await expect(dock).toHaveCount(0);
+							await expect(editor).toHaveText('−15.00');
+							await expect(editor).toBeFocused();
+							await expect(editor).not.toHaveAttribute('aria-busy', 'true');
+							await keypad.open(editor);
+							await keypad.spell('×2');
+							await expect(expression('−15.00 × 2')).toBeVisible();
+							await expect(result).toHaveText('= −$30.00');
+							await page.keyboard.press('Enter');
+							await expect(dock).toHaveCount(0);
+							await expect(editor).toHaveText('−30.00');
+							await expect(editor).toBeFocused();
 							await reloadOnceSaved(page);
-							await expect(groceries).toHaveValue('−15.00');
-							await totals(-11500);
-							expect(writes.callsTo(save)).toBe(3);
+							await expect(groceries).toHaveText('−30.00');
+							await totals(-13000);
+							expect(writes.callsTo(save)).toBe(4);
+						}
+					);
+					await step(
+						'Clear, multiply and divide spell $4.50, and Next saves it and moves on',
+						async () => {
+							await keypad.open(groceries);
+							await keypad.spell('7');
+							await tap(page, key('Clear'));
+							await expect(result).toHaveText('= $0.00');
+							await keypad.spell('12×1.5');
+							await expect(expression('12 × 1.5')).toBeVisible();
+							await expect(result).toHaveText('= $18.00');
+							await keypad.spell('÷4');
+							await expect(expression('12 × 1.5 ÷ 4')).toBeVisible();
+							await expect(result).toHaveText('= $4.50');
+							expect(writes.callsTo(save)).toBe(4);
+							await tap(page, key('Next'));
+							await expect(dock).toHaveAccessibleName('Assigned for Dining Out');
+							await expect(groceries).toHaveText('4.50');
+							await expectOnTop(diningOut);
+							await waitUntilSaved(page);
+							expect(writes.callsTo(save)).toBe(5);
+						}
+					);
+					const dining = cents(await diningOut.textContent());
+					await step(
+						'An amount divided by zero stays open, then a tap on another Assigned saves and moves the same calculator',
+						async () => {
+							const opened = await dock.elementHandle();
+							await keypad.spell('÷0');
+							await expect(dock.getByRole('alert')).toHaveText('Invalid amount');
+							await groceries.evaluate((field) => {
+								field.scrollIntoView({ block: 'nearest' });
+							});
+							await tap(page, groceries);
+							await expect(dock).toHaveAccessibleName('Assigned for Dining Out');
+							await expect(expression(`${typed(dining).replace(',', '')} ÷ 0`)).toBeVisible();
+							await tap(page, key('Delete'));
+							await keypad.spell('+3');
+							await expect(result).toHaveText(`= ${formatCents(dining + 300)}`);
+							await tap(page, groceries);
+							await expect(dock).toHaveAccessibleName('Assigned for Groceries');
+							await expect(diningOut).toHaveText(typed(dining + 300));
+							expect(await opened.evaluate((element) => element.isConnected)).toBe(true);
+							await waitUntilSaved(page);
+							expect(writes.callsTo(save)).toBe(6);
+						}
+					);
+					await step('Two thumbs that overlap both land, once each', async () => {
+						await keypad.pressTogether('6', '2');
+						await expect(expression('62')).toBeVisible();
+						await keypad.pressTogether('5', 'Add');
+						await expect(expression('625 +')).toBeVisible();
+						await keypad.pressTogether('8', '9');
+						await expect(expression('625 + 89')).toBeVisible();
+						await tap(page, key('Cancel'));
+						await expect(dock).toHaveCount(0);
+						await expect(groceries).toHaveText('4.50');
+						expect(writes.callsTo(save)).toBe(6);
+					});
+					await step(
+						'A hardware keyboard spells an amount, moves between rows, and Escape drops the draft',
+						async () => {
+							await keypad.open(groceries);
+							await page.keyboard.type('12*3/');
+							await expect(expression('12 × 3 ÷')).toBeVisible();
+							await page.keyboard.press('Escape');
+							await expect(dock).toHaveCount(0);
+							await expect(groceries).toHaveText('4.50');
+							await keypad.open(groceries);
+							await page.keyboard.press('ArrowDown');
+							await expect(dock).toHaveAccessibleName('Assigned for Dining Out');
+							await page.keyboard.press('ArrowUp');
+							await expect(dock).toHaveAccessibleName('Assigned for Groceries');
+							await page.keyboard.type('10-');
+							await page.keyboard.press('Enter');
+							await expect(dock).toHaveAccessibleName('Assigned for Dining Out');
+							await expect(groceries).toHaveText('10.00');
+							await waitUntilSaved(page);
+							expect(writes.callsTo(save)).toBe(7);
+						}
+					);
+					await step(
+						'The last Category scrolls clear above the calculator, and every save persists',
+						async () => {
+							const last = page.getByRole('button', { name: /^Assigned for / }).last();
+							await last.evaluate((field) => {
+								field.scrollIntoView({ block: 'nearest' });
+							});
+							await expectClearOf(last, dock);
+							await tap(page, last);
+							await expect(last).toHaveAttribute('aria-expanded', 'true');
+							await expect(key('Next')).toHaveAttribute('aria-disabled', 'true');
+							await page.keyboard.press('Enter');
+							await expect(dock).toHaveCount(0);
+							await reloadOnceSaved(page);
+							await expect(groceries).toHaveText('10.00');
+							await expect(diningOut).toHaveText(typed(dining + 300));
+							await expect(ready).toHaveText(formatCents(before + 9000 - 300));
+							expect(writes.callsTo(save)).toBe(7);
 						}
 					);
 				},
@@ -172,14 +294,12 @@ export const optimisticBudget = {
 			await withCleanup(
 				async () => {
 					await openBudget(page);
-					const phone = page.getByRole('textbox', { name: 'Assigned for Phone', exact: true });
-					const internet = page.getByRole('textbox', {
-						name: 'Assigned for Internet',
-						exact: true
-					});
+					const keypad = keypadOn(page);
+					const phone = assignedCell(page, 'Phone');
+					const internet = assignedCell(page, 'Internet');
 					const before = await centsIn(page.getByTestId('ready-to-assign'));
 					const dialog = page.getByRole('dialog', { name: 'Phone', exact: true });
-					const editor = dialog.getByRole('textbox', { name: 'Assigned this month' });
+					const editor = dialog.getByRole('button', { name: 'Assigned this month', exact: true });
 					await step(
 						'Move $10 from Internet and append +7 then −2 to the pending Phone assignment',
 						async () => {
@@ -189,26 +309,32 @@ export const optimisticBudget = {
 							await dialog.getByLabel('Amount', { exact: true }).fill('10');
 							await dialog.getByLabel('Amount', { exact: true }).press('Enter');
 							await writes.called(move);
-							await expect(editor).toHaveValue('55.00');
+							await expect(editor).toHaveText('55.00');
 							await expect(editor).toHaveAttribute('aria-busy', 'true');
-							for (const [op, value, queued] of [
-								['Add', '7', '+7.00'],
-								['Subtract', '2', '+5.00']
+							await editor.evaluate((field) => {
+								field.scrollIntoView({ block: 'center' });
+							});
+							await keypad.open(editor);
+							await keypad.spell('+');
+							await expect(keypad.expression('55.00 +')).toBeVisible();
+							await tap(page, keypad.key('Done'));
+							await expect(keypad.dock).toHaveCount(0);
+							await expect(editor).toHaveText('55.00');
+							for (const [shown, keys, queued] of [
+								['55.00 + 7', '+7', '+7.00'],
+								['+7.00 − 2', '−2', '+5.00']
 							] as const) {
-								await editor.evaluate((input: HTMLInputElement) => {
-									input.scrollIntoView({ block: 'center' });
-								});
-								await tap(page, editor);
+								await keypad.open(editor);
+								await keypad.spell(keys);
+								await expect(keypad.expression(shown)).toBeVisible();
+								await tap(page, keypad.key('Done'));
+								await expect(keypad.dock).toHaveCount(0);
 								await expect(editor).toBeFocused();
-								await tap(page, dialog.getByRole('button', { name: op, exact: true }));
-								await expect(editor).toBeFocused();
-								await page.keyboard.insertText(value);
-								await editor.blur();
-								await expect(editor).toHaveValue(queued);
+								await expect(editor).toHaveText(queued);
 							}
 							expect(writes.callsTo(save)).toBe(0);
 							await tap(page, dialog.getByRole('button', { name: 'Close Phone' }));
-							await expect(internet).toHaveValue('50.00');
+							await expect(internet).toHaveText('50.00');
 							await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(before);
 						}
 					);
@@ -217,22 +343,22 @@ export const optimisticBudget = {
 						async () => {
 							writes.failWithServerError(move);
 							await writes.called(save);
-							await expect(internet).toHaveValue('60.00');
-							await expect(phone).toHaveValue('50.00');
+							await expect(internet).toHaveText('60.00');
+							await expect(phone).toHaveText('50.00');
 							const ready = page.getByTestId('ready-to-assign');
 							await expect(ready).toHaveText(formatCents(before - 500));
 							writes.failWithServerError(save);
-							await expect(phone).toHaveAttribute('aria-invalid', 'true');
+							await expect(phone).toHaveAccessibleDescription('50.00 Not saved');
 							await expect(ready).toHaveText(formatCents(before));
-							await expect(phone).toHaveValue('50.00');
+							await expect(phone).toHaveText('50.00');
 							await tap(
 								page,
 								page.getByRole('button', { name: 'Retry Assigned for Phone', exact: true })
 							);
-							await expect(phone).not.toHaveAttribute('aria-invalid', 'true');
+							await expect(phone).toHaveAccessibleDescription('50.00');
 							await reloadOnceSaved(page);
-							await expect(internet).toHaveValue('60.00');
-							await expect(phone).toHaveValue('50.00');
+							await expect(internet).toHaveText('60.00');
+							await expect(phone).toHaveText('50.00');
 							expect(await centsIn(page.getByTestId('ready-to-assign'))).toBe(before - 500);
 							expect(writes.callsTo(move)).toBe(1);
 							expect(writes.callsTo(save)).toBe(2);
