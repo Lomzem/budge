@@ -24,7 +24,17 @@
 	const phone = new MediaQuery('(max-width: 639px)', false);
 	const card = $derived(triage.card);
 	const suggestion = $derived(triage.suggestion);
-	let list = $state<{ takeFocus: () => void }>();
+	let list = $state<{ takeFocus: () => void } | null>();
+	let focusEntered = false;
+
+	function listMounted(mounted: typeof list) {
+		list = mounted;
+		if (focusEntered) mounted?.takeFocus();
+	}
+
+	const forgetFocusOnClose: Attachment = () => () => {
+		focusEntered = false;
+	};
 
 	async function act(action: () => void) {
 		action();
@@ -111,9 +121,12 @@
 		returnFocus={triage.returnFocus}
 		{bar}
 		{@attach viewportPadding}
+		{@attach forgetFocusOnClose}
 		onOpenAutoFocus={(event: Event) => {
+			focusEntered = true;
+			if (!list) return;
 			event.preventDefault();
-			list?.takeFocus();
+			list.takeFocus();
 		}}
 		onkeydowncapture={(event: KeyboardEvent) => {
 			if (event.key !== 'Enter' || !event.repeat) return;
@@ -123,7 +136,7 @@
 	>
 		{#if card}
 			<CategoryList
-				bind:this={list}
+				bind:this={() => list, listMounted}
 				choices={card.choices}
 				value={card.option === UNCATEGORIZED_OPTION ? undefined : card.option}
 				searchLabel={card.row.startingBalance

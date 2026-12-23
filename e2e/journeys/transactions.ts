@@ -1854,8 +1854,6 @@ export const transactions = {
 			'Categorize goes through the uncategorized Transactions one card at a time by touch and by keyboard, keeps a Payee together, brings a refused row back with its reason, and saves each pick',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const categorize = 'transactions/functions:categorize';
-			const calls = await failFirstCallTo(page, categorize);
 			const sheet = page.getByRole('dialog', { name: 'Categorize', exact: true });
 			const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
 			const open = (left: number) =>
@@ -1887,6 +1885,27 @@ export const transactions = {
 				);
 			};
 
+			await step(
+				'opened on a desktop before the Transactions load, the sheet holds focus, and Search takes it when the first card arrives',
+				async () => {
+					await page.setViewportSize({ width: 1280, height: 800 });
+					const list = await withholdQueryResult(page, 'transactions/functions:list');
+					await page.goto('/transactions');
+					await open(12).click();
+					await expect(sheet.getByRole('status')).toHaveText('Loading…');
+					await expect(sheet.locator(':focus')).toHaveCount(1);
+					list.release();
+					await expect(search).toBeFocused();
+					await page.keyboard.type('util');
+					await expect(search).toHaveValue('util');
+					await expectCard('SAMPLE BOOKSHOP 0193', '−$12.40', 12);
+					await button('Close').click();
+					await expect(open(12)).toBeFocused();
+				}
+			);
+
+			const categorize = 'transactions/functions:categorize';
+			const calls = await failFirstCallTo(page, categorize);
 			await page.setViewportSize({ width: 390, height: 844 });
 			await page.goto('/transactions');
 			const stopTouch = await useATouchScreen(page);
