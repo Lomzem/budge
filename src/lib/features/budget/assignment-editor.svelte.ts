@@ -8,6 +8,7 @@ import {
 } from '$lib/shared/domain/money';
 
 import type { BudgetMonth } from './budget.svelte';
+import { press, type KeypadEntry, type KeypadKey } from './domain/keypad';
 
 interface AssignedCell {
 	readonly amount: number;
@@ -16,9 +17,10 @@ interface AssignedCell {
 }
 
 interface Draft {
-	readonly text: string;
+	readonly entry: KeypadEntry;
 	readonly absolute?: boolean | undefined;
-	readonly pendingBase?: string | undefined;
+	readonly appendedTo?: string | undefined;
+	readonly relative?: boolean | undefined;
 	readonly prior?: AssignmentIntent | undefined;
 }
 
@@ -35,12 +37,14 @@ export class AssignmentEditor {
 	readonly #base = $derived.by(() => this.#assignment.amount ?? this.#cell().amount);
 	readonly #expression = $derived.by(() => {
 		if (this.#draft === null) return null;
-		const { text, pendingBase } = this.#draft;
-		if (pendingBase && text.startsWith(pendingBase)) {
-			const suffix = text.slice(pendingBase.length);
+		const { entry, absolute, appendedTo, relative, prior } = this.#draft;
+		const { text } = entry;
+		if (text === appendedTo) return null;
+		if (relative && appendedTo && text.startsWith(appendedTo)) {
+			const suffix = text.slice(appendedTo.length);
 			if (/^[+−-]/.test(suffix)) return { text: suffix, absolute: false, prior: undefined };
 		}
-		return this.#draft;
+		return { text, absolute, prior };
 	});
 	readonly result = $derived.by(() =>
 		this.#expression === null
@@ -58,12 +62,18 @@ export class AssignmentEditor {
 		this.#cell = cell;
 	}
 
-	get text() {
-		if (this.#draft !== null) return this.#draft.text;
+	get entry(): KeypadEntry {
+		if (this.#draft !== null) return this.#draft.entry;
 		const { queued } = this.#assignment;
-		return queued === undefined
-			? formatCents(this.#base).replace('$', '')
-			: formatAssignmentIntent(queued);
+		const text =
+			queued === undefined
+				? formatCents(this.#base).replace('$', '')
+				: formatAssignmentIntent(queued);
+		return { text, operator: null };
+	}
+
+	get text() {
+		return this.entry.text;
 	}
 
 	get fresh() {
@@ -90,32 +100,41 @@ export class AssignmentEditor {
 		return this.#invalid || this.refused || !this.fresh || this.#assignment.queued !== undefined;
 	}
 
-	get preview() {
-		return !this.pending && this.#expression && /[+−-]/.test(this.#expression.text)
-			? this.result
-			: undefined;
-	}
-
 	beginReplacing(text: string) {
-		if (this.#draft !== null) this.#draft = { text, prior: this.#draft.prior };
+		if (this.#draft !== null)
+			this.#draft = { entry: { text, operator: null }, prior: this.#draft.prior };
 	}
 
 	beginAppending(text: string) {
 		if (this.#draft !== null) return;
 		const { pending, queued } = this.#assignment;
 		this.#draft = {
-			text,
-			pendingBase: pending && queued === undefined ? text : undefined,
+			entry: { text, operator: null },
+			appendedTo: queued === undefined ? text : undefined,
+			relative: pending,
 			absolute: queued === undefined ? this.#base < 0 : queued.kind === 'set'
 		};
 	}
 
 	type(text: string) {
+		this.#write({ text, operator: null });
+	}
+
+	press(key: KeypadKey) {
+		const entry = press(this.entry, this.fresh, key);
+		if (key === 'clear') this.#draft = { entry };
+		else if (entry.operator !== null) this.beginAppending(entry.text);
+		this.#invalid = false;
+		this.#write(entry);
+	}
+
+	#write(entry: KeypadEntry) {
+		const { text } = entry;
 		const { queued } = this.#assignment;
 		const prior = this.#draft === null ? queued : this.#draft.prior;
-		if (text === '') this.#draft = { text, prior };
-		else if (prior) this.#draft = /^[+−-]/.test(text.trimStart()) ? { text, prior } : { text };
-		else this.#draft = { ...this.#draft, text };
+		if (text === '') this.#draft = { entry, prior };
+		else if (prior) this.#draft = /^[+−-]/.test(text.trimStart()) ? { entry, prior } : { entry };
+		else this.#draft = { ...this.#draft, entry };
 		if (queued === undefined) return;
 		const { month, categoryId } = this.#cell();
 		this.#budget.cancelQueued(month, categoryId);
@@ -140,9 +159,10 @@ export class AssignmentEditor {
 
 	settle(retry = false) {
 		if (this.#expression === null) {
-			if (!retry || !this.refused) return true;
-			if (this.pending) return false;
+			if (retry && this.refused && this.pending) return false;
 			this.#invalid = false;
+			this.#draft = null;
+			if (!retry || !this.refused) return true;
 			const { month, categoryId } = this.#cell();
 			this.#budget.retry(month, categoryId);
 			return true;

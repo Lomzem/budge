@@ -389,7 +389,7 @@ RecordUndo(s, call) ==
 Idle == ready = <<>>
 CanAct == Idle /\ ~destroyed /\ seen.month = month      \* a stale page is inert
 
-\* inp:131 #submit(typed
+\* inp:150 #submit(typed
 \* ctl:408 submitAssignment
 \* ctl:420 (composed.kind === 'delta' && this.#hasSaveInFlight(month, categoryId));
 \* A relative edit reaches the queue only while the row is busy. Otherwise the input
@@ -418,7 +418,7 @@ EnterAssignment(c, kind) ==
           ELSE Become(IF ~Pending(s, k) /\ next.kind = "set" THEN FlushQueued(waiting, k)
                       ELSE waiting)
 
-\* inp:160 restore(
+\* inp:180 restore(
 \* ctl:482 restore(
 \* ctl:450 cancelQueued(
 RestoreAssignment(c) ==

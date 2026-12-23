@@ -165,7 +165,7 @@ export const targets = {
 					);
 					await expect(dialog).not.toContainText(/\bFunded\b/);
 					await expect(month).toHaveAccessibleName(dueMonth ?? '');
-					await expect(dialog.getByRole('textbox', { name: 'Assigned this month' })).toHaveValue(
+					await expect(dialog.getByRole('button', { name: 'Assigned this month' })).toHaveText(
 						typed(twentyFiveDollarsMoreThanAssigned)
 					);
 					await expect.poll(() => centsIn(page.getByTestId('ready-to-assign'))).toBe(ready);
@@ -180,7 +180,7 @@ export const targets = {
 				await expect(row).toContainText('Hidden');
 				await tap(page, row.getByRole('button'));
 				await expect(dialog).toHaveAccessibleName(name);
-				await expect(dialog.getByRole('textbox', { name: 'Assigned this month' })).toHaveValue(
+				await expect(dialog.getByRole('button', { name: 'Assigned this month' })).toHaveText(
 					typed(twentyFiveDollarsMoreThanAssigned)
 				);
 				await tap(page, dialog.getByRole('button', { name: `Close ${name}` }));

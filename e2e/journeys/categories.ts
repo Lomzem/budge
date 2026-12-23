@@ -16,6 +16,7 @@ import {
 	waitUntilSaved,
 	type Journey
 } from './journey';
+import { assignedCell, keypadOn } from './keypad';
 
 function groupOf(page: Page, name: string) {
 	return page
@@ -499,15 +500,15 @@ export const categories = {
 				}
 			);
 			await step(
-				'a tap on the Groceries Assigned field opens no menu and takes the amount typed',
+				'holding or tapping the Groceries Assigned opens no menu, and the calculator takes the amount',
 				async () => {
-					const assigned = page.getByRole('textbox', { name: 'Assigned for Groceries' });
-					await tap(page, assigned);
-					await expect(assigned).toBeFocused();
+					const assigned = assignedCell(page, 'Groceries');
+					const keypad = keypadOn(page);
+					await holdDown(page, assigned);
 					await expect(page.getByRole('menu')).toHaveCount(0);
-					await page.keyboard.type('400');
-					await page.keyboard.press('Enter');
-					await expect(assigned).toHaveValue(typed(40_000));
+					await keypad.assign(assigned, '400');
+					await expect(page.getByRole('menu')).toHaveCount(0);
+					await expect(assigned).toHaveText(typed(40_000));
 				}
 			);
 			await step(

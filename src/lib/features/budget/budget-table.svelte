@@ -273,7 +273,11 @@
 
 	function outsideFields(handler: unknown) {
 		return (event: Event) => {
-			if (event.target instanceof Element && event.target.closest('input, textarea')) return;
+			if (
+				event.target instanceof Element &&
+				event.target.closest('input, textarea, [data-assigned]')
+			)
+				return;
 			if (isHandler(handler)) handler(event);
 		};
 	}

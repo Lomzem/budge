@@ -33,11 +33,13 @@
 
 		size?: 'default' | 'wide';
 		side?: 'top' | 'bottom';
-		layout?: 'default' | 'sheet';
+		layout?: 'default' | 'sheet' | 'dock';
 		fixedHeight?: boolean;
 		bar?: Snippet;
 		returnFocus: FocusReturn;
 	} = $props();
+
+	const docked = $derived(layout === 'dock');
 
 	let opened: HTMLElement | null = null;
 	let focusEntered = false;
@@ -119,26 +121,39 @@
 	{@render children()}
 {/snippet}
 
+{#snippet dock({ props }: { props: Record<string, unknown> })}
+	<div {...props} aria-modal="false" data-dock>{@render children()}</div>
+{/snippet}
+
 <DialogPortal {...portalProps}>
-	<Dialog.Overlay />
+	{#if !docked}<Dialog.Overlay />{/if}
 	<DialogPrimitive.Content
 		bind:ref
 		data-slot="dialog-content"
 		class={cn(
 			'group/dialog-content fixed z-50 flex w-full flex-col overflow-hidden bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-border duration-150 outline-none data-open:animate-in data-closed:pointer-events-none!',
-			side === 'bottom'
-				? 'inset-x-0 bottom-0 max-h-sheet rounded-t-xl pb-safe data-open:slide-in-from-bottom'
-				: 'top-4 left-1/2 max-h-dialog-height max-w-dialog-width -translate-x-1/2 rounded-xl sm:top-16 sm:max-h-dialog-height-sm sm:max-w-md data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+			docked &&
+				'inset-x-0 bottom-0 mx-auto max-h-dvh rounded-t-xl pb-safe sm:max-w-md sm:landscape:max-w-2xl data-open:slide-in-from-bottom',
+			!docked &&
+				side === 'bottom' &&
+				'inset-x-0 bottom-0 max-h-sheet rounded-t-xl pb-safe data-open:slide-in-from-bottom',
+			!docked &&
+				side === 'top' &&
+				'top-4 left-1/2 max-h-dialog-height max-w-dialog-width -translate-x-1/2 rounded-xl sm:top-16 sm:max-h-dialog-height-sm sm:max-w-md data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
 			size === 'wide' && 'sm:max-w-3xl',
 			fixedHeight && (side === 'bottom' ? 'h-sheet' : 'h-160'),
 			className
 		)}
+		{...docked ? { child: dock, trapFocus: false, preventScroll: false } : {}}
 		{...restProps}
 		onOpenAutoFocus={(event: Event) => {
 			opened = dialogOpener();
 			focusEntered = false;
 			measure(body);
 			onOpenAutoFocus?.(event);
+			if (!docked) return;
+			event.preventDefault();
+			ref?.focus({ preventScroll: true });
 		}}
 		onfocusin={(event) => {
 			focusEntered = true;

@@ -3,9 +3,10 @@
 	import { MediaQuery } from 'svelte/reactivity';
 
 	import type { Id } from '$convex/_generated/dataModel';
+	import { getAssignedKeypad } from './assigned-keypad.svelte';
 	import { AssignmentEditor } from './assignment-editor.svelte';
 	import { getBudgetMonth } from './budget.svelte';
-	import NumericAccessoryBar from '$lib/shared/numeric-accessory-bar.svelte';
+	import SavingLine from './saving-line.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { insertOperator, type Operator } from '$lib/shared/domain/money';
 
@@ -24,10 +25,12 @@
 	} = $props();
 
 	const editor = new AssignmentEditor(getBudgetMonth(), () => ({ amount, month, categoryId }));
-	let focused = $state(false);
+	const keypad = getAssignedKeypad();
 	const touch = new MediaQuery('(pointer: coarse)', false);
+	const usesKeypad = $derived(touch.current && editor.fresh);
 	const errorId = $props.id();
 	let field: HTMLInputElement | null = $state(null);
+	let trigger: HTMLButtonElement | null = $state(null);
 
 	async function operator(op: Operator) {
 		const target = field;
@@ -63,24 +66,18 @@
 	}
 
 	function start(event: FocusEvent) {
-		focused = true;
 		(event.currentTarget as HTMLInputElement).select();
-	}
-
-	function commit() {
-		focused = false;
-		editor.settle();
 	}
 
 	function retry() {
 		if (editor.pending) return;
-		field?.focus();
+		(field ?? trigger)?.focus();
 		editor.retry();
 	}
 
 	function restore() {
 		editor.restore();
-		field?.focus();
+		(field ?? trigger)?.focus();
 		if (field) void reselect(field);
 	}
 
@@ -123,45 +120,57 @@
 
 <div class="ml-auto w-26 text-right tabular-nums sm:w-28">
 	<div class="relative">
-		<div class="*:text-right *:tabular-nums max-sm:*:px-2">
-			<Input
-				variant={quiet ? 'cell' : 'default'}
-				bind:ref={field}
-				bind:value={
-					() => editor.text,
-					(text: string) => {
-						editor.type(text);
-					}
-				}
-				onbeforeinput={beforeInput}
-				onfocus={start}
-				onblur={commit}
-				onkeydown={keydown}
+		{#if usesKeypad}
+			<button
+				bind:this={trigger}
+				type="button"
+				data-assigned={categoryId}
+				class={[
+					'h-11 w-full rounded-md border px-3 py-1 text-right text-base tabular-nums active:bg-pressed aria-busy:border-dashed aria-busy:border-muted-foreground/60 aria-busy:text-muted-foreground aria-expanded:border-ring aria-expanded:bg-selected-tint data-refused:border-destructive max-sm:px-2',
+					quiet ? 'border-transparent' : 'border-input bg-card'
+				]}
+				aria-haspopup="dialog"
+				aria-expanded={keypad.isEditing({ month, categoryId })}
 				aria-label={label}
 				aria-busy={editor.busy || undefined}
-				aria-invalid={editor.invalid || editor.refused ? true : undefined}
-				aria-describedby={editor.invalid || editor.refused ? errorId : undefined}
-				inputmode="decimal"
-				placeholder="0.00"
-				autocomplete="off"
-				aria-keyshortcuts="ArrowUp ArrowDown"
-				data-assigned
-			/>
-		</div>
-		{#if editor.busy}
-			<span
-				aria-hidden="true"
-				class="pointer-events-none absolute right-0.5 bottom-0.5 left-0.5 h-0.5 overflow-hidden rounded-full bg-muted-foreground/20"
+				data-refused={editor.refused ? '' : undefined}
+				aria-describedby={editor.refused ? `${errorId}-amount ${errorId}` : `${errorId}-amount`}
+				onclick={() => keypad.open({ month, categoryId, inTable: quiet })}
+				onmousedown={(event) => {
+					if (keypad.editing !== null) event.preventDefault();
+				}}
 			>
-				<span
-					class="block h-full w-1/2 animate-pulse bg-primary motion-reduce:w-full motion-reduce:animate-none"
-				></span>
-			</span>
+				<span id="{errorId}-amount">{editor.text}</span>
+			</button>
+		{:else}
+			<div class="*:text-right *:tabular-nums max-sm:*:px-2">
+				<Input
+					variant={quiet ? 'cell' : 'default'}
+					bind:ref={field}
+					bind:value={
+						() => editor.text,
+						(text: string) => {
+							editor.type(text);
+						}
+					}
+					onbeforeinput={beforeInput}
+					onfocus={start}
+					onblur={() => editor.settle()}
+					onkeydown={keydown}
+					aria-label={label}
+					aria-busy={editor.busy || undefined}
+					aria-invalid={editor.invalid || editor.refused ? true : undefined}
+					aria-describedby={editor.invalid || editor.refused ? errorId : undefined}
+					inputmode="decimal"
+					placeholder="0.00"
+					autocomplete="off"
+					aria-keyshortcuts="ArrowUp ArrowDown"
+					data-assigned={categoryId}
+				/>
+			</div>
 		{/if}
+		{#if editor.busy}<SavingLine />{/if}
 	</div>
-	{#if focused && touch.current && field}
-		<NumericAccessoryBar {field} onoperator={operator} preview={editor.preview} />
-	{/if}
 	{#if editor.invalid}
 		<span
 			id={errorId}

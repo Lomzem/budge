@@ -24,7 +24,6 @@
 <div
 	bind:this={ref}
 	data-slot="dialog-footer"
-	data-pinned={layout === 'sheet' ? '' : undefined}
 	class={cn(
 		'flex flex-col gap-2 border-t bg-muted sm:flex-row sm:items-center sm:gap-4',
 		layout === 'sheet'

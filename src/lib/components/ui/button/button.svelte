@@ -32,7 +32,8 @@
 					"size-6 rounded-button-xs pointer-coarse:size-11 in-data-[slot=button-group]:rounded-md [&_svg:not([class*='size-'])]:size-3.5",
 				'icon-sm':
 					'size-8 rounded-button-sm pointer-coarse:size-11 in-data-[slot=button-group]:rounded-md',
-				'icon-lg': 'size-11'
+				'icon-lg': 'size-11',
+				keypad: 'h-12 w-full touch-manipulation text-lg font-medium data-pressed:bg-pressed'
 			}
 		},
 		defaultVariants: {
