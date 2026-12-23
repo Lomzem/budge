@@ -12,8 +12,10 @@ import { mainRegion, type FocusReturn } from '$lib/shared/focusReturn';
 import { errorLabel } from '$lib/shared/errorLabel';
 
 import { labelOf, rememberCopy } from './categoryChoices';
+import { getComposer, type ComposerHost, type EditOutcome } from './composer.svelte';
 import { BANK_CHANGE_LIMIT } from './domain/bankChanges';
 import { BULK_CATEGORIZE_LIMIT } from './domain/limits';
+import { admitsCreated, placeOutgoing } from './domain/outgoingRows';
 import {
 	applied,
 	begin,
@@ -24,12 +26,14 @@ import {
 	locks,
 	pendingRows,
 	project,
+	reconcileOutgoing,
 	settle,
 	updatePhase,
 	type CategorizeChange,
 	type Field,
 	type OperationChange,
-	type OperationId
+	type OperationId,
+	type RowPatch
 } from './domain/rowOperations';
 import { countedTransactions } from './domain/transactionFilters';
 import { formatUnapprovedCount, UNAPPROVED_COUNT_LIMIT } from './domain/unapproved';
@@ -53,7 +57,6 @@ import {
 } from './selection.svelte';
 import { deletionChanges, replacementChanges, type TransactionChange } from './transactionChanges';
 import { rowChoiceFor, savedOptionOf, transferToReplace, type RowChoice } from './transactionDraft';
-import { TransactionEditor } from './transactionEditor.svelte';
 
 type TransactionId = Id<'transactions'>;
 type AccountId = Id<'accounts'>;
@@ -79,6 +82,12 @@ export type CategorySave =
 interface CategorySaveOptions {
 	readonly hold: boolean;
 	readonly replaceTransfer?: Replacement['expected'] | undefined;
+}
+
+interface PendingEdit {
+	readonly row: Row;
+	readonly patch: RowPatch;
+	readonly retire: ReturnType<RegisterUndo['retiring']>;
 }
 
 interface BankRemoval {
@@ -127,7 +136,7 @@ export class RegisterController {
 
 	readonly filters: RegisterFilters;
 	readonly focus: RegisterFocus;
-	readonly editor: TransactionEditor;
+	readonly #composer = getComposer();
 	readonly #rows: RegisterRows;
 	readonly #selection: SelectionPerScope;
 	readonly #undo: RegisterUndo;
@@ -149,6 +158,7 @@ export class RegisterController {
 	#receiptScope = $state('');
 	#receiptTimeout: ReturnType<typeof setTimeout> | undefined;
 
+	readonly #edits = new Map<OperationId, PendingEdit>();
 	#edited: Row | undefined;
 	#editedAt = -1;
 	#deleted: TransactionId | null = null;
@@ -168,13 +178,37 @@ export class RegisterController {
 				}));
 		return this.#held.arrange(sections, filtering || this.#rows.paging !== 'done');
 	});
+	readonly #created = $derived.by(() => ({
+		...this.filters.scope,
+		...this.filters.args,
+		payee:
+			this.filters.args.payeeId === undefined
+				? undefined
+				: {
+						name: this.filters.payeeOptions.find(({ _id }) => _id === this.filters.args.payeeId)
+							?.name
+					}
+	}));
+	readonly #outgoing = $derived.by(() => {
+		if (this.filters.byPayee || !this.filters.settled) return [];
+		const shown = this.#composer.outgoing.filter((entry) =>
+			admitsCreated(this.#created, entry.fingerprint)
+		);
+		return reconcileOutgoing(shown, this.rows.map(keyed));
+	});
 	readonly sections = $derived.by(() => {
 		const [first, ...rest] = this.#arranged;
 		const onlyDone = first?.label === WAITING && first.rows.length === 0;
 		const split = onlyDone ? rest.map(({ rows }) => ({ label: '', rows })) : this.#arranged;
-		return split.map(({ label, rows }) => {
+		return split.map(({ label, rows }, index) => {
 			const shown = rows.map((row) => this.#projected(row));
-			return { label, rows: shown, payees: this.filters.byPayee ? groupByPayee(shown) : [] };
+			const outgoing = index === split.length - 1 ? this.#outgoing : [];
+			return {
+				label,
+				rows: shown,
+				placed: placeOutgoing(shown, outgoing, this.#rows.paging === 'done'),
+				payees: this.filters.byPayee ? groupByPayee(shown) : []
+			};
 		});
 	});
 	readonly #listed = $derived.by(() =>
@@ -182,7 +216,7 @@ export class RegisterController {
 			this.filters.byPayee ? section.payees.flatMap((group) => group.rows) : section.rows
 		)
 	);
-	readonly empty = $derived.by(() => this.#listed.length === 0);
+	readonly empty = $derived.by(() => this.sections.every((section) => section.placed.length === 0));
 
 	readonly selected: Row[] = $derived.by(() => this.#selection.of(this.rows));
 	readonly selecting = $derived.by(() => this.selected.length > 0);
@@ -306,7 +340,7 @@ export class RegisterController {
 		].filter((note) => note !== '')
 	);
 
-	readonly editorFocus: FocusReturn = {
+	readonly #editorFocus: FocusReturn = {
 		opener: () => this.#editorOpener(),
 		continuation: () => this.focus.neighborOf(this.#editedAt, this.#deleted),
 		fallback: mainRegion
@@ -338,20 +372,6 @@ export class RegisterController {
 		this.#selection = new SelectionPerScope(() => this.filters.key);
 		this.#undo = new RegisterUndo(this.filters, this.#selection);
 		this.#held = new HeldOrderPerView(this.filters);
-		this.editor = new TransactionEditor({
-			live: (id) => {
-				const row = this.#byId.get(id);
-				return row && this.#projected(row);
-			},
-			defaultAccountId: () => this.filters.scopeAccountId,
-			ondone: (message) => {
-				this.#afterEdit(message);
-			},
-			ondeleted: (transactionId) => {
-				this.#deleted = transactionId;
-				this.#held.release(transactionId);
-			}
-		});
 	}
 
 	mount(): () => void {
@@ -361,6 +381,48 @@ export class RegisterController {
 			this.#undo.destroy();
 			clearTimeout(this.#receiptTimeout);
 		};
+	}
+
+	attach(): () => void {
+		const accountId = () => this.#knownAccountId();
+		const savedIds = () => new Set(this.#byId.keys());
+		const host: ComposerHost = {
+			get accountId() {
+				return accountId();
+			},
+			get savedIds() {
+				return savedIds();
+			},
+			returnFocus: this.#editorFocus,
+			live: (id) => {
+				const row = this.#byId.get(id);
+				return row && this.#projected(row);
+			},
+			setCleared: (row, checked) => void this.setCleared(row, checked),
+			onOptimisticEdit: (row, patch) => this.#beginEdit(row, patch),
+			onSettleEdit: (id, outcome) => {
+				this.#settleEdit(id, outcome);
+			},
+			onadded: (created) => {
+				if (admitsCreated(this.#created, created)) this.#announce('Transaction added');
+				else this.#receipt('Transaction added');
+			},
+			ondone: (message, row) => {
+				if (row === undefined) {
+					this.#announce(message);
+					return;
+				}
+				this.#handOffDone();
+				this.#undo.retiring()([row._id]);
+				this.#held.release(row._id);
+				this.#announce(message);
+			},
+			ondeleted: (transactionId) => {
+				this.#deleted = transactionId;
+				this.#held.release(transactionId);
+			}
+		};
+		return this.#composer.attach(host);
 	}
 
 	#settle() {
@@ -485,9 +547,7 @@ export class RegisterController {
 	}
 
 	add() {
-		if (this.filters.accountPending) return;
-		this.#edited = undefined;
-		this.editor.open(undefined);
+		if (!this.filters.accountPending) this.#composer.add();
 	}
 
 	edit(row: Row, option?: string) {
@@ -496,17 +556,35 @@ export class RegisterController {
 		this.#deleted = null;
 		this.#edited = row;
 		this.#editedAt = this.#indexOf(row);
-		this.editor.open(row, option);
+		this.#composer.edit(row, option);
 	}
 
-	#afterEdit(message: string) {
+	#beginEdit(row: Row, patch: RowPatch) {
+		this.#problem = '';
+		this.#handOffDone();
+		const id = this.#start(row, { kind: 'edit', patch });
+		this.#edits.set(id, { row, patch, retire: this.#undo.retiring() });
+		return id;
+	}
+
+	#settleEdit(id: OperationId, outcome: EditOutcome) {
+		const edit = this.#edits.get(id);
+		if (edit === undefined || this.#destroyed) return;
+		this.#edits.delete(id);
+		const { row, patch, retire } = edit;
+		if (outcome.kind === 'refused') {
+			this.#refuse(row, id, false);
+			return;
+		}
+		retire([row._id]);
+		this.#confirm(row, id, { kind: 'edit', patch });
+		this.#held.release(row._id);
+		this.#announce(outcome.message);
+	}
+
+	#handOffDone() {
 		this.#waitingOnceSaved = this.#waitingAtHandOff;
 		this.#waitingAtHandOff = undefined;
-		if (this.#edited !== undefined) {
-			this.#undo.retiring()([this.#edited._id]);
-			this.#held.release(this.#edited._id);
-		}
-		this.#announce(message);
 	}
 
 	#editorOpener() {
@@ -515,9 +593,15 @@ export class RegisterController {
 			this.#waitingOnceSaved = undefined;
 			return next;
 		}
-		if (this.#edited === undefined) return this.focus.addButton;
-		if (this.#deleted === this.#edited._id) return null;
+		if (this.#deleted !== null && this.#deleted === this.#edited?._id) return null;
 		return editButtonOf(this.#edited);
+	}
+
+	#knownAccountId() {
+		const { scopeAccountId, accountPending, values } = this.filters;
+		return (
+			scopeAccountId ?? (accountPending ? this.#accounts.find(values.accountId)?._id : undefined)
+		);
 	}
 
 	#indexOf(row: Row) {

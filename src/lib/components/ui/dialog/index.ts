@@ -1,3 +1,4 @@
+import Body from './dialog-body.svelte';
 import Close from './dialog-close.svelte';
 import Content from './dialog-content.svelte';
 import Footer from './dialog-footer.svelte';
@@ -10,6 +11,7 @@ import Root from './dialog.svelte';
 
 export {
 	Root,
+	Body,
 	Title,
 	Portal,
 	Footer,
@@ -19,6 +21,7 @@ export {
 	Content,
 	Close,
 	Root as Dialog,
+	Body as DialogBody,
 	Title as DialogTitle,
 	Portal as DialogPortal,
 	Footer as DialogFooter,

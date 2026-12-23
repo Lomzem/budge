@@ -50,12 +50,12 @@ export const payees = {
 				);
 				await payee.press('Enter');
 				await expect(payee).toHaveValue('Sample Landlord');
-				await expect(dialog.getByLabel('Amount')).toBeFocused();
+				await expect(category).toBeFocused();
 				await expect(category).toHaveText('Rent');
 				await payee.fill('Sample Land');
 				await payee.press('Enter');
 				await expect(payee).toHaveValue('Sample Land');
-				await expect(dialog.getByLabel('Amount')).toBeFocused();
+				await expect(category).toBeFocused();
 				await payee.fill('Smoke Test Florist');
 				await expect(category).toHaveText('Uncategorized');
 			});

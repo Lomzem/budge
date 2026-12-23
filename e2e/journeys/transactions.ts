@@ -85,13 +85,15 @@ export const transactions = {
 			const dialog = page.getByRole('dialog', { name: 'Add Transaction' });
 
 			await step(
-				'Add Transaction on an Account opens on Payee, Enter in Payee moves to Amount, and Save without an amount says why until one is typed',
+				'Add Transaction on an Account opens on Amount, Enter moves to Payee and then Category, and Save without an amount says why until one is typed',
 				async () => {
 					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await expect(dialog.getByLabel('Amount')).toBeFocused();
+					await page.keyboard.press('Enter');
 					await expect(dialog.getByLabel('Payee')).toBeFocused();
 					await dialog.getByLabel('Payee').pressSequentially('Smoke Test Bakery');
 					await page.keyboard.press('Enter');
-					await expect(dialog.getByLabel('Amount')).toBeFocused();
+					await expect(dialog.getByLabel('Category or Transfer')).toBeFocused();
 					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
 					const error = dialog.getByRole('alert').filter({ hasText: /\S/ });
 					await expect(error).toHaveCount(1);
@@ -141,15 +143,20 @@ export const transactions = {
 			const adding = page.getByRole('dialog', { name: 'Add Transaction' });
 			const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
 
-			await step('save a new Transaction, hold its response, and close the dialog', async () => {
+			await step('save a new split, hold its response, and close the locked dialog', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Checking');
 				await page.getByRole('button', { name: 'Add Transaction' }).click();
 				await adding.getByLabel('Payee').fill(slowPayee);
 				await adding.getByLabel('Amount').fill('7.00');
+				await choose(adding.getByLabel('Category or Transfer'), 'Split across Categories');
+				await choose(adding.getByLabel('Line 1 Category'), 'Groceries');
+				await adding.getByLabel('Line 1 amount').fill('5.00');
+				await choose(adding.getByLabel('Line 2 Category'), 'Gifts');
+				await adding.getByLabel('Line 2 amount').fill('2.00');
 				await adding.getByRole('button', { name: 'Save', exact: true }).click();
 				await create.held;
-				await expect(adding.getByLabel('Amount')).not.toBeEditable();
+				await expect(adding.getByLabel('Amount', { exact: true })).not.toBeEditable();
 				await expect(adding.getByLabel('Payee')).not.toBeEditable();
 				await page.keyboard.press('Escape');
 				await expect(adding).toBeHidden();
@@ -217,6 +224,128 @@ export const transactions = {
 				await amount.press('Control+Enter');
 				await expect(adding).toBeHidden();
 			});
+
+			await step(
+				'a plain save closes at once, lists the Transaction without controls, and leaves the next draft alone when it lands',
+				async () => {
+					const plain = await holdResponseTo(page, 'transactions/functions:create');
+					const quickPayee = 'Smoke Test Quick Bakery';
+					await page.goto('/transactions');
+					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await adding.getByLabel('Amount').fill('3.00');
+					await adding.getByLabel('Payee').fill(quickPayee);
+					await adding.getByRole('button', { name: 'Save', exact: true }).click();
+					await expect(adding).toBeHidden();
+					await plain.held;
+					const listed = page.getByRole('row').filter({ hasText: quickPayee });
+					await expect(listed).toHaveCount(1);
+					await expect(listed).toHaveAttribute('aria-busy', 'true');
+					await expect(listed.getByRole('button')).toHaveCount(0);
+					await expect(listed.getByRole('checkbox')).toHaveCount(0);
+
+					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await adding.getByLabel('Amount').fill('4.00');
+					await adding.getByLabel('Payee').fill('Smoke Test Next Bakery');
+					plain.release();
+					await expect(listed.getByRole('checkbox')).not.toHaveCount(0);
+					await expect(listed).toHaveCount(1);
+					await expect(adding).toHaveAttribute('data-state', 'open');
+					await expect(adding.getByLabel('Amount')).toHaveValue('4.00');
+					await expect(adding.getByLabel('Payee')).toHaveValue('Smoke Test Next Bakery');
+					await expect(adding.getByLabel('Payee')).toBeFocused();
+					await expect(adding.getByRole('alert').filter({ hasText: /\S/ })).toHaveCount(0);
+				}
+			);
+		}
+	},
+	'refused-draft': {
+		title:
+			'on a phone, a refused Transaction added from Budget, and a refused edit, each wait behind Review with the draft',
+		fixture: 'budget-with-accounts',
+		run: async (page, { step }) => {
+			const create = 'transactions/functions:create';
+			const update = 'transactions/functions:update';
+			const calls = await failFirstCallTo(page, create, update);
+			const payee = 'Smoke Test Refused Florist';
+			const add = page.getByRole('button', { name: 'Add Transaction' });
+			const adding = page.getByRole('dialog', { name: 'Add Transaction' });
+			const refusal = page.getByRole('alert').filter({ hasText: payee });
+			const tabs = page.getByRole('navigation', { name: 'Sections', exact: true });
+
+			await step('add from Budget with the tab bar, which takes focus back at once', async () => {
+				await page.setViewportSize({ width: 390, height: 844 });
+				await page.goto('/');
+				await add.click();
+				await expect(adding.getByLabel('Amount')).toBeFocused();
+				await adding.getByLabel('Amount').fill('18.25');
+				await adding.getByLabel('Payee').fill(payee);
+				await choose(adding.getByLabel('Category or Transfer'), 'Gifts');
+				await adding.getByRole('button', { name: 'Add memo', exact: true }).click();
+				await adding.getByLabel('Memo', { exact: true }).fill('Sample refused note');
+				await adding.getByRole('button', { name: 'Save', exact: true }).click();
+				await expect(adding).toBeHidden();
+				await expect(add).toBeFocused();
+				await calls.called(create);
+			});
+
+			await step('the refusal shows on Budget and stays through a page change', async () => {
+				calls.failWithServerError(create);
+				await expect(refusal).toHaveText(`${payee}: Save failed`);
+				await expect(adding).toBeHidden();
+				await tabs.getByRole('link', { name: /^Transactions/ }).click();
+				await expect(page).toHaveURL(/\/transactions$/);
+				await expect(refusal).toBeVisible();
+				await expect(page.getByRole('row').filter({ hasText: payee })).toHaveCount(0);
+			});
+
+			await step(
+				'Review brings back the whole draft, and saving it clears the refusal',
+				async () => {
+					const review = page.getByRole('button', { name: 'Review', exact: true });
+					await expectOnTop(review);
+					await review.click();
+					await expect(adding.getByLabel('Amount')).toHaveValue('18.25');
+					await expect(adding.getByLabel('Payee')).toHaveValue(payee);
+					await expect(adding.getByLabel('Category or Transfer')).toHaveText('Gifts');
+					await expect(adding.getByLabel('Memo', { exact: true })).toHaveValue(
+						'Sample refused note'
+					);
+					await expect(adding.getByText('Save failed')).toBeVisible();
+					await adding.getByRole('button', { name: 'Save', exact: true }).click();
+					await expect(adding).toBeHidden();
+					await expect(refusal).toHaveCount(0);
+					const listed = page.getByRole('row').filter({ hasText: payee });
+					await expect(listed.getByRole('checkbox')).not.toHaveCount(0);
+					await expect(listed).toHaveCount(1);
+					expect(calls.callsTo(create)).toBe(2);
+				}
+			);
+
+			await step('a refused edit puts the row back, and Review saves the kept edit', async () => {
+				const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+				const landlord = page.getByRole('button', { name: /^Sample Landlord, edit/ }).first();
+				const row = page.locator('[data-tx-id]').filter({ has: landlord }).first();
+				await landlord.click();
+				await expect(editing.getByLabel('Amount')).toHaveValue('1,450.00');
+				await editing.getByLabel('Amount').fill('1451.00');
+				await editing.getByRole('button', { name: 'Save', exact: true }).click();
+				await expect(editing).toBeHidden();
+				await calls.called(update);
+				await expect(row).toContainText('−$1,451.00');
+				calls.failWithServerError(update);
+				await expect(row).toContainText('−$1,450.00');
+				await expect(page.getByRole('alert').filter({ hasText: 'Sample Landlord' })).toHaveText(
+					'Sample Landlord: Save failed'
+				);
+				await page.getByRole('button', { name: 'Review', exact: true }).click();
+				await expect(editing.getByLabel('Amount')).toHaveValue('1451.00');
+				await editing.getByRole('button', { name: 'Save', exact: true }).click();
+				await expect(editing).toBeHidden();
+				await expect(row).toContainText('−$1,451.00');
+				await reloadOnceSaved(page);
+				await expect(row).toContainText('−$1,451.00');
+				expect(calls.callsTo(update)).toBe(2);
+			});
 		}
 	},
 	'add-another': {
@@ -242,7 +371,7 @@ export const transactions = {
 					const before = await balance();
 					await openAccount(page, 'Checking');
 					await page.getByRole('button', { name: 'Add Transaction' }).click();
-					await expect(dialog.getByLabel('Payee')).toBeFocused();
+					await expect(dialog.getByLabel('Amount')).toBeFocused();
 					await expect(dialog.getByText('Account Checking', { exact: true })).toBeVisible();
 					await expect(changeAccount).toBeVisible();
 					await expect(dialog.getByRole('combobox', { name: 'Account' })).toHaveCount(0);
@@ -311,7 +440,7 @@ export const transactions = {
 					await memo.fill('Sample kettle note');
 					await saveAndAdd.click();
 					await expect(dialog.getByLabel('Payee')).toHaveValue('');
-					await expect(dialog.getByLabel('Payee')).toBeFocused();
+					await expect(dialog.getByLabel('Amount')).toBeFocused();
 					await expect(dialog.getByLabel('Amount')).toHaveValue('');
 					await expect(dialog.getByLabel('Memo', { exact: true })).toHaveCount(0);
 					await expect(dialog.getByLabel('Category or Transfer')).toHaveText('Uncategorized');
@@ -384,7 +513,7 @@ export const transactions = {
 					await choose(page.getByLabel('Account', { exact: true }), 'Savings');
 					await page.getByRole('button', { name: 'Add Transaction' }).click();
 					await expect(dialog.getByText('Account Savings', { exact: true })).toBeVisible();
-					await expect(dialog.getByLabel('Payee')).toBeFocused();
+					await expect(dialog.getByLabel('Amount')).toBeFocused();
 					await changeAccount.click();
 					await choose(dialog.getByLabel('Account'), 'Checking');
 					await dialog.getByLabel('Payee').fill('Sample Filtered Override');

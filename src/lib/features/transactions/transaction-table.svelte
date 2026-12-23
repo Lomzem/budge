@@ -23,13 +23,14 @@
 	import ReloadButton from '$lib/shared/reload-button.svelte';
 	import { clickedTheRow } from '$lib/shared/rowClick';
 
+	import { getComposer, type Outgoing } from './composer.svelte';
 	import { bankChangeLabel } from './domain/bankChanges';
+	import type { Placed } from './domain/outgoingRows';
 	import type { PayeeGroup } from './payeeGroups';
 	import { payeeOf, RegisterController } from './register.svelte';
 	import type { Row } from './registerRows.svelte';
 	import { counted } from './selection.svelte';
 	import TransactionChanges from './transaction-changes.svelte';
-	import TransactionDialog from './transaction-dialog.svelte';
 	import { savedOptionOf } from './transactionDraft';
 	import TransactionFilters from './transaction-filters.svelte';
 
@@ -41,9 +42,13 @@
 	const compact = new MediaQuery('(max-width: 639px)', false);
 	const register = new RegisterController(() => accountId, compact);
 	const { filters, focus } = register;
+	const composer = getComposer();
 
 	let importDialog: { open: () => void } | undefined = $state();
 	const allAccounts = $derived(accountId === undefined);
+	const aboveTheTabBar = $derived(
+		composer.showsBar ? 'bottom-40 lg:bottom-28' : 'bottom-20 lg:bottom-6'
+	);
 	const memoFrom = $derived(allAccounts ? '8xl' : '6xl');
 	const linkButton =
 		'relative -my-0.5 min-h-6 shrink-0 rounded-sm px-1 font-medium text-foreground underline underline-offset-4 after:absolute after:-inset-x-2 after:-inset-y-2.5 hover:no-underline';
@@ -90,6 +95,7 @@
 	};
 
 	onMount(() => register.mount());
+	onMount(() => register.attach());
 	afterNavigate(({ to }) => {
 		if (to) filters.arrive(to.url);
 	});
@@ -423,6 +429,68 @@
 	</Table.Body>
 {/snippet}
 
+{#snippet datedRows(placed: readonly Placed<Row, Outgoing>[])}
+	<Table.Body>
+		{#each placed as item (item.kind === 'saved' ? item.row._id : item.entry.tempId)}
+			{#if item.kind === 'saved'}
+				{@render transactionRow(item.row)}
+			{:else}
+				{@render outgoingRow(item.entry.draft.shown)}
+			{/if}
+		{/each}
+	</Table.Body>
+{/snippet}
+
+{#snippet outgoingRow(shown: Outgoing['draft']['shown'])}
+	<Table.Row aria-busy="true">
+		<Table.Cell width="select"></Table.Cell>
+		<Table.Cell numeric showFrom="2xl">
+			<time datetime={shown.date} class="block truncate text-muted-foreground">
+				{registerDate(shown.date)}
+			</time>
+		</Table.Cell>
+		{#if allAccounts}
+			<Table.Cell showFrom="5xl">
+				<span class="block truncate">{shown.accountName}</span>
+			</Table.Cell>
+		{/if}
+		<Table.Cell>
+			<span class="block break-words whitespace-normal">{shown.payeeName ?? 'No Payee'}</span>
+			<span class="block text-xs break-words text-muted-foreground @4xl:hidden">
+				{shown.categoryName ?? 'Uncategorized'}
+			</span>
+		</Table.Cell>
+		<Table.Cell showFrom="4xl">
+			<span class="block truncate">{shown.categoryName ?? 'Uncategorized'}</span>
+		</Table.Cell>
+		<Table.Cell showFrom={memoFrom}>
+			<span class="block truncate">{shown.memo ?? ''}</span>
+		</Table.Cell>
+		<Table.Cell align="end" numeric>
+			<div class="@max-lg:-my-1.5">
+				{formatCents(shown.amount)}
+				{#if allAccounts}
+					<span class="block truncate text-xs text-muted-foreground @5xl:hidden">
+						{shown.accountName}
+					</span>
+				{/if}
+				<time datetime={shown.date} class="block text-xs text-muted-foreground @2xl:hidden">
+					{registerDate(shown.date)}
+				</time>
+				<span
+					class="flex h-11 items-center justify-end text-xs text-muted-foreground @lg:h-auto @2xl:hidden"
+				>
+					Saving…
+				</span>
+			</div>
+		</Table.Cell>
+		<Table.Cell align="center" showFrom="lg"></Table.Cell>
+		<Table.Cell showFrom="2xl">
+			<span class="text-muted-foreground">Saving…</span>
+		</Table.Cell>
+	</Table.Row>
+{/snippet}
+
 {#snippet payeeLabel(group: PayeeGroup<Row>, shown: string)}
 	<span class="font-semibold break-words text-foreground">{group.label}</span>
 	<span class="ms-2 inline-block font-normal whitespace-nowrap">{shown}</span>
@@ -528,18 +596,19 @@
 			filters.submitSearch();
 		}}
 	>
-		<Button
-			bind:ref={focus.addButton}
-			disabled={filters.accountPending}
-			aria-keyshortcuts="Alt+N"
-			onclick={() => {
-				register.add();
-			}}
-			size={compact.current ? 'icon-lg' : 'default'}
-		>
-			<PlusIcon aria-hidden="true" />
-			<span class="max-sm:sr-only">Add Transaction</span>
-		</Button>
+		<div class="hidden lg:block">
+			<Button
+				data-add-transaction
+				disabled={filters.accountPending}
+				aria-keyshortcuts="Alt+N"
+				onclick={() => {
+					register.add();
+				}}
+			>
+				<PlusIcon aria-hidden="true" />
+				Add Transaction
+			</Button>
+		</div>
 		{#if !compact.current}
 			<Button
 				variant="outline"
@@ -554,7 +623,10 @@
 	<div
 		class={register.problem === ''
 			? 'sr-only'
-			: 'fixed inset-x-4 bottom-20 z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-md border border-destructive bg-popover px-4 py-3 text-sm text-destructive shadow-lg lg:bottom-6'}
+			: [
+					'fixed inset-x-4 z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-md border border-destructive bg-popover px-4 py-3 text-sm text-destructive shadow-lg',
+					aboveTheTabBar
+				]}
 	>
 		<p role="alert">{register.problem}</p>
 		{#if register.needsReload}<ReloadButton />{/if}
@@ -562,7 +634,10 @@
 	<p
 		role="status"
 		class={register.receiptShown
-			? 'pointer-events-none fixed inset-x-4 bottom-20 z-30 mx-auto max-w-sm rounded-md border bg-popover px-4 py-2 text-sm break-words shadow-lg lg:bottom-6'
+			? [
+					'pointer-events-none fixed inset-x-4 z-30 mx-auto max-w-sm rounded-md border bg-popover px-4 py-2 text-sm break-words shadow-lg',
+					aboveTheTabBar
+				]
 			: 'sr-only'}
 	>
 		{register.announcement}
@@ -739,11 +814,7 @@
 						{@render payeeRows(group, section.label)}
 					{/each}
 				{:else}
-					<Table.Body>
-						{#each section.rows as row (row._id)}
-							{@render transactionRow(row)}
-						{/each}
-					</Table.Body>
+					{@render datedRows(section.placed)}
 				{/if}
 			{/each}
 		</Table.Root>
@@ -794,7 +865,6 @@
 	</AlertDialog.Content>
 </AlertDialog.Root>
 
-<TransactionDialog editor={register.editor} returnFocus={register.editorFocus} />
 <ImportDialog bind:this={importDialog} defaultAccountId={filters.scopeAccountId} />
 
 <AlertDialog.Root

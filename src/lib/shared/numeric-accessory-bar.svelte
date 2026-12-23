@@ -17,10 +17,19 @@
 		| { onoperator?: never; preview?: never; ontoggle: () => Promise<void> }
 	) = $props();
 
+	function footerHeightUnder(footer: HTMLElement, limit: number) {
+		const covered = footer.getBoundingClientRect().bottom - limit;
+		return covered > 0 ? covered + parseFloat(getComputedStyle(footer).paddingBottom) : 0;
+	}
+
 	function dock(bar: HTMLElement) {
 		const viewport = window.visualViewport;
 		const body = field.closest<HTMLElement>('[data-slot="dialog-body"]');
+		const pinned = field
+			.closest('[data-slot="dialog-content"]')
+			?.querySelector<HTMLElement>('[data-slot="dialog-footer"][data-pinned]');
 		const padding = body && bottomPadding(body);
+		const footerPadding = pinned && bottomPadding(pinned);
 		if ('showPopover' in bar) bar.showPopover();
 		function position() {
 			if (!viewport) return;
@@ -31,8 +40,11 @@
 		function reveal() {
 			position();
 			const limit = bar.getBoundingClientRect().top - 8;
+			footerPadding?.set(0);
+			if (pinned) footerPadding?.set(footerHeightUnder(pinned, limit));
 			if (body) padding?.set(body.getBoundingClientRect().bottom - limit);
-			const over = field.getBoundingClientRect().bottom - limit;
+			const edge = Math.min(limit, body?.getBoundingClientRect().bottom ?? limit);
+			const over = field.getBoundingClientRect().bottom - edge;
 			if (over > 0) (body ?? window).scrollBy(0, over);
 		}
 		reveal();
@@ -44,6 +56,7 @@
 			viewport?.removeEventListener('scroll', position);
 			window.removeEventListener('scroll', position);
 			padding?.release();
+			footerPadding?.release();
 		};
 	}
 

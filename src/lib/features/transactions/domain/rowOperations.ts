@@ -11,6 +11,7 @@ export type OperationTarget<Id extends string = string> =
 
 export interface RowPatch {
 	readonly accountId?: string;
+	readonly accountName?: string;
 	readonly date?: string;
 	readonly amount?: number;
 	readonly payeeName?: string | null;
@@ -243,7 +244,7 @@ export interface CreatedRow<Id extends string = string> extends MinimalRow<Id> {
 	readonly categoryId: string | null;
 }
 
-function samePayee(one: string | null, other: string | null) {
+export function samePayee(one: string | null, other: string | null) {
 	return (one ?? '').trim().toLowerCase() === (other ?? '').trim().toLowerCase();
 }
 

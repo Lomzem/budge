@@ -179,10 +179,10 @@ export const splits = {
 					const balance = page.getByTestId('account-balance');
 					const before = await centsIn(balance);
 					await page.getByRole('button', { name: 'Add Transaction' }).click();
-					await expect(dialog.getByLabel('Payee')).toBeFocused();
-					await page.keyboard.type('Sample Quick Split');
-					await dialog.getByLabel('Amount', { exact: true }).click();
+					await expect(dialog.getByLabel('Amount', { exact: true })).toBeFocused();
 					await page.keyboard.type('10');
+					await dialog.getByLabel('Payee').click();
+					await page.keyboard.type('Sample Quick Split');
 					await dialog.getByRole('button', { name: 'Split', exact: true }).click();
 					await page.getByRole('option', { name: 'Coffee', exact: true }).click();
 					await dialog.getByLabel('Line 1 amount').click();
