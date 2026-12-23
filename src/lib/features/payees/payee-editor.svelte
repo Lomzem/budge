@@ -23,6 +23,7 @@
 		saved,
 		disabled,
 		saving,
+		onadvance,
 		onrename
 	}: {
 		value: string;
@@ -30,6 +31,7 @@
 		saved: Payee | undefined;
 		disabled: boolean;
 		saving: boolean;
+		onadvance: () => void;
 		onrename: (payeeId: Id<'payees'>, name: string) => void;
 	} = $props();
 
@@ -49,7 +51,7 @@
 	function accept(payee?: Payee) {
 		if (payee) value = payee.name;
 		suggesting = false;
-		document.getElementById('transaction-amount')?.focus();
+		onadvance();
 	}
 
 	async function keydown(event: KeyboardEvent) {

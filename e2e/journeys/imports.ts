@@ -9,6 +9,7 @@ import {
 	expectClearOf,
 	expectNothingPastTheRightEdge,
 	openAccount,
+	openImport,
 	reloadOnceSaved,
 	type Journey
 } from './journey';
@@ -51,7 +52,7 @@ export const imports = {
 			});
 
 			await step('read the bank text, amount and proposed Match, then add as new', async () => {
-				await page.getByRole('button', { name: 'Import file' }).click();
+				await openImport(page);
 				await page.setViewportSize({ width: 320, height: 640 });
 				await chooseBankFile(
 					page,
@@ -81,9 +82,13 @@ export const imports = {
 				await expect(
 					page.getByRole('status').filter({ hasText: '1 added, 0 matched, 0 skipped' })
 				).toBeVisible();
-				const openReview = page.getByRole('button', { name: 'Review imported Transactions' });
+				const openReview = page.getByRole('button', {
+					name: 'Review imported Transactions'
+				});
 				await openReview.click();
-				const review = page.getByRole('dialog', { name: 'Imported Transactions in Savings' });
+				const review = page.getByRole('dialog', {
+					name: 'Imported Transactions in Savings'
+				});
 				const saved = review.getByRole('listitem');
 				await expect(saved).toHaveCount(1);
 				await expect(saved).toContainText(bankText);
@@ -97,7 +102,9 @@ export const imports = {
 				await reloadOnceSaved(page);
 				await expect(page.getByRole('button', { name: /^Sample Market delivery,/ })).toBeVisible();
 				await expect(
-					page.getByRole('button', { name: /^SAMPLE BIKE WORKSHOP .*?, Unapproved/ })
+					page.getByRole('button', {
+						name: /^SAMPLE BIKE WORKSHOP .*?, Unapproved/
+					})
 				).toBeVisible();
 				await expect.poll(balance).toBe(before - 4690);
 			});
@@ -110,19 +117,21 @@ export const imports = {
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
 			const dialog = page.getByRole('dialog', { name: 'Import a bank file' });
-			const twin = dialog.getByRole('combobox', { name: /^Possible duplicate: SAMPLE E2E TWIN, / });
+			const twin = dialog.getByRole('combobox', {
+				name: /^Possible duplicate: SAMPLE E2E TWIN, /
+			});
 
 			await step('import one row into Savings', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Savings');
-				await page.getByRole('button', { name: 'Import file' }).click();
+				await openImport(page);
 				await chooseFile(page, inventedCapitalOneCheckingAndSavingsCsv('SAMPLE E2E TWIN', '12.34'));
 				await dialog.getByRole('button', { name: /^Import \d+ rows?$/ }).click();
 				await expect(dialog).toBeHidden();
 			});
 
 			await step('the same row, relabelled, names its visible picker by its label', async () => {
-				await page.getByRole('button', { name: 'Import file' }).click();
+				await openImport(page);
 				await chooseBankFile(
 					page,
 					'savings.csv',
@@ -150,13 +159,20 @@ export const imports = {
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			const dialog = page.getByRole('dialog', { name: 'Import a bank file' });
-			const approve = page.getByRole('button', { name: /^Approve SAMPLE E2E BOOKSHOP/ });
+			const approve = page.getByRole('button', {
+				name: /^Approve SAMPLE E2E BOOKSHOP/
+			});
 
 			await step('the sidebar counts Unapproved Transactions; open Savings', async () => {
 				await page.goto('/');
-				const sidebar = page.getByRole('navigation', { name: 'Sections', exact: true });
+				const sidebar = page.getByRole('navigation', {
+					name: 'Sections',
+					exact: true
+				});
 				await expect(
-					sidebar.getByRole('link', { name: /^Transactions \d+ Unapproved$/ })
+					sidebar.getByRole('link', {
+						name: /^Transactions \d+ Unapproved$/
+					})
 				).toBeVisible();
 				await openAccount(page, 'Savings');
 			});
@@ -164,7 +180,7 @@ export const imports = {
 			await step(
 				'Import file opens on the File field for this Account, then previews and saves a one-row file',
 				async () => {
-					await page.getByRole('button', { name: 'Import file' }).click();
+					await openImport(page);
 					await expect(dialog.getByLabel('Account')).toHaveText('Savings');
 					await expect(dialog.getByLabel('File')).toBeFocused();
 					await expect(dialog.getByRole('alert')).toHaveText('');
@@ -194,7 +210,7 @@ export const imports = {
 					const filters = page.getByRole('button', { name: /^Filters\b/ });
 					if ((await filters.getAttribute('aria-expanded')) !== 'true') await filters.click();
 					await choose(page.getByLabel('Account', { exact: true }), 'Savings');
-					await page.getByRole('button', { name: 'Import file' }).click();
+					await openImport(page);
 					await expect(dialog.getByLabel('Account')).toHaveText('Savings');
 					await expect(dialog.getByLabel('File')).toBeFocused();
 					await chooseFile(
@@ -204,9 +220,11 @@ export const imports = {
 					await dialog.getByRole('button', { name: /^Import \d+ rows?$/ }).click();
 					await expect(dialog).toBeHidden();
 					await expect(
-						page.getByRole('button', { name: /^SAMPLE FILTERED IMPORT, Unapproved/ })
+						page.getByRole('button', {
+							name: /^SAMPLE FILTERED IMPORT, Unapproved/
+						})
 					).toBeVisible();
-					await page.getByRole('button', { name: 'Import file' }).click();
+					await openImport(page);
 					await expect(dialog.getByLabel('Account')).toHaveText('Savings');
 					await expect(dialog.getByLabel('File')).toBeFocused();
 					await choose(dialog.getByLabel('Account'), 'Checking');
@@ -218,7 +236,9 @@ export const imports = {
 					await dialog.getByRole('button', { name: /^Import \d+ rows?$/ }).click();
 					await expect(dialog).toBeHidden();
 					await expect(
-						page.getByRole('button', { name: /^SAMPLE CHANGED ACCOUNT IMPORT/ })
+						page.getByRole('button', {
+							name: /^SAMPLE CHANGED ACCOUNT IMPORT/
+						})
 					).toHaveCount(0);
 					await openAccount(page, 'Savings');
 					await expect
@@ -226,7 +246,9 @@ export const imports = {
 						.toBe(savingsBefore - 1725);
 					await openAccount(page, 'Checking');
 					await expect(
-						page.getByRole('button', { name: /^SAMPLE CHANGED ACCOUNT IMPORT, Unapproved/ })
+						page.getByRole('button', {
+							name: /^SAMPLE CHANGED ACCOUNT IMPORT, Unapproved/
+						})
 					).toBeVisible();
 					await expect
 						.poll(() => centsIn(page.getByTestId('account-balance')))
@@ -245,7 +267,7 @@ export const imports = {
 			await step('save an import into Savings, hold its response, and cancel', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Savings');
-				await page.getByRole('button', { name: 'Import file' }).click();
+				await openImport(page);
 				await chooseFile(
 					page,
 					inventedCapitalOneCheckingAndSavingsCsv('SAMPLE E2E SLOW CAFE', '9.87')
@@ -257,7 +279,7 @@ export const imports = {
 			});
 
 			await step('reopen Import file, then release the held save', async () => {
-				await page.getByRole('button', { name: 'Import file' }).click();
+				await openImport(page);
 				await expect(dialog.getByLabel('File')).toHaveValue('');
 				await expect(dialog.getByLabel('File')).toBeEnabled();
 				commit.release();

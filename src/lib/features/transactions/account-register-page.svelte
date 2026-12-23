@@ -90,18 +90,18 @@
 
 {#snippet syncStatus()}
 	{#if feeders.length}
-		<div data-testid="account-sync">
+		<div data-testid="account-sync" class="flex flex-wrap gap-x-3">
 			{#each feeders as { connection, attention } (connection._id)}
 				<a
 					href="{resolve('/bank')}#connection-{connection._id}"
-					aria-label={connection.name}
+					aria-label="{formatSynced(connection.lastSyncedAt, bank.now)} from {connection.name}"
 					aria-describedby={attention === null ? undefined : `account-sync-${connection._id}`}
-					class="flex min-h-11 flex-wrap items-center gap-x-1 rounded-sm text-xs text-muted-foreground hover:bg-accent active:bg-pressed sm:min-h-6 sm:text-sm pointer-coarse:min-h-11"
+					class="flex min-h-6 flex-wrap items-center gap-x-2 rounded-sm text-xs text-muted-foreground underline-offset-4 hover:underline active:bg-pressed pointer-coarse:min-h-11"
 				>
-					<span>{formatSynced(connection.lastSyncedAt, bank.now)} from</span>
-					<span class="font-medium wrap-anywhere text-foreground underline underline-offset-4">
-						{connection.name}
-					</span>
+					<span>{formatSynced(connection.lastSyncedAt, bank.now)}</span>
+					{#if feeders.length > 1}
+						<span class="wrap-anywhere">{connection.name}</span>
+					{/if}
 					{#if attention !== null}
 						<span id="account-sync-{connection._id}" class="font-medium text-warning">
 							{attention}
@@ -116,106 +116,99 @@
 {#if account}
 	{#key account._id}
 		<TransactionTable accountId={account._id}>
-			{#snippet header(actions)}
-				<header class="flex flex-col gap-1">
-					<div class="flex flex-wrap items-start justify-between gap-x-3 sm:items-center">
-						<div class="flex w-full min-w-0 items-center justify-between gap-1 sm:w-auto">
-							<RegisterHeading {account} />
-							<DropdownMenu.Root>
-								<DropdownMenu.Trigger>
-									{#snippet child({ props })}
-										<Button
-											bind:ref={actionsButton}
-											variant="ghost"
-											size="icon-lg"
-											aria-label="{account.name} actions"
-											{...props}
-										>
-											<EllipsisIcon aria-hidden="true" />
-										</Button>
-									{/snippet}
-								</DropdownMenu.Trigger>
-								<DropdownMenu.Content
-									align="end"
-									collisionPadding={{ top: 8, left: 8, right: 8, bottom: 80 }}
-								>
-									{#if actions}
-										<DropdownMenu.Item onSelect={() => reconcileDialog?.open()}>
-											Reconcile
-										</DropdownMenu.Item>
-										{@render actions()}
-										<DropdownMenu.Separator />
-									{/if}
-									<DropdownMenu.Item onSelect={() => renameDialog?.open()}>
-										Rename
-									</DropdownMenu.Item>
-									<DropdownMenu.Item
-										disabled={!accounts.canMove(account._id, -1)}
-										onSelect={() => void move(-1)}
-									>
-										Move up
-									</DropdownMenu.Item>
-									<DropdownMenu.Item
-										disabled={!accounts.canMove(account._id, 1)}
-										onSelect={() => void move(1)}
-									>
-										Move down
-									</DropdownMenu.Item>
-									<DropdownMenu.Item
-										onSelect={() => {
-											editStartingBalance(account);
-										}}
-									>
-										Starting balance
-									</DropdownMenu.Item>
-									{#if feeds.length > 0}
-										<DropdownMenu.Separator />
-									{/if}
-									{#each feeds as feed (feed.connectionAccountId)}
-										<DropdownMenu.Item onSelect={() => void stopSyncing(feed)}>
-											Stop syncing {labelOf({ name: feed.bankName, mask: feed.mask })}
-										</DropdownMenu.Item>
-									{/each}
-								</DropdownMenu.Content>
-							</DropdownMenu.Root>
-						</div>
-						<span id="account-kind" class="sr-only">
-							{account.kind === 'creditCard' ? 'Credit card' : 'Cash'} Account
-						</span>
-						<div class="flex flex-wrap items-center gap-x-3">
-							<p class="flex items-baseline gap-1 text-sm text-muted-foreground">
-								Balance
-								<span
-									data-testid="account-balance"
-									class={[
-										'font-bold text-foreground sm:text-2xl',
-										account.kind === 'cash' && account.balance < 0 && 'text-destructive'
-									]}
-								>
-									{formatCents(account.balance)}
-								</span>
-							</p>
-							<p
-								data-testid="last-reconciled"
+			{#snippet header(actions, compact)}
+				<header class="flex flex-wrap items-center gap-x-3">
+					<div class="flex w-full min-w-0 items-center gap-x-3 sm:w-auto">
+						<RegisterHeading {account} />
+						<p class="ml-auto shrink-0 sm:ml-3">
+							<span class="sr-only">Balance</span>
+							<span
+								data-testid="account-balance"
 								class={[
-									'text-xs text-muted-foreground sm:text-sm',
-									!account.lastReconciledOn && 'sr-only'
+									'text-lg font-bold sm:text-xl',
+									account.kind === 'cash' && account.balance < 0 && 'text-destructive'
 								]}
 							>
-								{#if account.lastReconciledOn}
-									Reconciled <time datetime={account.lastReconciledOn}>
-										{formatDate(account.lastReconciledOn)}
-									</time>
-								{:else}
-									Not reconciled yet
+								{formatCents(account.balance)}
+							</span>
+						</p>
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger>
+								{#snippet child({ props })}
+									<Button
+										bind:ref={actionsButton}
+										variant="ghost"
+										size="icon-lg"
+										aria-label="{account.name} actions"
+										{...props}
+									>
+										<EllipsisIcon aria-hidden="true" />
+									</Button>
+								{/snippet}
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Content
+								align="end"
+								collisionPadding={{ top: 8, left: 8, right: 8, bottom: 80 }}
+							>
+								{#if compact}
+									<DropdownMenu.Item onSelect={() => reconcileDialog?.open()}>
+										Reconcile
+									</DropdownMenu.Item>
 								{/if}
-							</p>
-							<div class="hidden sm:block">
-								<Button variant="outline" onclick={() => reconcileDialog?.open()}>Reconcile</Button>
-							</div>
-						</div>
+								{@render actions()}
+								<DropdownMenu.Separator />
+								<DropdownMenu.Item onSelect={() => renameDialog?.open()}>Rename</DropdownMenu.Item>
+								<DropdownMenu.Item
+									disabled={!accounts.canMove(account._id, -1)}
+									onSelect={() => void move(-1)}
+								>
+									Move up
+								</DropdownMenu.Item>
+								<DropdownMenu.Item
+									disabled={!accounts.canMove(account._id, 1)}
+									onSelect={() => void move(1)}
+								>
+									Move down
+								</DropdownMenu.Item>
+								<DropdownMenu.Item
+									onSelect={() => {
+										editStartingBalance(account);
+									}}
+								>
+									Starting balance
+								</DropdownMenu.Item>
+								{#if feeds.length > 0}
+									<DropdownMenu.Separator />
+								{/if}
+								{#each feeds as feed (feed.connectionAccountId)}
+									<DropdownMenu.Item onSelect={() => void stopSyncing(feed)}>
+										Stop syncing {labelOf({ name: feed.bankName, mask: feed.mask })}
+									</DropdownMenu.Item>
+								{/each}
+							</DropdownMenu.Content>
+						</DropdownMenu.Root>
 					</div>
-					{@render syncStatus()}
+					<span id="account-kind" class="sr-only">
+						{account.kind === 'creditCard' ? 'Credit card' : 'Cash'} Account
+					</span>
+					<div class="flex min-w-0 flex-wrap items-center gap-x-3">
+						{@render syncStatus()}
+						<p
+							data-testid="last-reconciled"
+							class={['text-xs text-muted-foreground', !account.lastReconciledOn && 'sr-only']}
+						>
+							{#if account.lastReconciledOn}
+								Reconciled <time datetime={account.lastReconciledOn}>
+									{formatDate(account.lastReconciledOn)}
+								</time>
+							{:else}
+								Not reconciled yet
+							{/if}
+						</p>
+					</div>
+					<div class="ml-auto hidden sm:block">
+						<Button variant="outline" onclick={() => reconcileDialog?.open()}>Reconcile</Button>
+					</div>
 				</header>
 			{/snippet}
 		</TransactionTable>
@@ -223,7 +216,7 @@
 	<div
 		class={noticeText === '' && moveError === ''
 			? 'sr-only'
-			: 'fixed inset-x-4 bottom-20 z-50 mx-auto flex max-w-md items-center gap-3 rounded-md border bg-popover py-2 pr-2 pl-4 text-sm shadow-lg lg:bottom-6'}
+			: 'fixed inset-x-4 bottom-clear z-50 mx-auto flex max-w-md items-center gap-3 rounded-md border bg-popover py-2 pr-2 pl-4 text-sm shadow-lg'}
 	>
 		<div class="min-w-0 flex-1">
 			<p role="status">{noticeText}</p>

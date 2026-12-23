@@ -6,6 +6,7 @@
 	import { setupConvexWithClerk } from '$lib/features/auth';
 	import { signInQuery } from '$lib/features/auth/domain/signIn';
 	import { AuthenticatedShell, ShellFrame, ShellNotice } from '$lib/features/shell';
+	import { TransactionComposer } from '$lib/features/transactions';
 	import { buttonVariants } from '$lib/components/ui/button';
 
 	import type { LayoutProps } from './$types';
@@ -14,10 +15,13 @@
 
 	setupConvexWithClerk();
 	const auth = useAuth();
+	let composer: { add: () => void; docked: () => boolean } | undefined = $state();
 </script>
 
 {#if auth.isAuthenticated}
-	<AuthenticatedShell {children} />
+	<AuthenticatedShell onadd={() => composer?.add()} showTabBar={composer?.docked() !== true}>
+		<TransactionComposer bind:this={composer}>{@render children()}</TransactionComposer>
+	</AuthenticatedShell>
 {:else if auth.isLoading}
 	<ShellFrame />
 {:else}

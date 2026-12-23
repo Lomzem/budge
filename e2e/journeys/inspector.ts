@@ -7,6 +7,7 @@ import {
 	centsIn,
 	choose,
 	clickTheSpotOf,
+	balanceOf,
 	openBudget,
 	tap,
 	touchscreen,
@@ -53,7 +54,7 @@ export const inspector = {
 				coffee: await assigned('Coffee')
 			};
 			const move = async () => {
-				await choose(region.getByRole('button', { name: /^(From|To)$/ }), /^Coffee \(/);
+				await choose(region.getByRole('button', { name: /^(From|To)$/ }), 'Coffee');
 				await expect(region.getByLabel('Amount')).toBeFocused();
 				await region.getByLabel('Amount').fill(typed(1_000));
 				await region.getByLabel('Amount').press('Enter');
@@ -100,7 +101,7 @@ export const inspector = {
 				async () => {
 					const send = region.getByRole('button', { name: 'Move', exact: true });
 					await region.getByRole('button', { name: 'Swap From and To' }).click();
-					await choose(region.getByRole('button', { name: 'To', exact: true }), /^Coffee \(/);
+					await choose(region.getByRole('button', { name: 'To', exact: true }), 'Coffee');
 					await region.getByLabel('Amount').fill(typed(1_000));
 					sync.pause();
 					await region.getByLabel('Amount').press('Enter');
@@ -174,7 +175,7 @@ export const inspector = {
 					await expect(from).toContainText('Pick a Category');
 					await expect(from).toBeFocused();
 					await expect(region.getByRole('alert')).toHaveCount(0);
-					await choose(from, /^Coffee \(/);
+					await choose(from, 'Coffee');
 					await region.getByLabel('Amount').fill('5.00');
 					await region.getByRole('button', { name: 'Clear', exact: true }).click();
 					await expect(region.getByLabel('Amount')).toHaveValue('');
@@ -199,7 +200,7 @@ export const inspector = {
 						await expect(amount).toBeFocused({ timeout: 100 });
 					}).toPass();
 					sync.pause();
-					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
+					await page.getByRole('button', { name: 'Next month', exact: true }).click();
 				}
 			);
 
@@ -213,6 +214,17 @@ export const inspector = {
 				await expect(table).toHaveAttribute('aria-busy', 'true');
 				sync.resume();
 				await expect(groceries).toBeFocused();
+			});
+
+			await step('coming back to this month shows it at once, even with no answer', async () => {
+				const previous = page.getByRole('button', { name: 'Previous month', exact: true });
+				await previous.click();
+				await expect(table).toHaveAttribute('aria-busy', 'false');
+				sync.pause();
+				await previous.click();
+				await expect(table).toHaveAttribute('aria-busy', 'false');
+				expect(await assigned('Coffee')).toBe(before.coffee);
+				sync.resume();
 			});
 
 			await step('Escape closes the phone inspector and returns to Groceries', async () => {
@@ -231,7 +243,7 @@ export const inspector = {
 					const amount = dialog.getByLabel('Amount');
 					await groceries.click();
 					await dialog.getByRole('button', { name: 'Move money' }).click();
-					await choose(from, /^Coffee \(/);
+					await choose(from, 'Coffee');
 					await amount.press('Enter');
 					await expect(dialog.getByRole('alert')).toHaveText('Invalid amount: above $0.00');
 					await amount.fill('5.00');
@@ -259,7 +271,7 @@ export const inspector = {
 					const toggle = dialog.getByRole('button', { name: 'Move money', exact: true });
 					await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 					await toggle.click();
-					await choose(dialog.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+					await choose(dialog.getByRole('button', { name: 'From', exact: true }), 'Coffee');
 					await amount.fill('5.00');
 					const actions = dialog.getByRole('button', { name: 'Groceries actions' });
 					await actions.click();
@@ -283,7 +295,7 @@ export const inspector = {
 					const next = dialog.getByRole('button', { name: 'Next Category: Dining Out' });
 					await groceries.click();
 					await dialog.getByRole('button', { name: 'Move money' }).click();
-					await choose(dialog.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+					await choose(dialog.getByRole('button', { name: 'From', exact: true }), 'Coffee');
 					await amount.fill('5.00');
 					await expect(next).toBeVisible();
 					const stopTouching = await useATouchScreen(page);
@@ -431,14 +443,19 @@ export const inspector = {
 					await expect(
 						listbox.getByRole('option', { name: /^Card payment reserve/ })
 					).toBeVisible();
-					const richest = (await optionLabels(listbox))
-						.map((label) => ({ label, available: cents(/\((.*)\)$/.exec(label)?.[1] ?? '') }))
+					const labels = await optionLabels(listbox);
+					const balances = await Promise.all(
+						(await listbox.getByRole('option').all()).map(balanceOf)
+					);
+					const richest = labels
+						.map((label, index) => ({ label, available: balances[index] ?? 0 }))
 						.sort((a, b) => b.available - a.available)[0];
 					if (richest === undefined || richest.available < shortfall) {
 						throw new Error('The fixture has no Category that can cover the shortfall.');
 					}
-					const donor = richest.label.replace(/(?: payment reserve)? \(.*\)$/, '');
+					const donor = richest.label.replace(/ payment reserve$/, '');
 					const donorBefore = await available(donor);
+					expect(richest.available).toBe(donorBefore);
 					await page.keyboard.press('Escape');
 					await expect(from).toBeFocused();
 					await inspector.getByRole('button', { name: 'Cover from another Category' }).click();

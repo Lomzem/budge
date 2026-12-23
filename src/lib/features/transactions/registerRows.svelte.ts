@@ -13,6 +13,10 @@ import type { RegisterFilters } from './registerFilters.svelte';
 
 export type Row = FunctionReturnType<typeof api.transactions.functions.list>['page'][number];
 
+export function payeeOf(row: Pick<Row, 'payeeName' | 'transfer'>) {
+	return row.payeeName ?? (row.transfer ? 'Transfer' : 'No Payee');
+}
+
 const PAGE_SIZE = 50;
 
 export interface LoadedRows {
@@ -81,6 +85,11 @@ export class RegisterRows {
 		this.#filters.scopeAccountId === undefined
 			? (this.#shell.unapprovedCount.data ?? 0)
 			: (this.#accountUnapproved.data ?? 0)
+	);
+	readonly countsReady = $derived.by(() =>
+		this.#filters.scopeAccountId === undefined
+			? !this.#shell.unapprovedCount.isLoading && !this.#shell.bankChangeCount.isLoading
+			: !this.#accountUnapproved.isLoading
 	);
 	readonly bankChangesCut = $derived.by(() => {
 		const count =

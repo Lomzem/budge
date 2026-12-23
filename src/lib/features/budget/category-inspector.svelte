@@ -144,7 +144,8 @@
 			group: group.label,
 			choices: group.categories.map((choice) => ({
 				value: choice.id,
-				label: `${choice.name}${choice.payment ? ' payment reserve' : ''} (${formatCents(choice.available)})`
+				label: `${choice.name}${choice.payment ? ' payment reserve' : ''}`,
+				cents: choice.available
 			}))
 		}))
 	]);

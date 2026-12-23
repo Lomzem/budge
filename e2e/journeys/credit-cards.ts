@@ -5,7 +5,7 @@ import { centsIn, openBudget, reloadOnceSaved, type Journey } from './journey';
 export const creditCards = {
 	debt: {
 		title:
-			'a card\'s Payment Category shows the card debt not yet covered, and "Assign $X" funds it',
+			'a card\'s Payment Category shows the card debt not yet covered, and "Assign $X" in its inspector funds it',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			const seededCardsStartingDebt = 61_248;
@@ -24,21 +24,18 @@ export const creditCards = {
 			);
 
 			await step(
-				'Assign $612.48 covers the debt from Ready to Assign, from the table or the inspector',
+				'the Card inspector lists what the payment waits on, and Assign $612.48 covers the debt from Ready to Assign',
 				async () => {
-					const fromTable = group.getByRole('button', {
-						name: 'Assign $612.48 to Card',
-						exact: true
-					});
-					await expect(fromTable).toBeVisible();
 					await nameButton.click();
 					const inspector = page.getByRole('complementary', { name: 'Card', exact: true });
+					await expect(
+						inspector.getByRole('button', { name: /^Waiting on Dining Out/ })
+					).toBeVisible();
 					const fromInspector = inspector.getByRole('button', { name: 'Assign $612.48' });
 					await fromInspector.focus();
 					await page.keyboard.press('Enter');
 					await expect(inspector.getByRole('status')).toHaveText('Ready to Assign → Card $612.48');
 					await expect(fromInspector).toHaveCount(0);
-					await expect(fromTable).toHaveCount(0);
 					await expect(page.getByText('Unfunded debt')).toHaveCount(0);
 					await expect(inspector).toBeFocused();
 					await expect.poll(readyToAssign).toBe(before - seededCardsStartingDebt);
@@ -55,9 +52,10 @@ export const creditCards = {
 					await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
 					const show = page.getByRole('button', { name: 'Show Dining Out' });
 					await expect(show).toBeVisible();
-					await expect(group.getByRole('button', { name: /Waiting on Dining Out/ })).toBeVisible();
+					const waiting = group.getByText(/^Waiting \$[\d,]+\.\d{2}$/);
+					await expect(waiting).toBeVisible();
 					await page.setViewportSize({ width: 320, height: 640 });
-					await expect(group.getByText(/^Waiting \$[\d,]+\.\d{2}$/)).toBeVisible();
+					await expect(waiting).toBeVisible();
 					await nameButton.click();
 					const dialog = page.getByRole('dialog', { name: 'Card', exact: true });
 					await dialog.getByRole('button', { name: /Waiting on Dining Out/ }).click();

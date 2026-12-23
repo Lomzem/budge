@@ -1,29 +1,29 @@
 import type { Id } from '$convex/_generated/dataModel';
 
-import type { Row } from './registerRows.svelte';
+import { firstVisible } from '$lib/shared/focusReturn';
 
-function shownOf(selector: string) {
-	return [...document.querySelectorAll<HTMLElement>(selector)].find((element) =>
-		element.checkVisibility()
-	);
-}
+import type { Row } from './registerRows.svelte';
 
 type ControlOf = (row: Row | undefined) => HTMLElement | undefined;
 
 const controlOf =
 	(attribute: string): ControlOf =>
 	(row) =>
-		row && shownOf(`[${attribute}="${row._id}"]`);
+		row && firstVisible([`[${attribute}="${row._id}"]`]);
 
 export const editButtonOf = controlOf('data-edit');
 export const categoryPickerOf = controlOf('data-category');
 export const approveButtonOf = controlOf('data-approve');
 const bankActionOf = controlOf('data-bank-action');
+const selectBoxOf = controlOf('data-select');
+
+export const addTrigger = () => firstVisible(['[data-add-transaction]']);
 
 export class RegisterFocus {
-	addButton: HTMLButtonElement | HTMLAnchorElement | null = $state(null);
 	approveAllButton: HTMLButtonElement | HTMLAnchorElement | null = $state(null);
 	undoButton: HTMLButtonElement | null = $state(null);
+	selectButton: HTMLButtonElement | null = $state(null);
+	doneButton: HTMLButtonElement | null = $state(null);
 	readonly #listed: () => readonly Row[];
 
 	constructor(listed: () => readonly Row[]) {
@@ -45,8 +45,12 @@ export class RegisterFocus {
 		);
 	}
 
-	start() {
-		(this.approveAllButton ?? this.addButton)?.focus();
+	selecting() {
+		(this.doneButton ?? this.selectButton)?.focus();
+	}
+
+	afterSelecting() {
+		if (document.activeElement === document.body) this.selectButton?.focus();
 	}
 
 	undo() {
@@ -55,12 +59,12 @@ export class RegisterFocus {
 
 	nextUnapproved(waiting: readonly Row[]) {
 		const next = this.#stillWaiting(waiting);
-		return categoryPickerOf(next) ?? editButtonOf(next) ?? this.approveAllButton ?? this.addButton;
+		return categoryPickerOf(next) ?? editButtonOf(next) ?? this.approveAllButton ?? addTrigger();
 	}
 
 	neighborOf(at: number, gone: Id<'transactions'> | null) {
 		const remaining = this.#listed().filter((row) => row._id !== gone);
-		return editButtonOf(remaining[at]) ?? editButtonOf(remaining[at - 1]) ?? this.addButton;
+		return editButtonOf(remaining[at]) ?? editButtonOf(remaining[at - 1]) ?? addTrigger();
 	}
 
 	afterPick(row: Row, at: number, waiting: readonly Row[], approves: boolean) {
@@ -74,7 +78,7 @@ export class RegisterFocus {
 		const target = [row, listed[at], listed[at - 1]]
 			.map((candidate) => categoryPickerOf(candidate) ?? editButtonOf(candidate))
 			.find((element) => element !== undefined);
-		(target ?? this.addButton)?.focus();
+		(target ?? addTrigger())?.focus();
 	}
 
 	afterApproval(
@@ -93,6 +97,10 @@ export class RegisterFocus {
 		target?.focus();
 	}
 
+	afterRefusal(row: Row) {
+		if (document.activeElement === document.body) approveButtonOf(row)?.focus();
+	}
+
 	afterApprovingAll(trigger: HTMLElement | null) {
 		const stayed =
 			document.activeElement === trigger ||
@@ -109,15 +117,15 @@ export class RegisterFocus {
 			const target = bankActionOf(candidate) ?? editButtonOf(candidate);
 			if (target !== undefined) return target;
 		}
-		return this.addButton ?? undefined;
+		return addTrigger();
 	}
 
 	afterUndo(ids: Iterable<Id<'transactions'>>, control: ControlOf) {
-		(this.#firstOf(ids, control) ?? this.approveAllButton ?? this.addButton)?.focus();
+		(this.#firstOf(ids, control) ?? this.approveAllButton ?? addTrigger())?.focus();
 	}
 
 	afterLoading(ids: Iterable<Id<'transactions'>>, button: EventTarget | null) {
 		if (document.activeElement === button || document.activeElement === document.body)
-			this.#firstOf(ids, editButtonOf)?.focus();
+			(this.#firstOf(ids, editButtonOf) ?? this.#firstOf(ids, selectBoxOf))?.focus();
 	}
 }

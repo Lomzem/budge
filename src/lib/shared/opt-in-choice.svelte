@@ -16,8 +16,11 @@
 </script>
 
 <div class="flex items-start gap-2 break-words">
-	<span class="mt-0.5 flex">
+	<span
+		class="-mx-2 -mt-1.5 -mb-2 flex pointer-coarse:-mx-2.5 pointer-coarse:-mt-2 pointer-coarse:-mb-2.5"
+	>
 		<Checkbox
+			look="roomy"
 			id="{id}-opt-in"
 			bind:checked
 			aria-describedby={current === undefined ? undefined : `${id}-current`}

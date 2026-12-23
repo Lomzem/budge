@@ -6,8 +6,9 @@
 		ref = $bindable(null),
 		class: className,
 		value = $bindable(''),
+		variant = 'default',
 		...restProps
-	}: RadioGroupPrimitive.RootProps = $props();
+	}: RadioGroupPrimitive.RootProps & { variant?: 'default' | 'segmented' } = $props();
 </script>
 
 <RadioGroupPrimitive.Root
@@ -15,7 +16,10 @@
 	bind:value
 	data-slot="radio-group"
 	class={cn(
-		'grid w-full gap-2 data-[orientation=horizontal]:flex data-[orientation=horizontal]:gap-6',
+		'grid w-full',
+		variant === 'segmented'
+			? 'grid-cols-2 gap-1 rounded-lg bg-muted p-1'
+			: 'gap-2 data-[orientation=horizontal]:flex data-[orientation=horizontal]:gap-6',
 		className
 	)}
 	{...restProps}

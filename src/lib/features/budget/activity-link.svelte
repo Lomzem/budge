@@ -6,10 +6,12 @@
 
 	let {
 		category,
-		month
+		month,
+		quiet = false
 	}: {
 		category: BudgetView['groups'][number]['categories'][number];
 		month: string;
+		quiet?: boolean;
 	} = $props();
 
 	const query = $derived(
@@ -22,7 +24,10 @@
 </script>
 
 <a
-	class="inline-flex min-w-11 items-center justify-end rounded-sm underline underline-offset-4 hover:text-primary active:bg-pressed pointer-coarse:min-h-11"
+	class={[
+		'inline-flex min-w-11 items-center justify-end rounded-sm underline-offset-4 hover:text-primary hover:underline active:bg-pressed pointer-coarse:min-h-11',
+		!quiet && 'underline'
+	]}
 	aria-label="Activity for {category.name}: {formatCents(category.activity)}"
 	href="{resolve('/transactions')}?{query}"
 >

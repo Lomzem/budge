@@ -9,7 +9,10 @@
 		checked = false,
 		children,
 		...restProps
-	}: CommandPrimitive.ItemProps & { checked?: boolean } = $props();
+	}: CommandPrimitive.ItemProps & {
+		checked?: boolean;
+		'aria-description'?: string | undefined;
+	} = $props();
 </script>
 
 <CommandPrimitive.Item

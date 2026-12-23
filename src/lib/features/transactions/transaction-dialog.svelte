@@ -1,9 +1,11 @@
 <script lang="ts">
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { tick, type Snippet } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -19,17 +21,13 @@
 	import OptInChoice from '$lib/shared/opt-in-choice.svelte';
 	import SelectField from '$lib/shared/select-field.svelte';
 	import SignedInput from '$lib/shared/signed-input.svelte';
+	import { viewportPadding } from '$lib/shared/viewportPadding';
 
 	import type { Row } from './registerRows.svelte';
 	import TransactionChanges from './transaction-changes.svelte';
 	import { deletionChanges, signedCents } from './transactionChanges';
-	import { NEW_SIDE } from './transactionDraft';
-	import type {
-		Confirmation,
-		DraftFields,
-		FocusTarget,
-		TransactionEditor
-	} from './transactionEditor.svelte';
+	import { NEW_SIDE, type Field } from './transactionDraft';
+	import type { Confirmation, DraftFields, TransactionEditor } from './transactionEditor.svelte';
 
 	let { editor, returnFocus }: { editor: TransactionEditor; returnFocus: FocusReturn } = $props();
 
@@ -44,6 +42,7 @@
 	const startingBalance = $derived(editor.startingBalance);
 	const invalidId = $derived(editor.invalidField && idOf(editor.invalidField));
 	let bankChange: HTMLElement | null = $state(null);
+	const phone = new MediaQuery('(max-width: 639px)', false);
 
 	const confirmFocus: FocusReturn = {
 		opener: (opened) => (editor.isOpen ? opened : (returnFocus.opener?.(null) ?? null)),
@@ -70,7 +69,7 @@
 		];
 	}
 
-	function idOf(field: FocusTarget) {
+	function idOf(field: Field) {
 		switch (field.kind) {
 			case 'lineCategory':
 				return `split-category-${String(field.key)}`;
@@ -93,7 +92,7 @@
 		document.getElementById(id)?.focus();
 	}
 
-	async function focusNext(next: Promise<FocusTarget | undefined>) {
+	async function focusNext(next: Promise<Field | undefined>) {
 		const field = await next;
 		if (field) await focusField(idOf(field));
 	}
@@ -101,6 +100,25 @@
 	function submit(event: Event) {
 		event.preventDefault();
 		void focusNext(editor.submit());
+	}
+
+	function toPayee(event: KeyboardEvent) {
+		const plainEnter =
+			event.key === 'Enter' && !event.isComposing && !event.ctrlKey && !event.metaKey;
+		if (!plainEnter || transaction !== undefined) return;
+		event.preventDefault();
+		const next = editor.selection.kind === 'transfer' ? 'category' : 'payee';
+		void focusField(`transaction-${next}`);
+	}
+
+	function focusOnOpen(event: Event) {
+		event.preventDefault();
+		if (bankChange !== null) {
+			bankChange.focus();
+			return;
+		}
+		const first = transaction === undefined ? 'amount' : fields.direction;
+		document.getElementById(`transaction-${locked ? 'unlock' : first}`)?.focus();
 	}
 
 	const linePickers: Record<number, { openPicker: () => void } | undefined> = {};
@@ -283,347 +301,393 @@
 	</fieldset>
 {/snippet}
 
-{#snippet transactionForm()}
-	<form class="flex flex-col gap-3 sm:gap-4" novalidate onsubmit={submit}>
-		<fieldset class="contents" disabled={saving}>
-			{#if editor.bankChange}
-				{@const { row: yours, flagged } = editor.bankChange}
-				<section
-					bind:this={bankChange}
-					tabindex="-1"
-					aria-label="Bank change"
-					class="flex flex-col gap-3 rounded-lg bg-warning-tint p-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-				>
-					{#each flagged as bankRow (bankRow._id)}
-						<div class="flex flex-col gap-2">
-							<Facts facts={bankFacts(yours, bankRow)} />
-							<div class="flex flex-wrap gap-2">
-								<Button
-									type="button"
-									size="sm"
-									disabled={saving}
-									onclick={() => {
-										if (bankRow.state === 'changed')
-											void focusNext(editor.resolveBankRow(bankRow._id, 'bank'));
-										else editor.ask({ kind: 'removeWithBank', importId: bankRow._id });
-									}}
-								>
-									{bankRow.state === 'changed' ? 'Use bank version' : 'Delete it'}
-								</Button>
-								<Button
-									type="button"
-									size="sm"
-									variant="outline"
-									disabled={saving}
-									onclick={() => focusNext(editor.resolveBankRow(bankRow._id, 'mine'))}
-								>
-									Keep mine
-								</Button>
-							</div>
-						</div>
-					{/each}
-				</section>
-			{/if}
-			{#if locked}
-				<div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-					<p class="text-muted-foreground">Reconciled</p>
-					<Button
-						type="button"
-						size="sm"
-						variant="outline"
-						disabled={saving}
-						onclick={() => {
-							editor.ask({ kind: 'unlock' });
-						}}
-					>
-						Unlock
-					</Button>
-				</div>
-			{:else if editor.unlocked}
-				<p
-					role="status"
-					class="flex min-h-8 items-center text-sm text-muted-foreground pointer-coarse:min-h-11"
-				>
-					Unlocked
-				</p>
-			{/if}
-			{#if editor.accountShownAsContext}
-				<div class="flex items-center justify-between gap-2 text-sm">
-					<p class="min-w-0 truncate">
-						<span class="text-muted-foreground">Account</span>
-						<span class="font-medium">
-							{editor.accountName}
-						</span>
-					</p>
-					<div class="-mr-2">
+{#snippet bankConflict()}
+	{#if editor.bankChange}
+		{@const { row: yours, flagged } = editor.bankChange}
+		<section
+			bind:this={bankChange}
+			tabindex="-1"
+			aria-label="Bank change"
+			class="flex flex-col gap-3 rounded-lg bg-warning-tint p-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+		>
+			{#each flagged as bankRow (bankRow._id)}
+				<div class="flex flex-col gap-2">
+					<Facts facts={bankFacts(yours, bankRow)} />
+					<div class="flex flex-wrap gap-2">
 						<Button
 							type="button"
-							variant="ghost"
 							size="sm"
+							disabled={saving}
 							onclick={() => {
-								editor.changeAccount();
-								return focusField('transaction-account');
+								if (bankRow.state === 'changed')
+									void focusNext(editor.resolveBankRow(bankRow._id, 'bank'));
+								else editor.ask({ kind: 'removeWithBank', importId: bankRow._id });
 							}}
 						>
-							Change<span class="sr-only"> Account</span>
+							{bankRow.state === 'changed' ? 'Use bank version' : 'Delete it'}
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							disabled={saving}
+							onclick={() => focusNext(editor.resolveBankRow(bankRow._id, 'mine'))}
+						>
+							Keep mine
 						</Button>
 					</div>
 				</div>
-			{:else}
-				<div class="flex flex-col gap-2">
-					<Label for="transaction-account">Account</Label>
-					<SelectField
-						id="transaction-account"
-						required
-						bind:value={
-							() => fields.accountId,
-							(accountId: string) => {
-								editor.edit({ accountId });
-							}
-						}
-						disabled={locked || startingBalance}
-						{...marked('transaction-account')}
-						placeholder="Pick an Account"
-						choices={editor.accountChoices}
-					/>
-				</div>
-			{/if}
-			<div class="flex flex-col gap-2">
-				<Label for="transaction-date">Date</Label>
-				<Input
-					id="transaction-date"
-					type="date"
-					bind:value={
-						() => fields.date,
-						(date: string) => {
-							editor.edit({ date });
-						}
+			{/each}
+		</section>
+	{/if}
+{/snippet}
+
+{#snippet lockStatus()}
+	{#if locked}
+		<div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+			<p class="text-muted-foreground">Reconciled</p>
+			<Button
+				id="transaction-unlock"
+				type="button"
+				size="sm"
+				variant="outline"
+				disabled={saving}
+				onclick={() => {
+					editor.ask({ kind: 'unlock' });
+				}}
+			>
+				Unlock
+			</Button>
+		</div>
+	{:else if editor.unlocked}
+		<p
+			role="status"
+			class="flex min-h-8 items-center text-sm text-muted-foreground pointer-coarse:min-h-11"
+		>
+			Unlocked
+		</p>
+	{/if}
+{/snippet}
+
+{#snippet amountRow()}
+	<div class="flex flex-wrap gap-3">
+		<div class="min-w-40 flex-1">
+			<RadioGroup.Root
+				variant="segmented"
+				aria-label="Direction"
+				bind:value={
+					() => fields.direction,
+					(direction: DraftFields['direction']) => {
+						editor.edit({ direction });
 					}
-					{...marked('transaction-date')}
-					disabled={locked}
-					required
-				/>
-			</div>
-			{#if editor.selection.kind !== 'transfer'}
-				<PayeeEditor
-					bind:value={
-						() => fields.payee,
-						(payee: string) => {
-							editor.edit({ payee });
-						}
+				}
+				disabled={locked}
+			>
+				<RadioGroup.Segment value="outflow" id="transaction-outflow">Outflow</RadioGroup.Segment>
+				<RadioGroup.Segment value="inflow" id="transaction-inflow">Inflow</RadioGroup.Segment>
+			</RadioGroup.Root>
+		</div>
+		<div class="min-w-40 flex-1">
+			<span class="sr-only"><Label for="transaction-amount">Amount</Label></span>
+			<Input
+				id="transaction-amount"
+				variant="hero"
+				bind:value={
+					() => fields.amount,
+					(amount: string) => {
+						editor.edit({ amount });
 					}
-					choices={payees.data ?? []}
-					saved={transaction?.payeeId && transaction.payeeName
-						? { _id: transaction.payeeId, name: transaction.payeeName }
-						: undefined}
-					disabled={startingBalance}
-					{saving}
-					onrename={(payeeId, name) => {
-						editor.payeeRenamed(payeeId, name);
-					}}
-				/>
+				}
+				{...marked('transaction-amount')}
+				inputmode="decimal"
+				placeholder="0.00"
+				autocomplete="off"
+				disabled={locked}
+				required
+				onkeydown={toPayee}
+			/>
+		</div>
+	</div>
+{/snippet}
+
+{#snippet payeeField()}
+	{#if editor.selection.kind !== 'transfer'}
+		<PayeeEditor
+			bind:value={
+				() => fields.payee,
+				(payee: string) => {
+					editor.edit({ payee });
+				}
+			}
+			choices={payees.data ?? []}
+			saved={transaction?.payeeId && transaction.payeeName
+				? { _id: transaction.payeeId, name: transaction.payeeName }
+				: undefined}
+			disabled={startingBalance}
+			{saving}
+			onadvance={() => void focusField('transaction-category')}
+			onrename={(payeeId, name) => {
+				editor.payeeRenamed(payeeId, name);
+			}}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet categoryField()}
+	<div class="flex flex-col gap-2">
+		<Label for="transaction-category">
+			{startingBalance ? 'Category' : 'Category or Transfer'}
+		</Label>
+		<div class="flex items-center gap-2">
+			<CategoryPicker
+				id="transaction-category"
+				searchLabel={startingBalance ? 'Search Categories' : 'Search Categories and Transfers'}
+				bind:value={
+					() => editor.option,
+					(option: string) => {
+						editor.choose(option);
+					}
+				}
+				{...marked('transaction-category')}
+				placeholder={editor.selection.kind === 'recalling' ? 'Loading…' : 'Pick a Category'}
+				choices={editor.choices}
+			/>
+			{#if !startingBalance && editor.selection.kind !== 'split'}
+				<Button type="button" variant="outline" onclick={startSplit}>Split</Button>
 			{/if}
-			<div class="flex items-start gap-6">
-				<fieldset>
-					<legend class="mb-2 text-sm font-medium">Direction</legend>
-					<RadioGroup.Root
-						bind:value={
-							() => fields.direction,
-							(direction: DraftFields['direction']) => {
-								editor.edit({ direction });
-							}
-						}
-						disabled={locked}
-					>
-						<div class="flex items-center gap-2">
-							<RadioGroup.Item value="outflow" id="transaction-outflow" />
-							<Label for="transaction-outflow">Outflow</Label>
-						</div>
-						<div class="flex items-center gap-2">
-							<RadioGroup.Item value="inflow" id="transaction-inflow" />
-							<Label for="transaction-inflow">Inflow</Label>
-						</div>
-					</RadioGroup.Root>
-				</fieldset>
-				<div class="flex min-w-0 flex-1 flex-col gap-2">
-					<Label for="transaction-amount">Amount</Label>
-					<Input
-						id="transaction-amount"
-						bind:value={
-							() => fields.amount,
-							(amount: string) => {
-								editor.edit({ amount });
-							}
-						}
-						{...marked('transaction-amount')}
-						inputmode="decimal"
-						placeholder="0.00"
-						autocomplete="off"
-						disabled={locked}
-						required
-					/>
-				</div>
-			</div>
-			<div class="flex flex-col gap-2">
-				<Label for="transaction-category">
-					{startingBalance ? 'Category' : 'Category or Transfer'}
-				</Label>
+		</div>
+		{#if editor.selection.kind === 'recallFailed'}
+			<p class="text-sm text-destructive" role="alert">{editor.selection.message}</p>
+		{/if}
+		{#if editor.remembering}
+			{@render remembering(editor.remembering)}
+		{/if}
+		{#if editor.selection.kind === 'split'}
+			{@render splitLines()}
+		{/if}
+		{#if editor.transferSummary}
+			{@const summary = editor.transferSummary}
+			<Facts
+				label="Other side"
+				facts={[
+					{
+						label: `${summary.accountName ?? 'Account'}, ${formatDate(summary.date)}`,
+						value: signedCents(summary.amount)
+					},
+					...(summary.balanceChange === summary.amount
+						? []
+						: [
+								{
+									label: `${summary.accountName ?? 'Account'} balance`,
+									value: signedCents(summary.balanceChange)
+								}
+							]),
+					...(summary.replacesImport ? [{ label: 'Import date and memo', value: 'Replaced' }] : [])
+				]}
+			/>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet accountField()}
+	{#if editor.accountShownAsContext}
+		<div class="flex items-end justify-between gap-2">
+			<p class="flex min-w-0 flex-col gap-2">
+				<span class="text-muted-foreground">Account</span>
+				<span class="flex min-h-9 items-center font-medium pointer-coarse:min-h-11">
+					<span class="truncate">{editor.accountName}</span>
+				</span>
+			</p>
+			<Button
+				type="button"
+				variant="ghost"
+				onclick={() => {
+					editor.changeAccount();
+					return focusField('transaction-account');
+				}}
+			>
+				Change<span class="sr-only"> Account</span>
+			</Button>
+		</div>
+	{:else}
+		<div class="flex flex-col gap-2">
+			<Label for="transaction-account">Account</Label>
+			<SelectField
+				id="transaction-account"
+				required
+				bind:value={
+					() => fields.accountId,
+					(accountId: string) => {
+						editor.edit({ accountId });
+					}
+				}
+				disabled={locked || startingBalance}
+				{...marked('transaction-account')}
+				placeholder="Pick an Account"
+				choices={editor.accountChoices}
+			/>
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet dateField()}
+	<div class="flex flex-col gap-2">
+		<Label for="transaction-date">Date</Label>
+		<Input
+			id="transaction-date"
+			type="date"
+			bind:value={
+				() => fields.date,
+				(date: string) => {
+					editor.edit({ date });
+				}
+			}
+			{...marked('transaction-date')}
+			disabled={locked}
+			required
+		/>
+	</div>
+{/snippet}
+
+{#snippet transferMatch()}
+	{#if transfer.kind === 'failed'}
+		<div class="flex items-center justify-between gap-2">
+			<p role="alert" class="text-sm text-destructive">
+				{editor.transferError}
+			</p>
+			<Button type="button" variant="outline" onclick={() => editor.retryTransfer()}>Retry</Button>
+		</div>
+	{:else if transfer.kind === 'loading'}
+		<p role="status" class="text-sm text-muted-foreground">Matching…</p>
+	{:else if transfer.kind === 'loaded'}
+		<fieldset>
+			<legend class="mb-2 text-sm font-medium">
+				{transfer.link === '' ? 'Other side: Required' : 'Other side'}
+			</legend>
+			<RadioGroup.Root
+				value={transfer.link}
+				onValueChange={(link: string) => {
+					editor.chooseLink(link);
+				}}
+			>
+				{#each transfer.candidates as candidate (candidate._id)}
+					<div class="flex items-center gap-2">
+						<RadioGroup.Item value={candidate._id} id={`transfer-link-${candidate._id}`} />
+						<Label for={`transfer-link-${candidate._id}`}>
+							<span class="min-w-0 break-words">
+								Link the import {candidate.payeeName ?? ''} on {formatDate(candidate.date)},
+								{formatCents(candidate.amount)}
+								{#if candidate.memo}<span class="block text-muted-foreground">
+										{candidate.memo}
+									</span>{/if}
+							</span>
+						</Label>
+					</div>
+				{/each}
 				<div class="flex items-center gap-2">
-					<CategoryPicker
-						id="transaction-category"
-						searchLabel={startingBalance ? 'Search Categories' : 'Search Categories and Transfers'}
-						bind:value={
-							() => editor.option,
-							(option: string) => {
-								editor.choose(option);
-							}
-						}
-						{...marked('transaction-category')}
-						placeholder={editor.selection.kind === 'recalling' ? 'Loading…' : 'Pick a Category'}
-						choices={editor.choices}
-					/>
-					{#if !startingBalance && editor.selection.kind !== 'split'}
-						<Button type="button" variant="outline" onclick={startSplit}>Split</Button>
-					{/if}
+					<RadioGroup.Item value={NEW_SIDE} id="transfer-link-new" />
+					<Label for="transfer-link-new">
+						{transaction?.transfer
+							? `Move the existing side from ${transaction.transfer.accountName}`
+							: 'Create a new uncleared side'}
+					</Label>
 				</div>
-				{#if editor.selection.kind === 'recallFailed'}
-					<p class="text-sm text-destructive" role="alert">{editor.selection.message}</p>
-				{/if}
-				{#if editor.remembering}
-					{@render remembering(editor.remembering)}
-				{/if}
-				{#if editor.selection.kind === 'split'}
-					{@render splitLines()}
-				{/if}
-				{#if editor.transferSummary}
-					{@const summary = editor.transferSummary}
-					<Facts
-						label="Other side"
-						facts={[
-							{
-								label: `${summary.accountName ?? 'Account'}, ${formatDate(summary.date)}`,
-								value: signedCents(summary.amount)
-							},
-							...(summary.balanceChange === summary.amount
-								? []
-								: [
-										{
-											label: `${summary.accountName ?? 'Account'} balance`,
-											value: signedCents(summary.balanceChange)
-										}
-									]),
-							...(summary.replacesImport
-								? [{ label: 'Import date and memo', value: 'Replaced' }]
-								: [])
-						]}
-					/>
-				{/if}
-			</div>
-			{#if transfer.kind === 'failed'}
-				<div class="flex items-center justify-between gap-2">
-					<p role="alert" class="text-sm text-destructive">
-						{editor.transferError}
-					</p>
-					<Button type="button" variant="outline" onclick={() => editor.retryTransfer()}>
-						Retry
-					</Button>
-				</div>
-			{:else if transfer.kind === 'loading'}
-				<p role="status" class="text-sm text-muted-foreground">Matching…</p>
-			{:else if transfer.kind === 'loaded'}
-				<fieldset>
-					<legend class="mb-2 text-sm font-medium">
-						{transfer.link === '' ? 'Other side: Required' : 'Other side'}
-					</legend>
-					<RadioGroup.Root
-						value={transfer.link}
-						onValueChange={(link: string) => {
-							editor.chooseLink(link);
-						}}
-					>
-						{#each transfer.candidates as candidate (candidate._id)}
-							<div class="flex items-center gap-2">
-								<RadioGroup.Item value={candidate._id} id={`transfer-link-${candidate._id}`} />
-								<Label for={`transfer-link-${candidate._id}`}>
-									<span class="min-w-0 break-words">
-										Link the import {candidate.payeeName ?? ''} on {formatDate(candidate.date)},
-										{formatCents(candidate.amount)}
-										{#if candidate.memo}<span class="block text-muted-foreground">
-												{candidate.memo}
-											</span>{/if}
-									</span>
-								</Label>
-							</div>
-						{/each}
-						<div class="flex items-center gap-2">
-							<RadioGroup.Item value={NEW_SIDE} id="transfer-link-new" />
-							<Label for="transfer-link-new">
-								{transaction?.transfer
-									? `Move the existing side from ${transaction.transfer.accountName}`
-									: 'Create a new uncleared side'}
-							</Label>
-						</div>
-					</RadioGroup.Root>
-				</fieldset>
-			{/if}
-			{#if editor.memoShown()}
-				<div class="flex flex-col gap-2">
-					<Label for="transaction-memo">Memo</Label>
-					<Input
-						id="transaction-memo"
-						bind:value={
-							() => fields.memo,
-							(memo: string) => {
-								editor.edit({ memo });
-							}
-						}
-						autocomplete="off"
-					/>
-				</div>
-			{:else}
-				<div class="-ml-2">
-					<Button
-						type="button"
-						variant="ghost"
-						size="sm"
-						onclick={() => {
-							editor.showMemo();
-							return focusField('transaction-memo');
-						}}
-					>
-						<PlusIcon aria-hidden="true" />
-						Add memo
-					</Button>
-				</div>
-			{/if}
-			{#if transaction && transaction.bankRows.length > 0}
-				<fieldset class="flex min-w-0 flex-col gap-2">
-					<legend class="mb-2 text-sm font-medium">Bank Text</legend>
-					<ul class="flex flex-col gap-2">
-						{#each transaction.bankRows as bankRow (bankRow._id)}
-							<li class="flex flex-wrap items-center justify-between gap-2 text-sm">
-								<span class="min-w-0 break-words text-muted-foreground">{bankRow.bankText}</span>
-								{#if bankRow.matched && bankRow.state !== 'removed'}
-									<Button
-										type="button"
-										size="sm"
-										variant="outline"
-										disabled={saving || locked}
-										onclick={() => focusNext(editor.unmatch(bankRow._id))}
-									>
-										{locked ? 'Unlock to Unmatch' : 'Unmatch'}
-									</Button>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-					{#if transaction.moreBankRows}
-						<p class="text-sm text-muted-foreground">More Bank Rows not shown</p>
-					{/if}
-				</fieldset>
+			</RadioGroup.Root>
+		</fieldset>
+	{/if}
+{/snippet}
+
+{#snippet details()}
+	{#if editor.memoShown()}
+		<div class="flex flex-col gap-2">
+			<Label for="transaction-memo">Memo</Label>
+			<Input
+				id="transaction-memo"
+				bind:value={
+					() => fields.memo,
+					(memo: string) => {
+						editor.edit({ memo });
+					}
+				}
+				autocomplete="off"
+			/>
+		</div>
+	{:else}
+		<div class="-ml-2">
+			<Button
+				type="button"
+				variant="ghost"
+				size="sm"
+				onclick={() => {
+					editor.showMemo();
+					return focusField('transaction-memo');
+				}}
+			>
+				<PlusIcon aria-hidden="true" />
+				Add memo
+			</Button>
+		</div>
+	{/if}
+	{#if phone.current && editor.clearable}
+		<div class="flex min-h-11 items-center gap-3">
+			<Checkbox
+				id="transaction-cleared"
+				bind:checked={
+					() => editor.clearable?.cleared === true,
+					(checked: boolean) => {
+						editor.setCleared(checked);
+					}
+				}
+			/>
+			<Label for="transaction-cleared">Cleared</Label>
+		</div>
+	{/if}
+	{#if transaction && transaction.bankRows.length > 0}
+		<fieldset class="flex min-w-0 flex-col gap-2">
+			<legend class="mb-2 text-sm font-medium">Bank Text</legend>
+			<ul class="flex flex-col gap-2">
+				{#each transaction.bankRows as bankRow (bankRow._id)}
+					<li class="flex flex-wrap items-center justify-between gap-2 text-sm">
+						<span class="min-w-0 break-words text-muted-foreground">{bankRow.bankText}</span>
+						{#if bankRow.matched && bankRow.state !== 'removed'}
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								disabled={saving || locked}
+								onclick={() => focusNext(editor.unmatch(bankRow._id))}
+							>
+								{locked ? 'Unlock to Unmatch' : 'Unmatch'}
+							</Button>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			{#if transaction.moreBankRows}
+				<p class="text-sm text-muted-foreground">More Bank Rows not shown</p>
 			{/if}
 		</fieldset>
-		<Dialog.Footer error={editor.error} errorId="transaction-error">
+	{/if}
+{/snippet}
+
+{#snippet transactionForm()}
+	<form class="flex min-h-0 flex-1 flex-col" novalidate onsubmit={submit}>
+		<Dialog.Body>
+			<fieldset class="contents" disabled={saving}>
+				{@render bankConflict()}
+				{@render lockStatus()}
+				{@render amountRow()}
+				{@render payeeField()}
+				{@render categoryField()}
+				<div class="flex flex-wrap items-end gap-3">
+					<div class="min-w-40 flex-1">{@render accountField()}</div>
+					<div class="min-w-32 flex-1">{@render dateField()}</div>
+				</div>
+				{@render transferMatch()}
+				{@render details()}
+			</fieldset>
+		</Dialog.Body>
+		<Dialog.Footer layout="sheet" error={editor.error} errorId="transaction-error">
 			{#if transaction}
 				<div class={['grid', locked && 'invisible']}>
 					<Button
@@ -661,6 +725,10 @@
 	</form>
 {/snippet}
 
+{#snippet bar()}
+	<Dialog.Title>{transaction ? 'Edit Transaction' : 'Add Transaction'}</Dialog.Title>
+{/snippet}
+
 <Dialog.Root
 	bind:open={
 		() => editor.isOpen,
@@ -670,6 +738,9 @@
 	}
 >
 	<Dialog.Content
+		side={phone.current ? 'bottom' : 'top'}
+		layout="sheet"
+		{bar}
 		onkeydown={(event: KeyboardEvent) => {
 			if (
 				editor.selection.kind !== 'split' ||
@@ -680,21 +751,10 @@
 				return;
 			submit(event);
 		}}
-		onOpenAutoFocus={(event: Event) => {
-			if (bankChange !== null) {
-				event.preventDefault();
-				bankChange.focus();
-				return;
-			}
-			if (!editor.startsAtPayee) return;
-			event.preventDefault();
-			document.getElementById('transaction-payee')?.focus();
-		}}
+		onOpenAutoFocus={focusOnOpen}
 		{returnFocus}
+		{@attach viewportPadding}
 	>
-		<Dialog.Header>
-			<Dialog.Title>{transaction ? 'Edit Transaction' : 'Add Transaction'}</Dialog.Title>
-		</Dialog.Header>
 		{@render transactionForm()}
 	</Dialog.Content>
 </Dialog.Root>

@@ -15,6 +15,11 @@ export async function optionLabels(listbox: Locator) {
 	return texts.map((text) => text.split('\n')[0]?.trim() ?? '');
 }
 
+export async function balanceOf(option: Locator) {
+	const spoken = await option.getAttribute('aria-description');
+	return cents((spoken ?? '').replace(/^Available /, ''));
+}
+
 export async function choicesOf(field: Locator) {
 	await field.click();
 	const listbox = field.page().getByRole('listbox');
@@ -58,9 +63,36 @@ export async function openAccount(page: Page, name: string) {
 	await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
 
+async function openRegisterMenu(page: Page) {
+	await page
+		.getByRole('main')
+		.getByRole('button', { name: / actions$/ })
+		.click();
+}
+
+export async function openImport(page: Page) {
+	await openRegisterMenu(page);
+	await page.getByRole('menuitem', { name: 'Import file', exact: true }).click();
+}
+
+export async function groupByPayee(page: Page, grouped: boolean) {
+	await openRegisterMenu(page);
+	const grouping = page.getByRole('menuitemcheckbox', {
+		name: 'Group by Payee'
+	});
+	await expect(grouping).toBeChecked({ checked: !grouped });
+	await grouping.click();
+	await expect(grouping).toBeHidden();
+}
+
 export async function bringBack(connection: Locator, label: string) {
-	const ignored = connection.getByRole('region', { name: 'Ignored bank Accounts' });
-	const restore = ignored.getByRole('button', { name: `Bring back ${label}`, exact: true });
+	const ignored = connection.getByRole('region', {
+		name: 'Ignored bank Accounts'
+	});
+	const restore = ignored.getByRole('button', {
+		name: `Bring back ${label}`,
+		exact: true
+	});
 	await expect(ignored).toBeVisible();
 	await expect(restore).toBeHidden();
 	await ignored.getByText('Ignored bank Accounts').click();
@@ -70,7 +102,11 @@ export async function bringBack(connection: Locator, label: string) {
 export async function chooseBankFile(page: Page, name: string, csv: string) {
 	const field = page.getByRole('dialog', { name: 'Import a bank file' }).getByLabel('File');
 	await expect(field).toBeEnabled();
-	await field.setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });
+	await field.setInputFiles({
+		name,
+		mimeType: 'text/csv',
+		buffer: Buffer.from(csv)
+	});
 }
 
 const signedInStartup = 20_000;
@@ -100,6 +136,18 @@ export async function expectClearOf(subject: Locator, ...others: Locator[]) {
 			false
 		);
 	}
+}
+
+export async function expectOnTop(target: Locator) {
+	await expect(target).toBeInViewport({ ratio: 1 });
+	const coveredAt = () =>
+		target.evaluate((element) => {
+			const { left, top, width, height } = element.getBoundingClientRect();
+			return [top + 2, top + height / 2, top + height - 2].filter(
+				(y) => !element.contains(document.elementFromPoint(left + width / 2, y))
+			);
+		});
+	await expect.poll(coveredAt, `${String(target)} has covered touch points`).toEqual([]);
 }
 
 export async function expectNothingPastTheRightEdge(page: Page) {
@@ -165,10 +213,15 @@ export async function expectEveryAmountShownInFull(table: Locator) {
 
 export async function useATouchScreen(page: Page) {
 	const emulation = await page.context().newCDPSession(page);
-	await emulation.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+	await emulation.send('Emulation.setTouchEmulationEnabled', {
+		enabled: true,
+		maxTouchPoints: 1
+	});
 	await expect.poll(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
 	return async () => {
-		await emulation.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		await emulation.send('Emulation.setTouchEmulationEnabled', {
+			enabled: false
+		});
 		await emulation.detach();
 	};
 }
@@ -183,7 +236,10 @@ export async function touchscreen(page: Page) {
 	const cdp = await page.context().newCDPSession(page);
 	return {
 		async touch(type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', fingers: Finger[]) {
-			await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: fingers });
+			await cdp.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: fingers
+			});
 		},
 		async detach() {
 			await cdp.detach();

@@ -11,19 +11,25 @@
 		error,
 		errorId,
 		showCloseButton = false,
+		layout = 'default',
 		...restProps
 	}: WithElementRef<HTMLAttributes<HTMLDivElement>> & {
 		error?: string;
 		errorId?: string;
 		showCloseButton?: boolean;
+		layout?: 'default' | 'sheet';
 	} = $props();
 </script>
 
 <div
 	bind:this={ref}
 	data-slot="dialog-footer"
+	data-pinned={layout === 'sheet' ? '' : undefined}
 	class={cn(
-		'sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-col gap-2 rounded-b-xl border-t bg-muted px-5 py-4 sm:-mx-6 sm:-mb-6 sm:flex-row sm:items-center sm:gap-4 sm:px-6',
+		'flex flex-col gap-2 border-t bg-muted sm:flex-row sm:items-center sm:gap-4',
+		layout === 'sheet'
+			? 'shrink-0 px-4 py-3'
+			: 'sticky bottom-0 z-10 -mx-5 -mb-5 rounded-b-xl px-5 py-4 sm:-mx-6 sm:-mb-6 sm:px-6',
 		className
 	)}
 	{...restProps}

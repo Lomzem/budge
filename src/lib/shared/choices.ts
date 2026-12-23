@@ -1,24 +1,36 @@
 export interface Choice {
-	value: string;
-	label: string;
-	disabled?: boolean;
+	readonly value: string;
+	readonly label: string;
+	readonly disabled?: boolean | undefined;
+	readonly cents?: number | undefined;
 }
 export interface ChoiceGroup {
-	group: string;
-	choices: readonly Choice[];
+	readonly group: string;
+	readonly choices: readonly Choice[];
 }
 export type Choices = readonly (Choice | ChoiceGroup)[];
 
 export function matchingChoices(choices: Choices, search: string): Choices {
 	const terms = search.toLowerCase().split(/\s+/).filter(Boolean);
 	if (terms.length === 0) return choices;
-	const matches = (choice: Choice) =>
-		!choice.disabled && terms.every((term) => choice.label.toLowerCase().includes(term));
-	return choices.flatMap((entry): (Choice | ChoiceGroup)[] => {
-		if (!('group' in entry)) return matches(entry) ? [entry] : [];
-		const kept = entry.choices.filter(matches);
-		return kept.length === 0 ? [] : [{ group: entry.group, choices: kept }];
+	const found = (text: string) => terms.every((term) => text.toLowerCase().includes(term));
+	const named = (choice: Choice) => found(choice.label);
+	const hasNamed = (entry: Choice | ChoiceGroup) =>
+		'group' in entry ? entry.choices.some(named) : named(entry);
+	const kept = choices.flatMap((entry): (Choice | ChoiceGroup)[] => {
+		if (!('group' in entry)) return !entry.disabled && named(entry) ? [entry] : [];
+		const inGroup = entry.choices.filter(
+			(choice) => !choice.disabled && found(`${choice.label} ${entry.group}`)
+		);
+		return inGroup.length === 0
+			? []
+			: [{ group: entry.group, choices: namedFirst(inGroup, named) }];
 	});
+	return namedFirst(kept, hasNamed);
+}
+
+function namedFirst<T>(entries: readonly T[], named: (entry: T) => boolean): T[] {
+	return [...entries.filter(named), ...entries.filter((entry) => !named(entry))];
 }
 
 export function separated(choices: Choices, index: number): boolean {

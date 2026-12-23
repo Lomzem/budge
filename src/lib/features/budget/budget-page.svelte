@@ -132,7 +132,7 @@
 	);
 
 	const wide = new MediaQuery('(min-width: 1280px)');
-	const compactToolbar = new MediaQuery('(max-width: 639px)', false);
+	const phone = new MediaQuery('(max-width: 639px)', false);
 	const navigatingMonth = $derived(
 		budget.stale || view === undefined || view.month !== budget.month
 	);
@@ -518,18 +518,14 @@
 							<span class="max-sm:sr-only">This month</span>
 						</Button>
 					</div>
-					<div class="sm:hidden">{@render editCategoriesMenu()}</div>
+					<div class="sm:hidden">{@render addMenu()}</div>
 				</div>
 			</div>
 			{#if readyToAssign}
-				<div class="flex w-full flex-col sm:w-auto sm:items-end">
-					<div
-						class="flex w-full items-baseline justify-between gap-2 sm:w-auto sm:flex-col sm:items-end sm:gap-0"
-					>
-						<div class="text-xs font-medium text-muted-foreground sm:text-sm">
-							<p>Ready to Assign</p>
-							{#if budget.hasRefusedAssignmentEdits}<p class="text-xs">Last saved totals</p>{/if}
-						</div>
+				<div
+					class="flex w-full flex-wrap items-center justify-between gap-x-2 sm:w-auto sm:justify-end"
+				>
+					<div class="flex flex-col sm:items-end">
 						<RtaPopover
 							{view}
 							disabled={navigatingMonth}
@@ -537,27 +533,13 @@
 								fixRta.current = true;
 							}}
 						/>
+						{#if budget.hasRefusedAssignmentEdits}
+							<p class="text-xs font-medium text-muted-foreground">Last saved totals</p>
+						{/if}
 					</div>
-					{#if compactToolbar.current && view.groups.length > 0}
-						<div class="flex flex-wrap items-center gap-1 pointer-coarse:pb-2.5">
-							<AutoAssignMenu
-								{view}
-								selectedIds={checkedList}
-								disabled={navigatingMonth}
-								size="xs"
-							/>
-							<Button
-								variant={selectionMode ? 'secondary' : 'ghost'}
-								size="xs"
-								aria-pressed={selectionMode}
-								disabled={navigatingMonth}
-								onclick={toggleSelectionMode}
-							>
-								{selectionMode ? 'Done' : 'Select'}
-							</Button>
-							{@render clearSelection()}
-							{@render compactUndo()}
-							{@render compactRedo()}
+					{#if phone.current}
+						<div class="-mx-2 flex flex-wrap items-center xs:gap-1 pointer-coarse:*:min-h-11">
+							{@render tools(view)}
 						</div>
 					{/if}
 				</div>
@@ -616,78 +598,10 @@
 		{/if}
 
 		<section aria-label="Categories" class="flex flex-col gap-0 sm:gap-4">
-			{#if !compactToolbar.current}
+			{#if !phone.current}
 				<div class={['flex flex-wrap items-center gap-2', !selected && 'max-w-5xl']}>
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={addDialog?.saving() === true && adding !== 'group'}
-						onclick={() => {
-							add('group');
-						}}
-					>
-						<PlusIcon aria-hidden="true" />
-						Add Category Group
-					</Button>
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={addDialog?.saving() === true && adding !== 'category'}
-						onclick={() => {
-							add('category');
-						}}
-					>
-						<PlusIcon aria-hidden="true" />
-						Add Category
-					</Button>
-					{#if view.groups.length > 0}
-						<AutoAssignMenu {view} selectedIds={checkedList} disabled={navigatingMonth} size="sm" />
-						<Button
-							variant={selectionMode ? 'secondary' : 'ghost'}
-							size="sm"
-							aria-pressed={selectionMode}
-							disabled={navigatingMonth}
-							onclick={toggleSelectionMode}
-						>
-							{selectionMode ? 'Done' : 'Select'}
-						</Button>
-					{/if}
-					{#if checkedList.length > 0}
-						<Button variant="ghost" size="sm" onclick={clearChecked}>
-							<XIcon aria-hidden="true" />
-							Clear selection
-						</Button>
-					{/if}
-					{#if budget.canUndo}
-						<Button
-							variant="ghost"
-							size="sm"
-							disabled={navigatingMonth}
-							aria-label={budget.undoLabel ? `Undo ${budget.undoLabel}` : 'Undo'}
-							aria-keyshortcuts="Control+Z Meta+Z"
-							onclick={() => {
-								void budget.undo();
-							}}
-						>
-							<Undo2Icon aria-hidden="true" />
-							Undo
-						</Button>
-					{/if}
-					{#if budget.canRedo}
-						<Button
-							variant="ghost"
-							size="sm"
-							disabled={navigatingMonth}
-							aria-label={budget.redoLabel ? `Redo ${budget.redoLabel}` : 'Redo'}
-							aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
-							onclick={() => {
-								void budget.redo();
-							}}
-						>
-							<Redo2Icon aria-hidden="true" />
-							Redo
-						</Button>
-					{/if}
+					{@render addMenu()}
+					{@render tools(view)}
 					{#if wide.current && !selected && view.upcoming.length > 0}
 						<Button
 							variant="ghost"
@@ -758,8 +672,9 @@
 					<div class={['min-w-0 flex-1', budget.stale && 'opacity-60']} inert={budget.stale}>
 						{#if view.groups.length > 0}
 							<BudgetTable
-								{view}
 								groups={view.groups}
+								{view}
+								phone={phone.current}
 								month={view.month}
 								selectedId={selected?.id ?? null}
 								{checkedIds}
@@ -768,7 +683,6 @@
 								{collapsed}
 								onselect={(id) => void select(id)}
 								onmoved={followMove}
-								onwaiting={(id) => void select(id, 'waiting')}
 								ontoggle={toggleGroup}
 								ontoggleCheck={toggleCategoryCheck}
 								ontoggleGroupCheck={toggleGroupCheck}
@@ -858,20 +772,34 @@
 	{/if}
 {/snippet}
 
-{#snippet clearSelection()}
+{#snippet tools(view: BudgetView)}
+	{#if view.groups.length > 0}
+		<AutoAssignMenu
+			{view}
+			selectedIds={checkedList}
+			disabled={navigatingMonth}
+			compact={phone.current}
+		/>
+		<Button
+			variant={selectionMode ? 'secondary' : 'ghost'}
+			size={phone.current ? 'xs' : 'sm'}
+			aria-pressed={selectionMode}
+			disabled={navigatingMonth}
+			onclick={toggleSelectionMode}
+		>
+			{selectionMode ? 'Done' : 'Select'}
+		</Button>
+	{/if}
 	{#if checkedList.length > 0}
-		<Button variant="ghost" size="xs" onclick={clearChecked}>
+		<Button variant="ghost" size={phone.current ? 'xs' : 'sm'} onclick={clearChecked}>
 			<XIcon aria-hidden="true" />
 			Clear selection
 		</Button>
 	{/if}
-{/snippet}
-
-{#snippet compactUndo()}
 	{#if budget.canUndo}
 		<Button
 			variant="ghost"
-			size="xs"
+			size={phone.current ? 'icon-xs' : 'sm'}
 			disabled={navigatingMonth}
 			aria-label={budget.undoLabel ? `Undo ${budget.undoLabel}` : 'Undo'}
 			aria-keyshortcuts="Control+Z Meta+Z"
@@ -880,16 +808,13 @@
 			}}
 		>
 			<Undo2Icon aria-hidden="true" />
-			Undo
+			<span class="max-sm:sr-only">Undo</span>
 		</Button>
 	{/if}
-{/snippet}
-
-{#snippet compactRedo()}
 	{#if budget.canRedo}
 		<Button
 			variant="ghost"
-			size="xs"
+			size={phone.current ? 'icon-xs' : 'sm'}
 			disabled={navigatingMonth}
 			aria-label={budget.redoLabel ? `Redo ${budget.redoLabel}` : 'Redo'}
 			aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
@@ -898,29 +823,26 @@
 			}}
 		>
 			<Redo2Icon aria-hidden="true" />
-			Redo
+			<span class="max-sm:sr-only">Redo</span>
 		</Button>
 	{/if}
 {/snippet}
 
-{#snippet editCategoriesMenu()}
+{#snippet addMenu()}
 	<DropdownMenu.Root>
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
-				<Button variant="ghost" size="icon" aria-label="Add Category or Group" {...props}>
+				<Button
+					variant={phone.current ? 'ghost' : 'outline'}
+					size={phone.current ? 'icon' : 'icon-sm'}
+					aria-label="Add Category or Group"
+					{...props}
+				>
 					<PlusIcon aria-hidden="true" />
 				</Button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end">
-			<DropdownMenu.Item
-				disabled={addDialog?.saving() === true && adding !== 'group'}
-				onSelect={() => {
-					add('group');
-				}}
-			>
-				Add Category Group
-			</DropdownMenu.Item>
+		<DropdownMenu.Content align={phone.current ? 'end' : 'start'}>
 			<DropdownMenu.Item
 				disabled={addDialog?.saving() === true && adding !== 'category'}
 				onSelect={() => {
@@ -928,6 +850,14 @@
 				}}
 			>
 				Add Category
+			</DropdownMenu.Item>
+			<DropdownMenu.Item
+				disabled={addDialog?.saving() === true && adding !== 'group'}
+				onSelect={() => {
+					add('group');
+				}}
+			>
+				Add Category Group
 			</DropdownMenu.Item>
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>

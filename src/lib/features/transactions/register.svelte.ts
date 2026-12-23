@@ -1,10 +1,11 @@
 import { useConvexClient, useMutation } from 'convex-svelte';
 import { tick } from 'svelte';
-import { MediaQuery, SvelteMap } from 'svelte/reactivity';
+import { MediaQuery } from 'svelte/reactivity';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { getAccounts } from '$lib/features/accounts';
+import { getAvailableNow } from '$lib/features/budget';
 import { getShellQueries } from '$lib/features/shell';
 import { attempt } from '$lib/shared/attempt';
 import type { Choices } from '$lib/shared/choices';
@@ -12,11 +13,34 @@ import { DialogSession } from '$lib/shared/dialogSession.svelte';
 import { mainRegion, type FocusReturn } from '$lib/shared/focusReturn';
 import { errorLabel } from '$lib/shared/errorLabel';
 
-import { categoryChoices, labelOf, rememberCopy, transferChoices } from './categoryChoices';
+import { labelOf, rememberCopy } from './categoryChoices';
+import { getComposer, type ComposerHost, type EditOutcome } from './composer.svelte';
 import { BANK_CHANGE_LIMIT } from './domain/bankChanges';
 import { BULK_CATEGORIZE_LIMIT } from './domain/limits';
+import { admitsCreated, placeOutgoing } from './domain/outgoingRows';
+import {
+	applied,
+	begin,
+	bulkPending,
+	emptyOperations,
+	hasPending,
+	latest,
+	locks,
+	pendingRows,
+	project,
+	reconcileOutgoing,
+	settle,
+	updatePhase,
+	type CategorizeChange,
+	type Field,
+	type OperationChange,
+	UNCATEGORIZED_OPTION,
+	type OperationId,
+	type RowPatch
+} from './domain/rowOperations';
 import { countedTransactions } from './domain/transactionFilters';
 import { formatUnapprovedCount, UNAPPROVED_COUNT_LIMIT } from './domain/unapproved';
+import { HeldOrderPerView } from './heldOrder.svelte';
 import { groupByPayee } from './payeeGroups';
 import { RegisterFilters } from './registerFilters.svelte';
 import {
@@ -25,8 +49,9 @@ import {
 	editButtonOf,
 	RegisterFocus
 } from './registerFocus.svelte';
-import { RegisterRows, type Row } from './registerRows.svelte';
+import { payeeOf, RegisterRows, type Row } from './registerRows.svelte';
 import { RegisterUndo, touchedBy } from './registerUndo.svelte';
+import { RowChoices } from './rowChoices.svelte';
 import {
 	counted,
 	keepsItsCategory,
@@ -34,27 +59,13 @@ import {
 	SelectionPerScope
 } from './selection.svelte';
 import { deletionChanges, replacementChanges, type TransactionChange } from './transactionChanges';
-import {
-	optionOf,
-	rowChoiceFor,
-	rowTransferAccounts,
-	savedOptionOf,
-	transferToReplace,
-	type RowChoice
-} from './transactionDraft';
-import { TransactionEditor } from './transactionEditor.svelte';
+import { rowChoiceFor, savedOptionOf, transferToReplace, type RowChoice } from './transactionDraft';
+import { Triage } from './triage.svelte';
 
 type TransactionId = Id<'transactions'>;
 type AccountId = Id<'accounts'>;
+type Operation = ReturnType<RegisterUndo['begin']>;
 type Replacement = NonNullable<ReturnType<typeof transferToReplace>>;
-
-interface PendingPick {
-	readonly option: string;
-	readonly accountId: AccountId;
-	readonly approved: boolean;
-	readonly approves: boolean;
-	readonly phase: 'category' | 'lookup' | 'transfer';
-}
 
 interface PickedCategory {
 	readonly row: Row;
@@ -62,10 +73,26 @@ interface PickedCategory {
 	readonly remember: boolean;
 }
 
-interface CategoryChange {
+export interface CategoryChange {
 	readonly choice: RowChoice & { remember?: boolean };
 	readonly remembers: boolean;
-	readonly pending: PendingPick;
+	readonly change: CategorizeChange;
+}
+
+export type CategorySave =
+	| { readonly kind: 'saved' | 'handOff' | 'superseded' }
+	| { readonly kind: 'refused'; readonly reason: string };
+
+interface CategorySaveOptions {
+	readonly hold: boolean;
+	readonly replaceTransfer?: Replacement['expected'] | undefined;
+	readonly onsend?: (() => void) | undefined;
+}
+
+interface PendingEdit {
+	readonly row: Row;
+	readonly patch: RowPatch;
+	readonly retire: ReturnType<RegisterUndo['retiring']>;
 }
 
 interface BankRemoval {
@@ -75,10 +102,11 @@ interface BankRemoval {
 
 const NOTHING_PICKED = 'nothing-picked';
 const RECEIPT_MS = 3000;
+const WAITING = 'Unapproved';
+const DONE = 'Approved';
 
-export function payeeOf(row: Pick<Row, 'payeeName' | 'transfer'>) {
-	return row.payeeName ?? (row.transfer ? 'Transfer' : 'No Payee');
-}
+const keyed = (row: Row) => ({ ...row, id: row._id });
+const sectionOf = (row: Row) => (row.approved ? DONE : WAITING);
 
 function approvedText(count: number) {
 	return `Approved ${counted(count, 'Transaction')}`;
@@ -95,7 +123,9 @@ function keptText(label: string, kept: number, restored: number) {
 
 export class RegisterController {
 	readonly #accounts = getAccounts();
-	readonly #categories = getShellQueries().categories;
+	readonly #choices = new RowChoices();
+	readonly #available = getAvailableNow();
+	readonly #shell = getShellQueries();
 	readonly #client = useConvexClient();
 	readonly #setCleared = useMutation(api.transactions.functions.setCleared);
 	readonly #approve = useMutation(api.transactions.functions.approve);
@@ -109,25 +139,21 @@ export class RegisterController {
 
 	readonly filters: RegisterFilters;
 	readonly focus: RegisterFocus;
-	readonly editor: TransactionEditor;
+	readonly triage: Triage;
+	readonly #composer = getComposer();
 	readonly #rows: RegisterRows;
 	readonly #selection: SelectionPerScope;
 	readonly #undo: RegisterUndo;
+	readonly #held: HeldOrderPerView;
 	readonly #compact: MediaQuery;
 	#destroyed = false;
 
-	readonly #picked = new SvelteMap<TransactionId, PendingPick>();
-	readonly #clearing = new SvelteMap<TransactionId, { accountId: AccountId; cleared: boolean }>();
-	readonly #approving = new SvelteMap<TransactionId, AccountId>();
-	#bulkApproval = $state<{
-		scopeAccountId: AccountId | undefined;
-		ids: ReadonlySet<TransactionId> | null;
-	} | null>(null);
-	#bulkCategorization = $state<ReadonlyMap<
-		TransactionId,
-		{ accountId: AccountId; approved: boolean }
-	> | null>(null);
+	#ops = $state.raw(emptyOperations<TransactionId>());
 	bulkPick = $state(NOTHING_PICKED);
+	#selectMode = $state(false);
+	#bulk: Operation | undefined;
+	#bulkSelectVisit = 0;
+	#selectVisit = 0;
 
 	#replacement = $state<(PickedCategory & { other: Replacement }) | null>(null);
 	#replacementOpener: HTMLElement | undefined;
@@ -140,6 +166,7 @@ export class RegisterController {
 	#receiptScope = $state('');
 	#receiptTimeout: ReturnType<typeof setTimeout> | undefined;
 
+	readonly #edits = new Map<OperationId, PendingEdit>();
 	#edited: Row | undefined;
 	#editedAt = -1;
 	#deleted: TransactionId | null = null;
@@ -147,39 +174,71 @@ export class RegisterController {
 	#waitingOnceSaved: Row[] | undefined;
 
 	readonly rows: Row[] = $derived.by(() => this.#rows.all);
+	readonly #byId = $derived.by(() => new Map(this.rows.map((row) => [row._id, row])));
+	readonly #arranged = $derived.by(() => {
+		const { rows } = this;
+		const { filtering } = this.filters;
+		const sections = filtering
+			? [{ label: '', rows }]
+			: [WAITING, DONE].map((label) => ({
+					label,
+					rows: rows.filter((row) => sectionOf(row) === label)
+				}));
+		return this.#held.arrange(sections, filtering || this.#rows.paging !== 'done');
+	});
+	readonly #created = $derived.by(() => ({
+		...this.filters.scope,
+		...this.filters.args,
+		payee:
+			this.filters.args.payeeId === undefined
+				? undefined
+				: {
+						name: this.filters.payeeOptions.find(({ _id }) => _id === this.filters.args.payeeId)
+							?.name
+					}
+	}));
+	readonly #outgoing = $derived.by(() => {
+		if (this.filters.byPayee || !this.filters.settled) return [];
+		const shown = this.#composer.outgoing.filter((entry) =>
+			admitsCreated(this.#created, entry.fingerprint)
+		);
+		return reconcileOutgoing(shown, this.rows.map(keyed));
+	});
 	readonly sections = $derived.by(() => {
-		const rows = this.rows;
-		const waiting = rows.filter((row) => !row.approved);
-		const split =
-			this.filters.filtering || waiting.length === 0
-				? [{ label: '', rows }]
-				: [
-						{ label: 'Unapproved', rows: waiting },
-						{ label: 'Approved', rows: rows.filter((row) => row.approved) }
-					];
-		return split.map((section) => ({
-			...section,
-			payees: this.filters.byPayee ? groupByPayee(section.rows) : []
-		}));
+		const [first, ...rest] = this.#arranged;
+		const onlyDone = first?.label === WAITING && first.rows.length === 0;
+		const split = onlyDone ? rest.map(({ rows }) => ({ label: '', rows })) : this.#arranged;
+		return split.map(({ label, rows }, index) => {
+			const shown = rows.map((row) => this.#projected(row));
+			const outgoing = index === split.length - 1 ? this.#outgoing : [];
+			return {
+				label,
+				rows: shown,
+				placed: placeOutgoing(shown, outgoing, this.#rows.paging === 'done'),
+				payees: this.filters.byPayee ? groupByPayee(shown) : []
+			};
+		});
 	});
 	readonly #listed = $derived.by(() =>
 		this.sections.flatMap((section) =>
 			this.filters.byPayee ? section.payees.flatMap((group) => group.rows) : section.rows
 		)
 	);
+	readonly empty = $derived.by(() => this.sections.every((section) => section.placed.length === 0));
 
 	readonly selected: Row[] = $derived.by(() => this.#selection.of(this.rows));
-	readonly selecting = $derived.by(() => this.selected.length > 0);
+	readonly selectMode = $derived.by(() => this.#selectMode);
+	readonly selecting = $derived.by(() => this.#selectMode && this.selected.length > 0);
 	readonly selectedUnapproved = $derived.by(() => this.#unapprovedIn(this.selected));
 	readonly #shownUnapproved = $derived.by(() =>
 		this.filters.filtering ? this.#unapprovedIn(this.rows) : null
 	);
 	readonly #approvable = $derived.by(() =>
-		this.selecting ? this.selectedUnapproved : this.#shownUnapproved
+		this.#selectMode ? this.selectedUnapproved : this.#shownUnapproved
 	);
 	readonly categorizable = $derived.by(() => this.selected.filter((row) => !keepsItsCategory(row)));
-	readonly approvingAll = $derived.by(() => this.#bulkApproval !== null);
-	readonly categorizingMany = $derived.by(() => this.#bulkCategorization !== null);
+	readonly approvingAll = $derived.by(() => bulkPending(this.#ops, 'approve'));
+	readonly categorizingMany = $derived.by(() => bulkPending(this.#ops, 'categorize'));
 	readonly bulkBlocked = $derived.by(() => this.filters.pending || !this.#rows.ready);
 	readonly bulkCategoryBlocked = $derived.by(
 		() =>
@@ -187,20 +246,20 @@ export class RegisterController {
 			this.categorizable.length === 0 ||
 			this.categorizable.length > BULK_CATEGORIZE_LIMIT ||
 			this.categorizingMany ||
-			this.categorizable.some((row) => this.isBusy(row))
+			this.categorizable.some((row) => hasPending(this.#ops, row._id))
 	);
 	readonly approveAllBlocked = $derived.by(
 		() =>
 			this.bulkBlocked ||
 			this.approvingAll ||
 			(this.#approvable?.length ?? this.#rows.unapprovedCount) === 0 ||
-			this.#bulkApproveOverlapsBusy()
+			this.#bulkApproveOverlapsPending()
 	);
 	readonly offersApproveAll = $derived.by(
 		() => this.approvingAll || this.#approvable !== null || this.#rows.unapprovedCount > 0
 	);
 	readonly approveAllLabel = $derived.by(() => {
-		if (this.selecting) {
+		if (this.#selectMode) {
 			const count = this.selectedUnapproved.length;
 			return count === 0 ? 'Approve selected' : `Approve ${String(count)} selected`;
 		}
@@ -215,17 +274,38 @@ export class RegisterController {
 		if (count === 1) return 'Approve 1';
 		return `Approve all ${formatUnapprovedCount(count)}`;
 	});
-	readonly bulkChoices: Choices = $derived.by(() => [
-		{ value: optionOf({ kind: 'uncategorized' }), label: 'Uncategorized' },
-		...categoryChoices(this.#categories.data)
-	]);
+	readonly countsReady = $derived.by(() => this.#rows.countsReady);
+	readonly unapprovedCount = $derived.by(() => this.#rows.unapprovedCount);
+	readonly bankChangeCount = $derived.by(() =>
+		this.filters.scopeAccountId === undefined ? (this.#shell.bankChangeCount.data?.count ?? 0) : 0
+	);
+	readonly #uncategorized = $derived.by(
+		() => this.rows.filter((row) => savedOptionOf(row) === UNCATEGORIZED_OPTION).length
+	);
+	readonly #countsEveryUncategorized = $derived.by(
+		() => !this.filters.filtering && this.filters.scopeAccountId === undefined
+	);
+	readonly offersTriage = $derived.by(() => {
+		const { args } = this.filters;
+		if (this.#selectMode || args.categoryId !== undefined || args.bankChanges) return false;
+		return this.#countsEveryUncategorized
+			? this.#available.uncategorizedCount > 0
+			: this.#uncategorized > 0;
+	});
+	readonly triageLabel = $derived.by(() => {
+		if (this.#countsEveryUncategorized)
+			return `Categorize ${formatUnapprovedCount(this.#available.uncategorizedCount)}`;
+		if (!this.filters.filtering || this.#rows.paging !== 'done') return 'Categorize';
+		return `Categorize ${String(this.#uncategorized)}`;
+	});
+	readonly bulkChoices = $derived.by(() => this.#choices.categories);
 
 	readonly undoable = $derived.by(() => this.#undo.shown);
-	readonly undoBlocked = $derived.by(
-		() =>
-			this.undoable !== null &&
-			touchedBy(this.undoable).some((id) => this.#picked.has(id) || this.#clearing.has(id))
-	);
+	readonly undoBlocked = $derived.by(() => {
+		if (this.undoable === null) return false;
+		const pending = pendingRows(this.#ops);
+		return touchedBy(this.undoable).some((id) => pending.has(id));
+	});
 
 	readonly replacement: readonly TransactionChange[] | undefined = $derived.by(() => {
 		if (this.#replacement === null) return undefined;
@@ -274,9 +354,9 @@ export class RegisterController {
 		}
 		if (count === 0 && this.filters.args.bankChanges) return '0 bank changes';
 		if (count === 0 && this.filters.filtering) return '0 matches';
-		if (this.#compact.current) return `${String(count)} shown`;
+		if (count > 0 && !this.filters.filtering) return '';
 		const shown = countedTransactions(count, this.filters.values);
-		return this.canShowMore ? `${shown} shown, more below` : shown;
+		return this.canShowMore && !this.#compact.current ? `${shown} shown, more below` : shown;
 	});
 	readonly #unselectedNote = $derived.by(() => {
 		const count = this.#selection.leftTheList?.count;
@@ -293,7 +373,7 @@ export class RegisterController {
 		].filter((note) => note !== '')
 	);
 
-	readonly editorFocus: FocusReturn = {
+	readonly #editorFocus: FocusReturn = {
 		opener: () => this.#editorOpener(),
 		continuation: () => this.focus.neighborOf(this.#editedAt, this.#deleted),
 		fallback: mainRegion
@@ -314,7 +394,9 @@ export class RegisterController {
 		this.focus = new RegisterFocus(() => this.#listed);
 		this.#rows = new RegisterRows(this.filters, {
 			onloaded: ({ ids, button }) => {
-				if (!this.#destroyed) this.focus.afterLoading(ids, button);
+				if (this.#destroyed) return;
+				const added = ids.filter((id) => !this.#held.has(id));
+				this.focus.afterLoading(added, button);
 			},
 			onarrival: () => {
 				this.#settle();
@@ -322,13 +404,32 @@ export class RegisterController {
 		});
 		this.#selection = new SelectionPerScope(() => this.filters.key);
 		this.#undo = new RegisterUndo(this.filters, this.#selection);
-		this.editor = new TransactionEditor({
-			live: (id) => this.rows.find((row) => row._id === id),
-			defaultAccountId: () => this.filters.scopeAccountId,
-			ondone: (message) => {
-				this.#afterEdit(message);
+		this.#held = new HeldOrderPerView(this.filters);
+		this.triage = new Triage({
+			filters: this.filters,
+			loaded: () => this.rows,
+			projected: (row) => this.#projected(row),
+			movesAccounts: (row) => this.#pick(row)?.phase === 'transfer',
+			editing: () => this.#composer.editing,
+			categoryChange: (pick) => this.categoryChange(pick),
+			isPickerLocked: (row) => this.isPickerLocked(row),
+			choicesFor: (row) => this.choicesFor(row),
+			rememberingFor: (row) => this.rememberingFor(row),
+			saveCategory: (row, change, options) => this.saveCategory(row, change, options),
+			edit: (row, option) => {
+				this.edit(row, option);
 			},
-			ondeleted: (transactionId) => (this.#deleted = transactionId)
+			onopen: () => {
+				this.#problem = '';
+				this.clearHeldOrder();
+			},
+			onfinish: (categorized) => {
+				if (categorized > 0) this.#receipt(`${counted(categorized, 'Transaction')} categorized`);
+			},
+			onproblem: (problem) => {
+				if (!this.#destroyed) this.#problem = problem;
+			},
+			returnTo: () => this.focus.approveAllButton
 		});
 	}
 
@@ -341,11 +442,55 @@ export class RegisterController {
 		};
 	}
 
+	attach(): () => void {
+		const accountId = () => this.#knownAccountId();
+		const savedIds = () => new Set(this.#byId.keys());
+		const host: ComposerHost = {
+			get accountId() {
+				return accountId();
+			},
+			get savedIds() {
+				return savedIds();
+			},
+			returnFocus: this.#editorFocus,
+			live: (id) => {
+				const row = this.#byId.get(id);
+				return row ? this.#projected(row) : this.triage.find(id);
+			},
+			setCleared: (row, checked) => void this.setCleared(row, checked),
+			onOptimisticEdit: (row, patch) => this.#beginEdit(row, patch),
+			onSettleEdit: (id, outcome) => {
+				this.#settleEdit(id, outcome);
+			},
+			onadded: (created) => {
+				if (admitsCreated(this.#created, created)) this.#announce('Transaction added');
+				else this.#receipt('Transaction added');
+			},
+			ondone: (message, row) => {
+				if (row === undefined) {
+					this.#announce(message);
+					return;
+				}
+				this.#handOffDone();
+				this.#undo.retiring()([row._id]);
+				this.#held.release(row._id);
+				this.#announce(message);
+			},
+			ondeleted: (transactionId) => {
+				this.#deleted = transactionId;
+				this.#held.release(transactionId);
+				this.triage.forget(transactionId);
+			}
+		};
+		return this.#composer.attach(host);
+	}
+
 	#settle() {
 		this.filters.dropUnoffered();
 		if (!this.#rows.ready) return;
 		if (this.#selection.settle(this.rows.map((row) => row._id)))
 			this.#announce(this.#unselectedNote);
+		this.triage.settle();
 	}
 
 	#unapprovedIn(rows: readonly Row[]) {
@@ -377,66 +522,72 @@ export class RegisterController {
 		this.#receiptTimeout = setTimeout(() => (this.#receiptScope = ''), RECEIPT_MS);
 	}
 
-	isLocked(row: Row) {
-		if (
-			this.#approving.has(row._id) ||
-			this.#clearing.has(row._id) ||
-			this.#picked.get(row._id)?.phase === 'transfer'
-		)
-			return true;
-		if (this.#bulkCategorization?.has(row._id)) return true;
-		const bulk = this.#bulkApproval;
-		if (bulk === null) return false;
-		if (bulk.ids !== null) return bulk.ids.has(row._id);
-		return (
-			!row.approved && (bulk.scopeAccountId === undefined || row.accountId === bulk.scopeAccountId)
-		);
+	#projected(row: Row): Row {
+		const plain = keyed(row);
+		const shown = project(this.#ops, plain);
+		return shown === plain ? row : shown;
+	}
+
+	#pick(row: Row): CategorizeChange | undefined {
+		const change = latest(this.#ops, row._id, 'category')?.change;
+		return change?.kind === 'categorize' ? change : undefined;
+	}
+
+	#start(row: Row, change: OperationChange): OperationId {
+		const target = { kind: 'rows' as const, ids: new Set([row._id]) };
+		const [ops, id] = begin(this.#ops, target, change);
+		this.#ops = ops;
+		return id;
+	}
+
+	#confirm(rows: readonly TransactionId[], id: OperationId, change: OperationChange) {
+		this.#ops = settle(this.#ops, id, 'confirmed');
+		const movesAccounts = change.kind === 'categorize' && change.phase !== 'category';
+		for (const row of rows)
+			this.#held.update(row, (snapshot) =>
+				movesAccounts ? undefined : applied(keyed(snapshot), change)
+			);
+	}
+
+	#refuse(row: Row, id: OperationId, startedHold: boolean) {
+		this.#ops = settle(this.#ops, id, 'refused');
+		if (startedHold && !hasPending(this.#ops, row._id)) this.#held.release(row._id);
+	}
+
+	#hold(row: Row) {
+		const saved = this.#byId.get(row._id) ?? this.#held.snapshotOf(row._id) ?? row;
+		return this.#held.hold(saved, this.#arranged);
+	}
+
+	clearHeldOrder() {
+		this.#held.clear();
+	}
+
+	isHeld(row: Row) {
+		return this.#held.has(row._id);
+	}
+
+	hasLeft(row: Row) {
+		return !this.#byId.has(row._id);
 	}
 
 	isBusy(row: Row) {
-		return this.isLocked(row) || this.#picked.has(row._id);
+		return locks(this.#ops, { id: row._id, accountId: row.accountId, approved: row.approved });
 	}
 
-	isApproving(row: Row) {
-		const pick = this.#picked.get(row._id);
-		return this.#approving.has(row._id) || (pick?.phase === 'category' && pick.approves);
+	isPickerLocked(row: Row) {
+		return this.isBusy(row) && this.#pick(row)?.phase !== 'lookup';
 	}
 
-	clearedOf(row: Row) {
-		const saving = this.#clearing.get(row._id);
-		return { checked: saving?.cleared ?? row.cleared, saving: saving !== undefined };
+	isSaving(row: Row, field?: Field) {
+		if (field === undefined) return this.isBusy(row) || pendingRows(this.#ops).has(row._id);
+		return latest(this.#ops, row._id, field)?.confirmed === false;
 	}
 
-	categoryOf(row: Row) {
-		const pending = this.#picked.get(row._id);
-		return {
-			saving: pending !== undefined,
-			picked: pending?.phase === 'category' ? pending.option : undefined
-		};
-	}
-
-	#bulkApproveOverlapsBusy() {
+	#bulkApproveOverlapsPending() {
 		const approvable = this.#approvable;
-		if (approvable !== null) {
-			return approvable.some(
-				(id) =>
-					this.#approving.has(id) ||
-					this.#bulkCategorization?.has(id) === true ||
-					this.#picked.has(id) ||
-					this.#clearing.has(id)
-			);
-		}
-		const { scopeAccountId } = this.filters;
-		const inScope = (account: AccountId) =>
-			scopeAccountId === undefined || account === scopeAccountId;
-		const waitsInScope = (target: { accountId: AccountId; approved: boolean }) =>
-			!target.approved && inScope(target.accountId);
-		return (
-			[...this.#approving.values()].some(inScope) ||
-			[...(this.#bulkCategorization?.values() ?? [])].some(waitsInScope) ||
-			[...this.#clearing.values()].some((target) => inScope(target.accountId)) ||
-			[...this.#picked.values()].some(waitsInScope)
-		);
+		if (approvable !== null) return approvable.some((id) => hasPending(this.#ops, id));
+		return [...pendingRows(this.#ops)].some((id) => this.#byId.get(id)?.approved !== true);
 	}
 
 	isSelected(id: TransactionId) {
@@ -450,7 +601,33 @@ export class RegisterController {
 	clearSelection() {
 		this.#selection.clear();
 		this.#announce('Selection cleared');
-		this.focus.start();
+		this.focus.selecting();
+	}
+
+	async startSelecting() {
+		this.#selectVisit += 1;
+		this.#selectMode = true;
+		await tick();
+		this.focus.selecting();
+	}
+
+	async stopSelecting() {
+		if (!this.#selectMode) return;
+		this.#selectMode = false;
+		if (!this.#bulk?.ownsSelection()) this.#selection.clear();
+		await tick();
+		this.focus.selecting();
+	}
+
+	#finishSelecting(operation: Operation) {
+		operation.clearSelection();
+		if (this.#bulk === operation && this.#bulkSelectVisit === this.#selectVisit)
+			this.#selectMode = false;
+	}
+
+	#beginBulk(operation: Operation) {
+		this.#bulk = operation;
+		this.#bulkSelectVisit = this.#selectVisit;
 	}
 
 	showMore(button: EventTarget | null) {
@@ -458,25 +635,46 @@ export class RegisterController {
 	}
 
 	add() {
-		if (this.filters.accountPending) return;
-		this.#edited = undefined;
-		this.editor.open(undefined);
+		if (!this.filters.accountPending) this.#composer.add();
 	}
 
 	edit(row: Row, option?: string) {
-		if (this.isBusy(row)) return;
+		if (this.#destroyed || this.isBusy(row)) return;
 		this.#waitingAtHandOff = undefined;
 		this.#deleted = null;
 		this.#edited = row;
 		this.#editedAt = this.#indexOf(row);
-		this.editor.open(row, option);
+		this.#composer.edit(row, option);
 	}
 
-	#afterEdit(message: string) {
+	#beginEdit(row: Row, patch: RowPatch) {
+		this.#problem = '';
+		this.#handOffDone();
+		const id = this.#start(row, { kind: 'edit', patch });
+		this.#edits.set(id, { row, patch, retire: this.#undo.retiring() });
+		this.triage.settle();
+		return id;
+	}
+
+	#settleEdit(id: OperationId, outcome: EditOutcome) {
+		const edit = this.#edits.get(id);
+		if (edit === undefined || this.#destroyed) return;
+		this.#edits.delete(id);
+		const { row, patch, retire } = edit;
+		if (outcome.kind === 'refused') {
+			this.#refuse(row, id, false);
+			this.triage.settle();
+			return;
+		}
+		retire([row._id]);
+		this.#confirm([row._id], id, { kind: 'edit', patch });
+		this.#held.release(row._id);
+		this.#announce(outcome.message);
+	}
+
+	#handOffDone() {
 		this.#waitingOnceSaved = this.#waitingAtHandOff;
 		this.#waitingAtHandOff = undefined;
-		if (this.#edited !== undefined) this.#undo.retiring()([this.#edited._id]);
-		this.#announce(message);
 	}
 
 	#editorOpener() {
@@ -485,9 +683,15 @@ export class RegisterController {
 			this.#waitingOnceSaved = undefined;
 			return next;
 		}
-		if (this.#edited === undefined) return this.focus.addButton;
-		if (this.#deleted === this.#edited._id) return null;
+		if (this.#deleted !== null && this.#deleted === this.#edited?._id) return null;
 		return editButtonOf(this.#edited);
+	}
+
+	#knownAccountId() {
+		const { scopeAccountId, accountPending, values } = this.filters;
+		return (
+			scopeAccountId ?? (accountPending ? this.#accounts.find(values.accountId)?._id : undefined)
+		);
 	}
 
 	#indexOf(row: Row) {
@@ -502,13 +706,7 @@ export class RegisterController {
 	}
 
 	choicesFor(row: Row): Choices {
-		const saved =
-			row.categoryId === null ? undefined : { id: row.categoryId, name: row.categoryName ?? '' };
-		return [
-			{ value: optionOf({ kind: 'uncategorized' }), label: 'Uncategorized' },
-			...categoryChoices(this.#categories.data, saved),
-			...(row.startingBalance ? [] : transferChoices(rowTransferAccounts(row, this.#accounts.all)))
-		];
+		return this.#choices.for(row);
 	}
 
 	rememberingFor(row: Row) {
@@ -520,29 +718,36 @@ export class RegisterController {
 		};
 	}
 
-	#changeOf({ row, option, remember }: PickedCategory): CategoryChange | undefined {
-		const found = rowChoiceFor(option);
-		if (found === undefined) return undefined;
-		const remembers = remember && found.kind === 'category';
-		const unchanged = option === (this.#picked.get(row._id)?.option ?? savedOptionOf(row));
-		const approves = !row.approved && found.kind !== 'uncategorized';
-		if (unchanged && !approves && (!remembers || option === row.rememberedCategoryId)) {
+	#isSettledOn(row: Row, option: string, remembers: boolean) {
+		const shown = this.#pick(row)?.option ?? savedOptionOf(row);
+		return option === shown && (!remembers || option === row.rememberedCategoryId);
+	}
+
+	categoryChange({ row, option, remember }: PickedCategory): CategoryChange | undefined {
+		const choice = rowChoiceFor(option);
+		if (choice === undefined) return undefined;
+		const remembers = remember && choice.kind === 'category';
+		const categorizes = choice.kind !== 'uncategorized';
+		if (this.#isSettledOn(row, option, remembers) && (row.approved || !categorizes))
 			return undefined;
-		}
-		const pending: PendingPick = {
-			option,
-			accountId: row.accountId,
-			approved: row.approved,
-			approves,
-			phase: row.transfer || found.kind === 'transfer' ? 'lookup' : 'category'
+		const saved = this.#byId.get(row._id) ?? row;
+		return {
+			choice: remembers ? { ...choice, remember } : choice,
+			remembers,
+			change: {
+				kind: 'categorize',
+				option,
+				categoryLabel: labelOf(this.choicesFor(row), option) ?? 'Category',
+				approves: !saved.approved && categorizes,
+				phase: row.transfer || choice.kind === 'transfer' ? 'lookup' : 'category'
+			}
 		};
-		return { choice: remembers ? { ...found, remember } : found, remembers, pending };
 	}
 
 	pickCategory(row: Row, option: string, remember: boolean) {
-		if (this.isLocked(row)) return;
+		if (this.isPickerLocked(row)) return;
 		const pick = { row, option, remember };
-		const change = this.#changeOf(pick);
+		const change = this.categoryChange(pick);
 		if (change === undefined) return;
 		const { choice } = change;
 		const other = transferToReplace(row, {
@@ -555,7 +760,7 @@ export class RegisterController {
 			this.#replacement = { ...pick, other };
 			return;
 		}
-		void this.#saveCategory(row, change);
+		void this.#categorizeRow(row, change);
 	}
 
 	keepTransfer() {
@@ -566,9 +771,9 @@ export class RegisterController {
 		const replacement = this.#replacement;
 		if (!replacement) return;
 		this.#replacement = null;
-		const change = this.#changeOf(replacement);
-		if (change && !this.isLocked(replacement.row))
-			void this.#saveCategory(replacement.row, change, replacement.other.expected);
+		const change = this.categoryChange(replacement);
+		if (change && !this.isPickerLocked(replacement.row))
+			void this.#categorizeRow(replacement.row, change, replacement.other.expected);
 	}
 
 	async #linksAnImport(row: Row, option: string) {
@@ -585,25 +790,53 @@ export class RegisterController {
 		return !found.ok || found.value.length > 0;
 	}
 
-	async #saveCategory(row: Row, change: CategoryChange, replaceTransfer?: Replacement['expected']) {
-		const { choice, pending, remembers } = change;
-		const { approves, option } = pending;
+	async #categorizeRow(
+		row: Row,
+		picked: CategoryChange,
+		replaceTransfer?: Replacement['expected']
+	) {
 		const operation = this.#begin();
-		this.#picked.set(row._id, pending);
 		const at = this.#indexOf(row);
 		const waiting = this.#waitingFrom(at);
-		let current = pending;
-		if (pending.phase === 'lookup') {
-			const handOff = await this.#linksAnImport(row, option);
-			if (this.#picked.get(row._id) !== pending) return;
-			if (handOff) {
-				this.#picked.delete(row._id);
-				if (operation.inView()) this.#handOffToEditor(row, option, waiting);
-				return;
-			}
-			current = { ...pending, phase: 'transfer' };
-			this.#picked.set(row._id, current);
+		const result = await this.saveCategory(row, picked, { hold: true, replaceTransfer });
+		if (result.kind === 'superseded') return;
+		if (result.kind === 'refused') {
+			this.#surface(operation, row, result.reason);
+			return;
 		}
+		if (!operation.inView()) return;
+		const { approves, categoryLabel, option } = picked.change;
+		if (result.kind === 'handOff') {
+			this.#handOffToEditor(row, option, waiting);
+			return;
+		}
+		const kept = picked.remembers ? ', remembered' : '';
+		this.#receipt(`${approves ? 'Approved ' : ''}${payeeOf(row)} → ${categoryLabel}${kept}`);
+		await tick();
+		this.focus.afterPick(row, at, waiting, approves);
+	}
+
+	async saveCategory(
+		row: Row,
+		{ choice, change }: CategoryChange,
+		{ hold, replaceTransfer, onsend }: CategorySaveOptions
+	): Promise<CategorySave> {
+		const retire = this.#undo.retiring();
+		const id = this.#start(row, change);
+		const superseded = () => latest(this.#ops, row._id, 'category')?.id !== id;
+		let sent = change;
+		if (change.phase === 'lookup') {
+			const handOff = await this.#linksAnImport(row, change.option);
+			if (superseded()) return { kind: 'superseded' };
+			if (handOff) {
+				this.#ops = settle(this.#ops, id, 'abandoned');
+				return { kind: 'handOff' };
+			}
+			sent = { ...change, phase: 'transfer' };
+			this.#ops = updatePhase(this.#ops, id, 'transfer');
+		}
+		onsend?.();
+		const startedHold = hold && this.#hold(row);
 		const saved = await attempt(() =>
 			this.#categorize({
 				transactionId: row._id,
@@ -611,20 +844,19 @@ export class RegisterController {
 				...(replaceTransfer ? { replaceTransfer } : {})
 			})
 		);
-		if (saved.ok) operation.retireOverlapping([row._id]);
-		if (this.#picked.get(row._id) !== current) return;
-		this.#picked.delete(row._id);
-		if (!operation.inView()) return;
+		const outcome = superseded() ? { kind: 'superseded' as const } : undefined;
 		if (!saved.ok) {
-			this.#problem = errorLabel(saved.error, 'Category change');
-			return;
+			this.#refuse(row, id, startedHold);
+			return outcome ?? { kind: 'refused', reason: errorLabel(saved.error, 'Category change') };
 		}
-		const payee = payeeOf(row);
-		const label = labelOf(this.choicesFor(row), option) ?? 'Category';
-		const kept = remembers ? ', remembered' : '';
-		this.#receipt(`${approves ? 'Approved ' : ''}${payee} → ${label}${kept}`);
-		await tick();
-		this.focus.afterPick(row, at, waiting, approves);
+		retire([row._id]);
+		this.#confirm([row._id], id, sent);
+		return outcome ?? { kind: 'saved' };
+	}
+
+	#surface(operation: Operation, row: Row, problem: string) {
+		if (this.#destroyed) return;
+		this.#problem = operation.inView() ? problem : `${payeeOf(row)}: ${problem}`;
 	}
 
 	#handOffToEditor(row: Row, option: string, waiting: Row[]) {
@@ -632,32 +864,42 @@ export class RegisterController {
 		if (!row.approved) this.#waitingAtHandOff = waiting;
 	}
 
-	async setCleared(row: Row, cleared: boolean) {
+	async setCleared(row: Row, checked: boolean) {
 		if (this.isBusy(row)) return;
 		const operation = this.#begin();
-		this.#clearing.set(row._id, { accountId: row.accountId, cleared });
-		const changed = await attempt(() => this.#setCleared({ transactionId: row._id, cleared }));
-		this.#clearing.delete(row._id);
-		if (!operation.inView()) return;
-		if (changed.ok) this.#receipt(`${cleared ? 'Cleared' : 'Uncleared'} ${payeeOf(row)}`);
-		else this.#problem = errorLabel(changed.error, 'Cleared change');
+		const change = { kind: 'cleared' as const, checked };
+		const id = this.#start(row, change);
+		const changed = await attempt(() =>
+			this.#setCleared({ transactionId: row._id, cleared: checked })
+		);
+		const superseded = latest(this.#ops, row._id, 'cleared')?.id !== id;
+		if (changed.ok) this.#confirm([row._id], id, change);
+		else this.#refuse(row, id, false);
+		if (superseded) return;
+		if (!changed.ok) this.#surface(operation, row, errorLabel(changed.error, 'Cleared change'));
+		else if (operation.inView())
+			this.#receipt(`${checked ? 'Cleared' : 'Uncleared'} ${payeeOf(row)}`);
 	}
 
 	async approve(row: Row) {
-		if (this.isBusy(row)) return;
+		if (row.approved || this.isBusy(row) || this.hasLeft(row)) return;
 		const payee = payeeOf(row);
-		this.#approving.set(row._id, row.accountId);
 		const operation = this.#begin();
 		const button = approveButtonOf(row);
 		const waiting = this.#waitingFrom(this.#indexOf(row));
+		const startedHold = this.#hold(row);
+		const id = this.#start(row, { kind: 'approve' });
 		const announced = this.#announce(`Approving ${payee}`);
 		const approved = await attempt(() => this.#approve({ transactionId: row._id }));
-		this.#approving.delete(row._id);
 		if (!approved.ok) {
+			this.#refuse(row, id, startedHold);
 			this.#withdraw(announced);
-			if (operation.inView()) this.#problem = `Approve failed: ${payee}`;
+			if (!this.#destroyed) this.#problem = `Approve failed: ${payee}`;
+			await tick();
+			if (operation.inView()) this.focus.afterRefusal(row);
 			return;
 		}
+		this.#confirm([row._id], id, { kind: 'approve' });
 		operation.retireOverlapping([row._id]);
 		if (
 			!operation.claimUndo({
@@ -679,7 +921,7 @@ export class RegisterController {
 
 	approveFocused(id: string) {
 		const row = this.#listed.find((other) => other._id === id);
-		if (row === undefined || row.approved || this.isBusy(row)) return false;
+		if (row === undefined || row.approved || this.isBusy(row) || this.hasLeft(row)) return false;
 		void this.approve(row);
 		return true;
 	}
@@ -689,73 +931,93 @@ export class RegisterController {
 		const trigger = this.focus.approveAllButton;
 		const operation = this.#begin(true);
 		const transactionIds = this.#approvable;
-		this.#bulkApproval = {
-			scopeAccountId: this.filters.scopeAccountId,
-			ids: transactionIds === null ? null : new Set(transactionIds)
-		};
+		if (this.#selectMode) this.#beginBulk(operation);
+		const change = { kind: 'approve' as const };
+		const [ops, id] = begin(
+			this.#ops,
+			transactionIds === null
+				? { kind: 'scope', accountId: this.filters.scopeAccountId }
+				: { kind: 'selection', ids: new Set(transactionIds) },
+			change
+		);
+		this.#ops = ops;
 		const approved = await attempt(() =>
 			transactionIds === null
 				? this.#approveAll(this.filters.scope)
 				: this.#approveMany({ transactionIds })
 		);
-		this.#bulkApproval = null;
 		if (!approved.ok) {
+			this.#ops = settle(this.#ops, id, 'refused');
+			this.#bulk = undefined;
 			if (operation.inView()) this.#problem = 'Approve failed';
 			return;
 		}
+		this.#confirm(transactionIds ?? approved.value, id, change);
 		operation.retireOverlapping(approved.value);
 		const text = approvedText(approved.value.length);
 		if (!operation.ownsSelection()) {
 			if (operation.inView()) this.#announce(text);
 			return;
 		}
-		operation.clearSelection();
-		if (!operation.claimUndo({ kind: 'approved', transactionIds: approved.value, text })) {
-			this.#announce(text);
-			return;
-		}
+		this.#finishSelecting(operation);
+		const undoable = operation.claimUndo({
+			kind: 'approved',
+			transactionIds: approved.value,
+			text
+		});
+		if (!undoable) this.#announce(text);
 		await tick();
-		if (approved.value.length > 0 && operation.ownsUndo()) this.focus.afterApprovingAll(trigger);
+		if (undoable && approved.value.length > 0 && operation.ownsUndo())
+			this.focus.afterApprovingAll(trigger);
+		this.focus.afterSelecting();
 	}
 
 	async categorizeSelected(option: string, approveToo: boolean) {
 		const choice = rowChoiceFor(option);
 		const changing = this.categorizable;
+		const transactionIds = changing.map((row) => row._id);
 		if (choice === undefined || choice.kind === 'transfer' || this.bulkCategoryBlocked) return;
 		const operation = this.#begin(true);
-		this.#bulkCategorization = new Map(
-			changing.map((row) => [row._id, { accountId: row.accountId, approved: row.approved }])
-		);
+		this.#beginBulk(operation);
 		const label = labelOf(this.bulkChoices, option) ?? 'Category';
+		const change: CategorizeChange = {
+			kind: 'categorize',
+			option,
+			categoryLabel: label,
+			approves: approveToo,
+			phase: 'category'
+		};
+		const [ops, id] = begin(this.#ops, { kind: 'selection', ids: new Set(transactionIds) }, change);
+		this.#ops = ops;
 		const saved = await attempt(() =>
 			this.#categorizeMany({
-				transactionIds: changing.map((row) => row._id),
+				transactionIds,
 				categoryId: choice.kind === 'category' ? choice.categoryId : null,
 				approve: approveToo
 			})
 		);
-		this.#bulkCategorization = null;
 		this.bulkPick = NOTHING_PICKED;
 		if (!saved.ok) {
+			this.#ops = settle(this.#ops, id, 'refused');
+			this.#bulk = undefined;
 			if (operation.inView()) this.#problem = errorLabel(saved.error, 'Category change');
 			return;
 		}
-		operation.retireOverlapping(saved.value.changes.map((change) => change.transactionId));
+		this.#confirm(transactionIds, id, change);
+		operation.retireOverlapping(saved.value.changes.map(({ transactionId }) => transactionId));
 		const text = categorizedText(changing.length, label, approveToo);
 		if (!operation.ownsSelection()) {
 			if (operation.inView()) this.#announce(text);
 			return;
 		}
-		operation.clearSelection();
-		if (
-			saved.value.changes.length === 0 ||
-			!operation.claimUndo({ kind: 'categorized', record: saved.value, label, text })
-		) {
-			this.#announce(text);
-			return;
-		}
+		this.#finishSelecting(operation);
+		const undoable =
+			saved.value.changes.length > 0 &&
+			operation.claimUndo({ kind: 'categorized', record: saved.value, label, text });
+		if (!undoable) this.#announce(text);
 		await tick();
-		if (operation.ownsUndo()) this.focus.undo();
+		if (undoable && operation.ownsUndo()) this.focus.undo();
+		this.focus.afterSelecting();
 	}
 
 	async undo() {
@@ -805,6 +1067,7 @@ export class RegisterController {
 			return undefined;
 		}
 		retire([row._id]);
+		this.#held.release(row._id);
 		const payee = payeeOf(row);
 		this.#announce(`${payee} → ${keep === 'bank' ? 'Bank version' : 'Unchanged'}`);
 		await tick();

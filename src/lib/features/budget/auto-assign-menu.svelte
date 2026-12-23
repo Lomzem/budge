@@ -3,7 +3,7 @@
 
 	import type { Id } from '$convex/_generated/dataModel';
 	import { getBudgetMonth, type BudgetView } from './budget.svelte';
-	import { Button, type ButtonSize } from '$lib/components/ui/button';
+	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import {
 		MAX_PLAN_CHANGES,
@@ -29,12 +29,12 @@
 		view,
 		selectedIds,
 		disabled = false,
-		size = 'sm'
+		compact = false
 	}: {
 		view: BudgetView;
 		selectedIds: readonly Id<'categories'>[];
 		disabled?: boolean;
-		size?: ButtonSize;
+		compact?: boolean;
 	} = $props();
 
 	const budget = getBudgetMonth();
@@ -127,7 +127,13 @@
 <DropdownMenu.Root bind:open={menu.current}>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
-			<Button variant="outline" {size} {disabled} data-auto-assign-trigger {...props}>
+			<Button
+				variant={compact ? 'ghost' : 'outline'}
+				size={compact ? 'xs' : 'sm'}
+				{disabled}
+				data-auto-assign-trigger
+				{...props}
+			>
 				{triggerLabel}
 				<ChevronDownIcon aria-hidden="true" />
 			</Button>

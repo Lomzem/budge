@@ -1,13 +1,20 @@
+<script lang="ts" module>
+	import { MediaQuery } from 'svelte/reactivity';
+
+	const phone = new MediaQuery('(max-width: 639px)', false);
+</script>
+
 <script lang="ts">
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 
-	import * as Command from '$lib/components/ui/command';
+	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Popover from '$lib/components/ui/popover';
-	import { Separator } from '$lib/components/ui/separator';
 
+	import CategoryList from './category-list.svelte';
+	import type { Choices } from './choices';
+	import { mainRegion } from './focusReturn';
 	import OptInChoice from './opt-in-choice.svelte';
-
-	import { matchingChoices, separated, type Choice, type Choices } from './choices';
+	import { viewportPadding } from './viewportPadding';
 
 	let {
 		value = $bindable(''),
@@ -20,6 +27,7 @@
 		wrap = false,
 		searchLabel = 'Search Categories',
 		optIn,
+		context,
 		onValueChange,
 		...trigger
 	}: {
@@ -45,30 +53,37 @@
 					readonly defaultChecked?: boolean;
 			  }
 			| undefined;
+		context?: { readonly title: string; readonly amount?: string | undefined } | undefined;
 		onValueChange?: (value: string, optedIn: boolean) => void;
 	} = $props();
 
 	let open = $state(false);
-	let search = $state('');
-	let highlighted = $state('');
-	let searchField = $state<HTMLInputElement | null>(null);
-	let list = $state<HTMLElement | null>(null);
+	let everOpened = $state(false);
+	let field = $state<HTMLElement | null>(null);
+	let fieldName = $state('');
+	let seed = $state('');
+	let openings = $state(0);
+	let list = $state<{ takeFocus: () => void }>();
 	let optedIn = $state(false);
 
 	const flat = $derived(choices.flatMap((entry) => ('group' in entry ? entry.choices : [entry])));
 	const chosen = $derived(flat.find((choice) => choice.value === value));
-	const matches = $derived(matchingChoices(choices, search));
-
-	const key = (choice: string) => `choice:${choice}`;
 
 	let clearOfTabBar = $state(8);
 
-	function show(seed: string) {
+	function nameOfField() {
+		const [label] = field instanceof HTMLButtonElement ? field.labels : [];
+		return trigger['aria-label'] ?? label?.textContent.trim() ?? searchLabel;
+	}
+
+	function show(typed: string) {
 		const tabBar = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom);
 		clearOfTabBar = 8 + (Number.isFinite(tabBar) ? tabBar : 0);
-		search = seed;
+		seed = typed;
+		openings += 1;
 		optedIn = optIn?.defaultChecked ?? false;
-		highlighted = seed === '' && chosen ? key(chosen.value) : '';
+		fieldName = nameOfField();
+		everOpened = true;
 		open = true;
 	}
 
@@ -87,32 +102,9 @@
 		}
 	}
 
-	function centerTheChosen() {
-		const viewport = list?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
-		const item = list?.querySelector<HTMLElement>('[data-slot="command-item"][data-checked]');
-		if (!viewport || !item) return;
-		const offset = item.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-		viewport.scrollTop += offset - (viewport.clientHeight - item.offsetHeight) / 2;
-	}
-
 	function focusOnOpen(event: Event) {
 		event.preventDefault();
-		centerTheChosen();
-		const touch = matchMedia('(pointer: coarse)').matches;
-		if (touch && search === '') {
-			list?.closest<HTMLElement>('[data-slot="command"]')?.focus({ preventScroll: true });
-			return;
-		}
-		searchField?.focus({ preventScroll: true });
-		searchField?.setSelectionRange(search.length, search.length);
-	}
-
-	function searchFromList(event: KeyboardEvent) {
-		if (event.target === searchField || event.ctrlKey || event.metaKey || event.altKey) return;
-		if (event.key.length !== 1 || event.key === ' ') return;
-		event.preventDefault();
-		search += event.key;
-		searchField?.focus();
+		list?.takeFocus();
 	}
 
 	function pick(choice: string) {
@@ -122,24 +114,23 @@
 	}
 </script>
 
-{#snippet item(choice: Choice, group?: string)}
-	<Command.Item
-		value={key(choice.value)}
-		disabled={choice.disabled ?? false}
-		checked={choice.value === value}
-		onSelect={() => {
-			pick(choice.value);
-		}}
-	>
-		<span class="flex items-baseline justify-between gap-3">
-			<span class="min-w-0 break-words">{choice.label}</span>
-			{#if group !== undefined && !choice.label.startsWith(group)}
-				<span aria-hidden="true" class="max-w-2/5 shrink-0 truncate text-xs text-muted-foreground">
-					{group}
-				</span>
-			{/if}
-		</span>
-	</Command.Item>
+{#snippet body(height: 'popover' | 'sheet')}
+	<CategoryList
+		bind:this={list}
+		{choices}
+		value={chosen?.value}
+		{searchLabel}
+		{height}
+		{seed}
+		start={seed === '' ? chosen?.value : undefined}
+		subject={openings}
+		onpick={pick}
+	/>
+	{#if optIn}
+		<div class="shrink-0 border-t px-3 py-2">
+			<OptInChoice bind:checked={optedIn} label={optIn.label} current={optIn.current} />
+		</div>
+	{/if}
 {/snippet}
 
 <Popover.Root
@@ -150,6 +141,7 @@
 >
 	<Popover.Trigger
 		{...trigger}
+		bind:ref={field}
 		{disabled}
 		aria-required={required}
 		data-placeholder={chosen === undefined && shown === undefined ? '' : undefined}
@@ -160,7 +152,8 @@
 		<span
 			class={[
 				inline || wrap ? 'min-w-0 break-words' : 'min-w-0 truncate',
-				(wrap || inline) && 'whitespace-normal'
+				(wrap || inline) && 'whitespace-normal',
+				inline && 'max-sm:truncate'
 			]}
 		>
 			{shown ?? chosen?.label ?? placeholder}
@@ -170,47 +163,36 @@
 			class={['shrink-0 text-muted-foreground', inline ? 'size-3' : 'size-4']}
 		/>
 	</Popover.Trigger>
-	<Popover.Content
-		collisionPadding={{ top: 8, right: 8, left: 8, bottom: clearOfTabBar }}
-		onOpenAutoFocus={focusOnOpen}
-	>
-		<Command.Root
-			shouldFilter={false}
-			loop
-			disableInitialScroll
-			bind:value={highlighted}
-			onkeydown={searchFromList}
+	{#if !phone.current}
+		<Popover.Content
+			size="wide"
+			collisionPadding={{ top: 8, right: 8, left: 8, bottom: clearOfTabBar }}
+			onOpenAutoFocus={focusOnOpen}
 		>
-			<Command.Input
-				bind:ref={searchField}
-				bind:value={search}
-				aria-label={searchLabel}
-				placeholder="Search"
-			/>
-			<Command.List bind:ref={list} aria-label="Choices">
-				{#each matches as entry, index (index)}
-					{#if separated(matches, index)}
-						<div class="my-1"><Separator decorative /></div>
-					{/if}
-					{#if 'group' in entry}
-						<Command.Group label={entry.group}>
-							{#each entry.choices as choice (choice.value)}
-								{@render item(choice, entry.group)}
-							{/each}
-						</Command.Group>
-					{:else}
-						{@render item(entry)}
-					{/if}
-				{/each}
-			</Command.List>
-			{#if matches.length === 0}
-				<p class="px-3 py-6 text-center text-sm text-muted-foreground">0 matches</p>
-			{/if}
-		</Command.Root>
-		{#if optIn}
-			<div class="shrink-0 border-t px-3 py-2">
-				<OptInChoice bind:checked={optedIn} label={optIn.label} current={optIn.current} />
-			</div>
-		{/if}
-	</Popover.Content>
+			{@render body('popover')}
+		</Popover.Content>
+	{/if}
 </Popover.Root>
+
+{#if phone.current && everOpened}
+	<Dialog.Root bind:open>
+		<Dialog.Content
+			side="bottom"
+			layout="sheet"
+			aria-label={fieldName}
+			returnFocus={{ opener: (opened) => opened ?? field, fallback: mainRegion }}
+			onOpenAutoFocus={focusOnOpen}
+			{@attach viewportPadding}
+		>
+			{#snippet bar()}
+				<div class="flex items-baseline justify-between gap-3">
+					<span class="min-w-0 truncate font-medium">{context?.title ?? fieldName}</span>
+					{#if context?.amount !== undefined}
+						<span class="shrink-0 tabular-nums">{context.amount}</span>
+					{/if}
+				</div>
+			{/snippet}
+			{@render body('sheet')}
+		</Dialog.Content>
+	</Dialog.Root>
+{/if}

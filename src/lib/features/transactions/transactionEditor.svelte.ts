@@ -6,15 +6,26 @@ import { SvelteSet } from 'svelte/reactivity';
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { getAccounts } from '$lib/features/accounts';
+import { getAvailableNow } from '$lib/features/budget';
 import { getShellQueries } from '$lib/features/shell';
+import { attempt } from '$lib/shared/attempt';
 import type { Choices } from '$lib/shared/choices';
 import { DialogSession } from '$lib/shared/dialogSession.svelte';
 import { localIsoDate } from '$lib/shared/domain/date';
-import { errorLabel, thrownErrorLabel } from '$lib/shared/errorLabel';
+import { thrownErrorLabel } from '$lib/shared/errorLabel';
 
 import { categoryChoices, labelOf, rememberCopy, transferChoices } from './categoryChoices';
 import { SPLIT_LINE_LIMIT } from './domain/limits';
+import { laneOf, type RowPatch } from './domain/rowOperations';
 import type { Row } from './registerRows.svelte';
+import {
+	refusalOf,
+	type Creation,
+	type Edit,
+	type KeptDraft,
+	type Problem,
+	type Revision
+} from './submission';
 import { replacementChanges, type TransactionChange } from './transactionChanges';
 import {
 	addLine,
@@ -42,7 +53,6 @@ import {
 } from './transactionDraft';
 
 type Candidates = FunctionReturnType<typeof api.transactions.functions.transferCandidates>;
-type Edit = ReturnType<typeof transactionEdit>['edit'];
 type Kept = Pick<Draft, 'accountId' | 'date'>;
 type Then = 'close' | 'addAnother';
 
@@ -50,7 +60,6 @@ export type DraftFields = Pick<
 	Draft,
 	'accountId' | 'date' | 'payee' | 'direction' | 'amount' | 'memo' | 'remember'
 >;
-export type FocusTarget = Field | { readonly kind: 'payee' };
 export type Confirmation =
 	| {
 			readonly kind: 'replaceTransfer';
@@ -60,16 +69,29 @@ export type Confirmation =
 	| { readonly kind: 'delete' | 'unlock' | 'discard' }
 	| { readonly kind: 'removeWithBank'; readonly importId: Id<'imports'> };
 
-interface Problem {
-	readonly message: string;
-	readonly field?: Field | undefined;
+export interface EditorHost {
+	readonly live: (transactionId: Id<'transactions'>) => Row | undefined;
+	readonly defaultAccountId: () => Id<'accounts'> | undefined;
+	readonly setCleared: (row: Row, checked: boolean) => void;
+	readonly oncreate: (creation: Creation) => void;
+	readonly onrevise: (revision: Revision) => void;
+	readonly onrefused: (kept: KeptDraft) => void;
+	readonly ondone: (message: string, row: Row | undefined) => void;
+	readonly ondeleted: (transactionId: Id<'transactions'>) => void;
 }
 
 const NO_PROBLEM: Problem = { message: '' };
 
+function orNone(text: string) {
+	const trimmed = text.trim();
+	return trimmed === '' ? null : trimmed;
+}
+
 export class TransactionEditor {
 	readonly #accounts = getAccounts();
-	readonly #categories = getShellQueries().categories;
+	readonly #shell = getShellQueries();
+	readonly #categories = this.#shell.categories;
+	readonly #available = getAvailableNow();
 	readonly #create = useMutation(api.transactions.functions.create);
 	readonly #update = useMutation(api.transactions.functions.update);
 	readonly #remove = useMutation(api.transactions.functions.remove);
@@ -80,10 +102,7 @@ export class TransactionEditor {
 	readonly #payeeMemory;
 	readonly #linkCandidates;
 
-	readonly #live: (transactionId: Id<'transactions'>) => Row | undefined;
-	readonly #defaultAccountId: () => Id<'accounts'> | undefined;
-	readonly #ondone: (message: string) => void;
-	readonly #ondeleted: (transactionId: Id<'transactions'>) => void;
+	readonly #host: EditorHost;
 	readonly #session = new DialogSession<object, 'write'>();
 	readonly #memosShown = new SvelteSet<number | undefined>();
 	#open = $state(false);
@@ -102,7 +121,7 @@ export class TransactionEditor {
 	#retrying = $state(false);
 
 	readonly transaction: Row | undefined = $derived.by(
-		() => this.#opened && (this.#live(this.#opened._id) ?? this.#opened)
+		() => this.#opened && (this.#host.live(this.#opened._id) ?? this.#opened)
 	);
 	readonly saving = $derived.by(() => this.#session.pending('write'));
 	readonly #draft = $derived.by(() => this.#following(this.#typed));
@@ -145,11 +164,17 @@ export class TransactionEditor {
 	);
 	readonly locked = $derived.by(() => this.transaction?.reconciled === true);
 	readonly startingBalance = $derived.by(() => this.transaction?.startingBalance === true);
-	readonly startsAtPayee = $derived.by(
-		() => this.transaction === undefined && this.#defaultAccountId() !== undefined
-	);
 	readonly accountShownAsContext = $derived.by(
-		() => this.startsAtPayee && !this.#changingAccount && this.invalidField?.kind !== 'account'
+		() =>
+			this.transaction === undefined &&
+			this.#host.defaultAccountId() !== undefined &&
+			!this.#changingAccount &&
+			this.invalidField?.kind !== 'account'
+	);
+	readonly clearable = $derived.by(() =>
+		this.transaction?.reconciled === false && this.#host.defaultAccountId() === undefined
+			? this.transaction
+			: undefined
 	);
 	readonly approvesWithoutEdits = $derived.by(
 		() => this.transaction?.approved === false && !this.#changed
@@ -214,16 +239,8 @@ export class TransactionEditor {
 		thrownErrorLabel(this.#linkCandidates.error, 'Import match')
 	);
 
-	constructor(options: {
-		readonly live: (transactionId: Id<'transactions'>) => Row | undefined;
-		readonly defaultAccountId: () => Id<'accounts'> | undefined;
-		readonly ondone: (message: string) => void;
-		readonly ondeleted: (transactionId: Id<'transactions'>) => void;
-	}) {
-		this.#live = options.live;
-		this.#defaultAccountId = options.defaultAccountId;
-		this.#ondone = options.ondone;
-		this.#ondeleted = options.ondeleted;
+	constructor(host: EditorHost) {
+		this.#host = host;
 		this.#payeeMemory = useQuery(
 			api.payees.functions.lastCategory,
 			() => (this.#open ? memoryQuery(this.#draft) : undefined) ?? 'skip'
@@ -246,6 +263,19 @@ export class TransactionEditor {
 		this.#open = true;
 	}
 
+	resume({ row, draft, problem }: KeptDraft) {
+		this.#opened = row;
+		this.#start();
+		this.#typed = draft;
+		this.#problem = problem;
+		this.#showMemosOf(draft);
+		this.#open = true;
+	}
+
+	leave() {
+		if (this.#open && !this.saving && !this.#changed) this.#close();
+	}
+
 	requestOpen(next: boolean) {
 		if (next) return;
 		if (this.#open && !this.saving && this.#changed) this.ask({ kind: 'discard' });
@@ -259,7 +289,7 @@ export class TransactionEditor {
 		this.#typed = {
 			...openDraft({
 				saved: this.transaction,
-				defaultAccountId: this.#defaultAccountId(),
+				defaultAccountId: this.#host.defaultAccountId(),
 				accounts: this.#accounts.all,
 				today: localIsoDate(new Date())
 			}),
@@ -268,8 +298,12 @@ export class TransactionEditor {
 		this.#untouched = this.#typed;
 		this.#changingAccount = false;
 		this.#memosShown.clear();
-		if (this.#typed.memo !== '') this.#memosShown.add(undefined);
-		for (const line of this.#typed.lines) if (line.memo !== '') this.#memosShown.add(line.key);
+		this.#showMemosOf(this.#typed);
+	}
+
+	#showMemosOf(draft: Draft) {
+		if (draft.memo !== '') this.#memosShown.add(undefined);
+		for (const line of draft.lines) if (line.memo !== '') this.#memosShown.add(line.key);
 	}
 
 	#close() {
@@ -315,7 +349,7 @@ export class TransactionEditor {
 		return { field: { kind, key: first.key }, picks };
 	}
 
-	addLine(): FocusTarget | undefined {
+	addLine(): Field | undefined {
 		if (!this.split.canAdd) return undefined;
 		this.#problem = NO_PROBLEM;
 		this.#apply(addLine(this.#draft));
@@ -323,7 +357,7 @@ export class TransactionEditor {
 		return added && { kind: 'lineCategory', key: added.key };
 	}
 
-	removeLine(key: number): FocusTarget | undefined {
+	removeLine(key: number): Field | undefined {
 		const index = this.lines.findIndex((line) => line.key === key);
 		this.#apply(removeLine(this.#draft, key));
 		const next = this.lines[Math.min(index, this.lines.length - 1)];
@@ -335,7 +369,11 @@ export class TransactionEditor {
 	}
 
 	lineChoices(categoryId: string): Choices {
-		return categoryChoices(this.#categories.data, savedCategoryOf(this.transaction, categoryId));
+		return categoryChoices(
+			this.#categories.data,
+			this.#available,
+			savedCategoryOf(this.transaction, categoryId)
+		);
 	}
 
 	memoShown(lineKey?: number) {
@@ -344,6 +382,10 @@ export class TransactionEditor {
 
 	showMemo(lineKey?: number) {
 		this.#memosShown.add(lineKey);
+	}
+
+	setCleared(checked: boolean) {
+		if (this.clearable && !this.saving) this.#host.setCleared(this.clearable, checked);
 	}
 
 	changeAccount() {
@@ -364,7 +406,7 @@ export class TransactionEditor {
 			payee: name,
 			filledFrom: filledFrom && renamesSaved ? { ...filledFrom, payeeName: name } : filledFrom
 		});
-		this.#ondone('Payee renamed');
+		this.#host.ondone('Payee renamed', this.transaction);
 	}
 
 	#rebase(savedToo: boolean, draft: Draft) {
@@ -382,7 +424,7 @@ export class TransactionEditor {
 		this.#replacing = null;
 	}
 
-	confirm(): Promise<FocusTarget | undefined> {
+	confirm(): Promise<Field | undefined> {
 		const confirmation = this.#confirmation;
 		switch (confirmation?.kind) {
 			case 'replaceTransfer':
@@ -403,13 +445,13 @@ export class TransactionEditor {
 		}
 	}
 
-	submit(): Promise<FocusTarget | undefined> {
+	submit(): Promise<Field | undefined> {
 		return this.approvesWithoutEdits ? this.#approveSaved() : this.save('close');
 	}
 
-	async save(then: Then): Promise<FocusTarget | undefined> {
+	async save(then: Then): Promise<Field | undefined> {
 		const { payload } = this.#view;
-		if (this.saving || payload.kind === 'waiting') return undefined;
+		if (!this.#open || this.saving || payload.kind === 'waiting') return undefined;
 		if (payload.kind === 'invalid') {
 			this.#problem = 'draft';
 			return payload.field;
@@ -452,22 +494,73 @@ export class TransactionEditor {
 		return replacing ? this.#saveFields('close', replacing.edit) : Promise.resolve(undefined);
 	}
 
-	async #saveFields(then: Then, fields: Fields | Edit): Promise<FocusTarget | undefined> {
+	#laneFor(then: Then, fields: Fields | Edit) {
+		return laneOf({
+			split: fields.splits !== undefined,
+			transfer: fields.transferAccountId !== undefined,
+			unlocksReconciled: this.#unlocked || this.locked,
+			expectsUnchanged:
+				'transactionId' in fields &&
+				(fields.expectedSplit !== undefined || fields.expectedTransfer !== undefined),
+			addAnother: then === 'addAnother',
+			date: fields.date,
+			cutoverDate: this.#shell.settings.data?.cutoverDate ?? undefined
+		});
+	}
+
+	async #saveFields(then: Then, fields: Fields | Edit): Promise<Field | undefined> {
+		const sent = { row: this.transaction, draft: this.#draft };
+		if (this.#laneFor(then, fields) === 'guarded') return this.#saveHere(then, fields, sent);
+		const { row, draft } = sent;
+		const shown = this.#shownAs(fields);
+		if (!('transactionId' in fields)) this.#host.oncreate({ draft, fields, shown });
+		else if (row) this.#host.onrevise({ row, draft, fields, shown });
+		this.#close();
+		return undefined;
+	}
+
+	#shownAs(fields: Fields | Edit): Required<RowPatch> {
+		const categoryId = fields.categoryId ?? null;
+		return {
+			accountId: fields.accountId,
+			accountName: this.accountName,
+			date: fields.date,
+			amount: fields.amount,
+			payeeName: orNone(fields.payee),
+			memo: orNone(fields.memo),
+			categoryId,
+			categoryName: categoryId && (labelOf(this.choices, categoryId) ?? 'Category'),
+			approved: true
+		};
+	}
+
+	async #saveHere(
+		then: Then,
+		fields: Fields | Edit,
+		sent: Omit<KeptDraft, 'problem'>
+	): Promise<Field | undefined> {
 		const kept = { accountId: this.fields.accountId, date: this.fields.date };
+		const opening = this.#session.current;
 		const editing = 'transactionId' in fields;
 		const saved =
-			this.transaction?.approved === false ? 'Transaction saved and approved' : 'Transaction saved';
-		let next: FocusTarget | undefined;
+			sent.row?.approved === false ? 'Transaction saved and approved' : 'Transaction saved';
+		let next: Field | undefined;
 		const refused = await this.#write({
 			work: async () => {
-				await ('transactionId' in fields ? this.#update(fields) : this.#create(fields));
+				const call = editing ? this.#update(fields) : this.#create(fields);
+				void attempt(() => call).then((result) => {
+					const stillShown = this.#open && this.#session.current === opening;
+					if (!result.ok && !stillShown)
+						this.#host.onrefused({ ...sent, problem: refusalOf(result.error, 'Save') });
+				});
+				await call;
 			},
 			operation: 'Save',
 			done: editing ? saved : 'Transaction added',
 			...(then === 'addAnother' && {
 				succeeded: () => {
 					this.#start(kept);
-					next = { kind: 'payee' };
+					next = { kind: 'amount' };
 				}
 			})
 		});
@@ -487,18 +580,19 @@ export class TransactionEditor {
 		readonly done: string;
 		readonly succeeded?: (value: A) => void;
 	}): Promise<Field | undefined> {
-		this.#actedOn = this.transaction;
+		const row = this.transaction;
+		this.#actedOn = row;
 		const result = await this.#session.run('write', work);
 		this.keep();
 		if (result.ok) {
 			this.#problem = NO_PROBLEM;
 			succeeded(result.value);
-			this.#ondone(done);
+			this.#host.ondone(done, row);
 			return undefined;
 		}
-		const field = result.error?.field === 'date' ? { kind: 'date' as const } : undefined;
-		this.#problem = { message: errorLabel(result.error, operation), field };
-		return field;
+		const problem = refusalOf(result.error, operation);
+		this.#problem = problem;
+		return problem.field;
 	}
 
 	async #approveSaved() {
@@ -554,7 +648,7 @@ export class TransactionEditor {
 			operation: 'Delete',
 			done: 'Transaction deleted',
 			succeeded: () => {
-				this.#ondeleted(transactionId);
+				this.#host.ondeleted(transactionId);
 				this.#close();
 			}
 		});

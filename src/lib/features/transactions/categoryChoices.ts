@@ -1,6 +1,8 @@
 import type { FunctionReturnType } from 'convex/server';
 
 import type { api } from '$convex/_generated/api';
+import type { Id } from '$convex/_generated/dataModel';
+import type { AvailableNow } from '$lib/features/budget';
 import type { Choices } from '$lib/shared/choices';
 import { optionOf, unlisted, type AccountChoice } from './transactionDraft';
 
@@ -10,15 +12,22 @@ export const TRANSFER_GROUP = 'Transfer';
 
 export function categoryChoices(
 	list: CategoryList | undefined,
-	saved?: { readonly id: string; readonly name: string | undefined }
+	available: Pick<AvailableNow, 'of'>,
+	saved?: { readonly id: Id<'categories'>; readonly name: string | undefined }
 ): Choices {
 	const keepSaved = saved !== undefined && (list === undefined || unlisted(list, saved.id));
 	return [
-		...(keepSaved ? [{ value: saved.id, label: saved.name ?? '' }] : []),
+		...(keepSaved
+			? [{ value: saved.id, label: saved.name ?? '', cents: available.of(saved.id) }]
+			: []),
 		...(list?.readyToAssignId ? [{ value: list.readyToAssignId, label: 'Ready to Assign' }] : []),
 		...(list?.groups ?? []).map((group) => ({
 			group: group.name,
-			choices: group.categories.map((category) => ({ value: category._id, label: category.name }))
+			choices: group.categories.map((category) => ({
+				value: category._id,
+				label: category.name,
+				cents: available.of(category._id)
+			}))
 		}))
 	];
 }

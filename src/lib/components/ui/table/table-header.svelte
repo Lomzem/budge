@@ -6,17 +6,17 @@
 		ref = $bindable(null),
 		class: className,
 		children,
-		labels = 'always',
+		labels = 'shown',
 		...restProps
 	}: WithElementRef<HTMLAttributes<HTMLTableSectionElement>> & {
-		labels?: 'always' | 'lg';
+		labels?: 'shown' | 'spoken';
 	} = $props();
 </script>
 
 <thead
 	bind:this={ref}
 	data-slot="table-header"
-	class={cn('[&_tr]:border-b', labels === 'lg' && '@max-lg:sr-only', className)}
+	class={cn('[&_tr]:border-b', labels === 'spoken' && 'sr-only', className)}
 	{...restProps}
 >
 	{@render children?.()}

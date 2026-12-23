@@ -77,12 +77,19 @@ export const plaid = {
 				await expect(sandbox).toContainText('Synced 2 hours ago');
 			});
 
-			await step('Sync now and Reconnect are unavailable, and say why', async () => {
-				for (const name of ['Sync now', 'Reconnect']) {
-					const button = sandbox.getByRole('button', { name, exact: true });
-					await expect(button).toHaveAttribute('aria-disabled', 'true');
-					await expect(button).toHaveAccessibleDescription(noLogin);
+			await step('Sync now and the menu’s Reconnect are unavailable, and say why', async () => {
+				const actions = sandbox.getByRole('button', { name: 'Sample Bank (Sandbox) actions' });
+				await expect(sandbox.getByRole('button', { name: 'Reconnect' })).toHaveCount(0);
+				await actions.click();
+				for (const action of [
+					page.getByRole('menuitem', { name: 'Reconnect', exact: true }),
+					sandbox.getByRole('button', { name: 'Sync now', exact: true, includeHidden: true })
+				]) {
+					await expect(action).toHaveAttribute('aria-disabled', 'true');
+					await expect(action).toHaveAccessibleDescription(noLogin);
 				}
+				await page.keyboard.press('Escape');
+				await expect(actions).toBeFocused();
 				await sandbox.getByRole('button', { name: 'Sync now' }).click({ force: true });
 				await expect(sandbox.getByRole('status')).toHaveText('');
 			});

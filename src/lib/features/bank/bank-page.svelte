@@ -211,7 +211,7 @@
 						Review {formatBankChangeCount(bankChangeCount.data)}
 					</a>
 				{/if}
-				<ul aria-label="Bank Connections" class="flex flex-col gap-4">
+				<ul aria-label="Bank Connections" class="flex flex-col divide-y border-t">
 					{#each connections as connection (connection._id)}
 						<li>
 							<ConnectionCard

@@ -2,11 +2,15 @@
 	import { Progress } from '$lib/components/ui/progress';
 	import type { TargetProgress } from './status';
 
-	let { target, name }: { target: TargetProgress; name: string } = $props();
+	let {
+		target,
+		name,
+		quiet = false
+	}: { target: TargetProgress; name: string; quiet?: boolean } = $props();
 	const dated = $derived(target.definition.kind === 'byDate');
 </script>
 
-{#if dated}
+{#if dated && !quiet}
 	<span class="block text-xs whitespace-normal text-muted-foreground">This month's funding</span>
 {/if}
 <Progress

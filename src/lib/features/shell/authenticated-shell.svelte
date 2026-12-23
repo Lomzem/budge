@@ -8,7 +8,12 @@
 	import { Accounts, setAccounts } from '$lib/features/accounts';
 	import { SignOutButton } from '$lib/features/auth';
 	import { BankConnections, setBankConnections } from '$lib/features/bank';
-	import { BudgetMonth, setBudgetMonth } from '$lib/features/budget';
+	import {
+		BudgetMonth,
+		CurrentMonthAvailable,
+		setAvailableNow,
+		setBudgetMonth
+	} from '$lib/features/budget';
 	import { readCallError } from '$lib/shared/attempt';
 	import { isIsoMonth } from '$lib/shared/domain/date';
 	import { errorLabel } from '$lib/shared/errorLabel';
@@ -19,7 +24,11 @@
 	import { setShellQueries, ShellQueries } from './shellQueries.svelte';
 	import SidebarAccounts from './sidebar-accounts.svelte';
 
-	let { children }: { children: Snippet } = $props();
+	let {
+		onadd,
+		showTabBar = true,
+		children
+	}: { onadd: () => void; showTabBar?: boolean; children: Snippet } = $props();
 
 	function monthTheBudgetLinkNames(url: URL) {
 		const linked = url.searchParams.get('month');
@@ -35,6 +44,7 @@
 	setBankConnections(bank);
 	const budget = new BudgetMonth(monthTheBudgetLinkNames(page.url));
 	setBudgetMonth(budget);
+	setAvailableNow(new CurrentMonthAvailable(budget));
 	const shell = new ShellQueries();
 	setShellQueries(shell);
 
@@ -77,6 +87,8 @@
 	<ShellFrame
 		counts={settled ? counts : undefined}
 		accounts={settled ? sidebarAccounts : undefined}
+		onadd={settled && accounts.all.length > 0 ? onadd : undefined}
+		{showTabBar}
 		children={settled ? children : undefined}
 	/>
 {/if}
