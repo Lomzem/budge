@@ -1,6 +1,6 @@
 ---
 name: verify-transactions-queue
-description: 'Check the Transactions register (RegisterController, the Categorize sheet and the Composer) against a TLA+ model and the real code. Use when a change touches rowOperations.ts, triageQueue.ts, heldOrder.ts, outgoingRows.ts, or register, triage, composer, selection, registerUndo, registerRows or registerFilters in src/lib/features/transactions, the transaction functions in convex/transactions, or the convex and convex-svelte versions, and when an approval, Category, Undo, selection, new Transaction or Categorize card shows the wrong thing, moves, duplicates or disappears.'
+description: 'Check the Transactions register (RegisterController, the Categorize sheet and the Composer) against a TLA+ model and the real code. Use when a change touches rowOperations.ts, triageQueue.ts, heldOrder.ts, outgoingRows.ts, or register, triage, composer, selection, registerUndo, registerRows, registerFilters or paginatedQuery in src/lib/features/transactions, the transaction functions in convex/transactions, or the convex and convex-svelte versions, and when an approval, Category, Undo, selection, new Transaction or Categorize card shows the wrong thing, moves, duplicates or disappears.'
 ---
 
 # Verify the transactions queue
@@ -11,10 +11,10 @@ The TLA+ model in `verify/transactions-queue/RegisterOperations.tla` covers one 
 
 ## Does my change touch it?
 
-Sync commit: `d60f28c`. At this commit the model was last confirmed to describe the code.
+Sync commit: `8cb7c87`. At this commit the model was last confirmed to describe the code.
 
 ```sh
-git diff d60f28c -- src/lib/features/transactions convex/transactions package.json bun.lock
+git diff 8cb7c87 -- src/lib/features/transactions convex/transactions package.json bun.lock
 ```
 
 Compare the diff with this list. If it changes a listed function, or a `convex`, `convex-svelte` or `svelte` version, run the check.
@@ -31,6 +31,7 @@ Compare the diff with this list. If it changes a listed function, or a `convex`,
 | `selection.svelte.ts`                                                | `settle`, `set`, `clear`, `mark`, `owns`, `of`                                                                                                                                                                                                                                                                                                            |
 | `registerUndo.svelte.ts`                                             | `begin`, `claimUndo`, `clearSelection`, `take`, `retiring`, `#retireAt`, `#isRetired`, `destroy`                                                                                                                                                                                                                                                          |
 | `registerRows.svelte.ts`, `registerFilters.svelte.ts`, `rowFacts.ts` | `#arrive` over the two lists, `filtering`, `byPayee`, `change`, and which of a Transfer, a split and a Category a row shows                                                                                                                                                                                                                               |
+| `paginatedQuery.svelte.ts`                                           | `start`: every list of a transition has its new rows before an arrival is reported                                                                                                                                                                                                                                                                        |
 
 Outside that folder it covers `list`, `create`, `update`, `categorize`, `categorizeMany`, `undoCategorizeMany`, `approve`, `approveAll`, `approveMany` and `unapprove` in `convex/transactions`, and the order of refusals, transitions and list callbacks in `node_modules/convex/src/browser/sync/`.
 
@@ -45,9 +46,9 @@ bun verify/transactions-queue/check.ts
 
 The check takes about a minute. It needs `mise`, which supplies the pinned Java and TLC. It writes its scratch files to `TMPDIR`.
 
-At the sync commit it exits 1. The six `finding` lines say `FAIL`, one for each open bug below. Every other line says `ok`. Any other `FAIL` is new.
+At the sync commit it exits 0 and every line says `ok`. Any `FAIL` is new.
 
-Read each TLC result with the `/statechart` skill. The model is `verify/transactions-queue/RegisterOperations.tla`, the configs are the `.cfg` files beside it, and the plain-English view is `RegisterOperations.view.mjs`. `RegisterOperationsChart.cfg` is small enough to draw in full. The other configs exceed the chart size, so read their report. They describe the code as written, so a config that reaches an open finding stops there.
+Read each TLC result with the `/statechart` skill. The model is `verify/transactions-queue/RegisterOperations.tla`, the configs are the `.cfg` files beside it, and the plain-English view is `RegisterOperations.view.mjs`. `RegisterOperationsChart.cfg` is small enough to draw in full. The other configs exceed the chart size, so read their report. They describe the code as written, so a config that reaches an open finding stops there. None is open at the sync commit.
 
 ## What it promises
 
@@ -64,35 +65,39 @@ Read each TLC result with the `/statechart` skill. The model is `verify/transact
 | `SilentAfterDestroy` | A closed page sets no error, offers no Undo and opens no editor.                                           | An editor or a message appears on another page.                                       |
 | `RefusalReturns`     | A refused pick always comes back: as a card, or as a message once the sheet is closed.                     | A row stays uncategorized and nobody says so.                                         |
 | `CardMovesByHand`    | The sheet leaves a card that still needs a Category only when the user picks, skips or goes back.          | The user categorizes the wrong Transaction.                                           |
+| `NeverRejects`       | The page never asks the server to put a Category over a Transfer or a split that it already has.           | The server refuses a pick that the page should not have offered.                      |
 
 TLC also reports a deadlock when the page stops with a request unanswered.
 
 ## Findings
 
-Six bugs are open at the sync commit. The model gives the shortest path to each, and the real code follows it to the same bad state. `FINDINGS` in `check.ts` names the config, the rule and the `Fixes` entry that models a repair. With all six repairs on, every rule holds in every config.
+No bug is open at the sync commit. `FINDINGS` and `Fixes` are empty.
 
-- `NoLateHandOff` breaks `SilentAfterDestroy`: in the sheet, pick a Transfer whose other side is already imported, then leave the page while the lookup is out. The lookup answers, and `#afterSave` in `triage.svelte.ts` still calls `#handOff`. The editor opens on whatever page the user went to.
-- `BulkUpdatesHeld` breaks `LatestWins`: under the Unapproved filter, change the Category of a row, so that the row is held. Then press Approve. `approveEvery` in `register.svelte.ts` never updates the held snapshot, so the approved row stays on the page as unapproved. A refused change on that row shows the same stale snapshot, which breaks `RefusalRestores` too.
-- `KnowOwnCreates` breaks `NoDuplicateCreate`: add a Transaction while the list does not show it, for example under another filter or while the list loads. Add an identical one, then return to a list that holds the first. `#create` in `composer.svelte.ts` recorded only the ids on the page, so `reconcileOutgoing` takes the first row for the second, and the pending one is hidden until its answer arrives.
-- `HoldWithinSection` breaks `NoMoveUnderFinger`: press Approve all, then change the Category of an approved row before the answer. `placeFor` in `domain/heldOrder.ts` places the held row after its old neighbour, which was in the Unapproved section. When that neighbour moves into Approved, the held row jumps with it.
-- `SheetWaitsForTransfer` breaks `LatestWins`: in the sheet, pick a Transfer, press Back, and pick a Category instead. The register locks the picker while a Transfer is being saved (`isPickerLocked`). `pick` in `triage.svelte.ts` does not. The Transfer lands over the newer pick, and the server then refuses the Category.
-- `SettleOncePerAnswer` breaks `CardMovesByHand`: approve a row that has no Category, then open the sheet on it. The register without a filter is two lists, and each calls `#arrive` in `registerRows.svelte.ts`. When the approval arrives, the row has left the first list and is not yet in the second, so `triage.settle` moves to another card.
+Six bugs that this model found are fixed. Each one is now a broken variant in `CONTROLS`, and its path reached the same bad state on the real code before the fix.
+
+- `LateHandOff` breaks `SilentAfterDestroy`: in the sheet, pick a Transfer whose other side is already imported, then leave the page while the lookup is out. The editor opened on whatever page the user went to. Now `edit` in `register.svelte.ts` does nothing after the page closes.
+- `BulkLeavesHeld` breaks `LatestWins`: under the Unapproved filter, change the Category of a row, so that the row is held. Then press Approve. The held snapshot was never updated, so the approved row stayed on the page as unapproved. A refused change on that row broke `RefusalRestores` the same way. Now `approveEvery` and `categorizeSelected` confirm through `#confirm`, which updates the snapshot of every row they changed.
+- `ForgetOwnCreates` breaks `NoDuplicateCreate`: add a Transaction while the list does not show it, add an identical one, then return to a list that holds the first. The first row was taken for the second, and the pending one was hidden. Now `#create` in `composer.svelte.ts` also knows every id that the Composer created.
+- `AnchorAcrossSections` breaks `NoMoveUnderFinger`: press Approve all, then change the Category of an approved row before the answer. The held row jumped along with its old neighbour from the Unapproved section. Now `hold` in `domain/heldOrder.ts` keeps one order for each section, so a row can only take its place from its own section.
+- `PickOverTransfer` breaks `LatestWins`: in the sheet, pick a Transfer, press Back, and pick a Category instead. The Transfer landed over the newer pick, and the server then refused the Category. Now `pick` in `triage.svelte.ts` respects `isPickerLocked`. This was the only path to a request that the server rejects, so `NeverRejects` holds now.
+- `SettleMidAnswer` breaks `CardMovesByHand`: approve a row that has no Category, then open the sheet on it. When the approval arrived, the row had left the Unapproved list and was not yet in the Approved one, so the sheet moved to another card. Now `start` in `paginatedQuery.svelte.ts` reports an arrival after the client has updated every list.
 
 ## Read a failure
 
 One bug often fails several lines. Read the `real code against X` lines first, because they name the bug.
 
-| Line that fails                             | Meaning                                                            | Next step                                                                                                                          |
-| ------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `code references`                           | Code moved, or a tagged line is gone.                              | If it only moved, update the tag. If it is gone or its behaviour changed, update the action.                                       |
-| `real code against X` with `HAS THIS BUG`   | The real code follows the path of broken variant X to its bad end. | This is a real bug. Fix the product code.                                                                                          |
-| `finding X` with `HAS THIS BUG`             | An open bug from the list above.                                   | Fix the product code, then follow step 3 of "Update it".                                                                           |
-| `finding X` with `no longer does this`      | The bug is gone, or the model no longer matches the code.          | If you fixed it, follow step 3 of "Update it". If not, find out why.                                                               |
-| `replay ...` with `real code disagrees`     | The real code and the model part at the named state.               | Read the steps and the expected and received values in the named file. The model predicted "expected". Decide which side is wrong. |
-| `findings repaired ...` or `as written ...` | The model breaks a rule.                                           | Replay that `tlc.txt`, as below.                                                                                                   |
-| `control ...`                               | A broken variant is no longer caught.                              | The rule or the variant lost its force. Restore it. Do not delete the control.                                                     |
-| `rare ...` or `every step replayed`         | No replay reaches a step of the model.                             | Restore the path to it, or add a rule to `RARE_STEPS` that TLC breaks on that step.                                                |
-| anything with `did not run`                 | The replay itself crashed.                                         | Read the named file. It says nothing about the code.                                                                               |
+| Line that fails                             | Meaning                                                                | Next step                                                                                                                                      |
+| ------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `code references`                           | Code moved, or a tagged line is gone.                                  | If it only moved, update the tag. If it is gone or its behaviour changed, update the action.                                                   |
+| `real code against X` with `HAS THIS BUG`   | The real code follows the path of broken variant X to its bad end.     | This is a real bug. Fix the product code.                                                                                                      |
+| `finding X` with `HAS THIS BUG`             | An open bug that `FINDINGS` lists.                                     | Fix the product code, then follow step 3 of "Update it".                                                                                       |
+| `finding X` with `no longer does this`      | The bug is gone, or the model no longer matches the code.              | If you fixed it, follow step 3 of "Update it". If not, find out why.                                                                           |
+| `replay ...` with `real code disagrees`     | The real code and the model part at the named state.                   | Read the steps and the expected and received values in the named file. The model predicted "expected". Decide which side is wrong.             |
+| `findings repaired ...` or `as written ...` | The model breaks a rule.                                               | Replay that `tlc.txt`, as below.                                                                                                               |
+| `control ...`                               | A broken variant is no longer caught.                                  | The rule or the variant lost its force. Restore it. Do not delete the control.                                                                 |
+| `barred ...`                                | The broken variant no longer reaches a step that the code cannot take. | The step or the variant lost its force. Restore it.                                                                                            |
+| `every step replayed`                       | No replay reaches a step of the model.                                 | Restore the path to it. If TLC proves that the code cannot take the step, make that a rule in every config and add the step to `BARRED_STEPS`. |
+| anything with `did not run`                 | The replay itself crashed.                                             | Read the named file. It says nothing about the code.                                                                                           |
 
 To tell a real bug from a modeling error, replay the counterexample on the real code:
 
@@ -100,7 +105,7 @@ To tell a real bug from a modeling error, replay the counterexample on the real 
 bun verify/transactions-queue/check.ts --replay TLC_OUTPUT
 ```
 
-`TLC_OUTPUT` is any `tlc.txt` under the folder that the check prints last. `real code agrees` means the real code reaches the same bad state: it is a real bug. `real code disagrees` means the model is wrong, or your change moved the code away from it. A `findings repaired` path assumes the six repairs, so it can also disagree because of one of them.
+`TLC_OUTPUT` is any `tlc.txt` under the folder that the check prints last. `real code agrees` means the real code reaches the same bad state: it is a real bug. `real code disagrees` means the model is wrong, or your change moved the code away from it. A `findings repaired` path assumes the repairs in `Fixes`, so it can also disagree because of one of them.
 
 Never weaken a rule, raise a guard or delete a control to get a pass. If the current code breaks a rule, report the steps.
 
@@ -140,4 +145,5 @@ Every step uses up a bound, so a run always ends. The rules say nothing about an
 - Suggestions, remembered Categories, cleared state, deletion, matching, bank changes, search, the Uncategorized filter, and lists longer than one page.
 - Two refused picks when the sheet closes. `close` names only the first one.
 - The 250 ms pause after a new card is not in the model. Every replay also taps too early and expects no effect.
+- The server refusing a Category over a Transfer or a split. The page cannot send that request, so no replay reaches the refusal.
 - Focus, receipts, messages, reconnects and how the page looks.

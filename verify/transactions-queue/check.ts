@@ -26,6 +26,7 @@ const SOURCES: Readonly<Record<string, string>> = {
 	und: `${FEATURE}/registerUndo.svelte.ts`,
 	hel: `${FEATURE}/heldOrder.svelte.ts`,
 	row: `${FEATURE}/registerRows.svelte.ts`,
+	pag: `${FEATURE}/paginatedQuery.svelte.ts`,
 	fil: `${FEATURE}/registerFilters.svelte.ts`,
 	fac: `${FEATURE}/rowFacts.ts`,
 	srv: 'convex/transactions/functions.ts',
@@ -70,7 +71,17 @@ const CONTROLS: readonly Control[] = [
 	{ scope: 'RegisterOperations', rule: 'SilentAfterDestroy', variant: 'NoDestroyCheck' },
 	{ scope: 'RegisterOperationsTriage', rule: 'RefusalReturns', variant: 'SwallowLateRefusal' },
 	{ scope: 'RegisterOperationsTriage', rule: 'CardMovesByHand', variant: 'RefusalJumps' },
-	{ scope: 'RegisterOperationsTriage', rule: 'CardMovesByHand', variant: 'LeaveAnyVisit' }
+	{ scope: 'RegisterOperationsTriage', rule: 'CardMovesByHand', variant: 'LeaveAnyVisit' },
+	{ scope: 'RegisterOperationsTriage', rule: 'SilentAfterDestroy', variant: 'LateHandOff' },
+	{ scope: 'RegisterOperationsHeld', rule: 'LatestWins', variant: 'BulkLeavesHeld' },
+	{ scope: 'RegisterOperationsCreate', rule: 'NoDuplicateCreate', variant: 'ForgetOwnCreates' },
+	{
+		scope: 'RegisterOperationsSections',
+		rule: 'NoMoveUnderFinger',
+		variant: 'AnchorAcrossSections'
+	},
+	{ scope: 'RegisterOperationsTriage', rule: 'LatestWins', variant: 'PickOverTransfer' },
+	{ scope: 'RegisterOperationsCards', rule: 'CardMovesByHand', variant: 'SettleMidAnswer' }
 ];
 
 interface Finding {
@@ -79,18 +90,20 @@ interface Finding {
 	readonly repair: string;
 }
 
-const FINDINGS: readonly Finding[] = [
-	{ scope: 'RegisterOperationsTriage', rule: 'SilentAfterDestroy', repair: 'NoLateHandOff' },
-	{ scope: 'RegisterOperationsHeld', rule: 'LatestWins', repair: 'BulkUpdatesHeld' },
-	{ scope: 'RegisterOperationsCreate', rule: 'NoDuplicateCreate', repair: 'KnowOwnCreates' },
-	{ scope: 'RegisterOperationsSections', rule: 'NoMoveUnderFinger', repair: 'HoldWithinSection' },
-	{ scope: 'RegisterOperationsTriage', rule: 'LatestWins', repair: 'SheetWaitsForTransfer' },
-	{ scope: 'RegisterOperationsCards', rule: 'CardMovesByHand', repair: 'SettleOncePerAnswer' }
-];
+const FINDINGS: readonly Finding[] = [];
 const REPAIRS = FINDINGS.map(({ repair }) => repair);
 
-const RARE_STEPS: readonly Pick<Control, 'scope' | 'rule'>[] = [
-	{ scope: 'RegisterOperationsTriage', rule: 'NeverRejects' }
+interface BarredStep extends Control {
+	readonly step: string;
+}
+
+const BARRED_STEPS: readonly BarredStep[] = [
+	{
+		step: 'reject',
+		scope: 'RegisterOperationsTriage',
+		rule: 'NeverRejects',
+		variant: 'PickOverTransfer'
+	}
 ];
 
 interface Outcome {
@@ -282,16 +295,15 @@ function noteSteps(trace: string) {
 	for (const [, step = ''] of trace.matchAll(/\bdo \|-> "(\w+)"/g)) stepsSeen.add(step);
 }
 
-async function replayRareStep(
-	tools: Tools,
-	out: string,
-	{ scope, rule }: (typeof RARE_STEPS)[number]
-) {
-	const model: Model = { name: `rare ${rule}`, scope, variant: [], repairs: [], rules: [rule] };
-	const reached = await checkModel(tools, out, model, rule);
-	const path = join(out, model.name, 'tlc.txt');
-	noteSteps(await readFile(path, 'utf8'));
-	return [reached, await replay(`replay ${rule}`, path)];
+function checkBarredStep(tools: Tools, out: string, { step, scope, rule, variant }: BarredStep) {
+	const model = {
+		name: `barred ${step}`,
+		scope,
+		variant: [variant],
+		repairs: REPAIRS,
+		rules: [rule]
+	};
+	return checkModel(tools, out, model, rule);
 }
 
 async function replayRandomRuns(tools: Tools, out: string, scope: Scope): Promise<Outcome> {
@@ -327,6 +339,7 @@ async function checkEveryStepReplayed(): Promise<Outcome> {
 			([, first = '', second]) => (second === undefined ? [first] : [first, second])
 		)
 	);
+	for (const { step } of BARRED_STEPS) steps.delete(step);
 	const missed = [...steps].filter((step) => !stepsSeen.has(step));
 	return {
 		name: 'every step replayed',
@@ -373,7 +386,7 @@ async function checkEverything() {
 		}),
 		...CONTROLS.map((control) => () => checkControl(tools, out, control)),
 		...([MIXED, ...SCOPES] as const).map((scope) => () => replayRandomRuns(tools, out, scope)),
-		...RARE_STEPS.map((rare) => () => replayRareStep(tools, out, rare)),
+		...BARRED_STEPS.map((barred) => () => checkBarredStep(tools, out, barred)),
 		...FINDINGS.map((finding) => () => checkFinding(tools, out, finding))
 	];
 	const outcomes: Outcome[][] = [];

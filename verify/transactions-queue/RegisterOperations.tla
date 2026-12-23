@@ -18,6 +18,7 @@
 (*   und  src/lib/features/transactions/registerUndo.svelte.ts             *)
 (*   hel  src/lib/features/transactions/heldOrder.svelte.ts                *)
 (*   row  src/lib/features/transactions/registerRows.svelte.ts             *)
+(*   pag  src/lib/features/transactions/paginatedQuery.svelte.ts           *)
 (*   fil  src/lib/features/transactions/registerFilters.svelte.ts          *)
 (*   fac  src/lib/features/transactions/rowFacts.ts                        *)
 (*   srv  convex/transactions/functions.ts                                 *)
@@ -51,10 +52,10 @@ Breaks == {
     "SettleClobbers", "KeepRefused", "UndoBeforeConfirm", "NoRetire",
     "EndAnyVisit", "ClearAnySelection", "NoHold", "DropRefusedDraft",
     "NoReconcile", "KeepKnown", "NoDestroyCheck", "SwallowLateRefusal",
-    "RefusalJumps", "LeaveAnyVisit" }
+    "RefusalJumps", "LeaveAnyVisit", "LateHandOff", "BulkLeavesHeld",
+    "ForgetOwnCreates", "AnchorAcrossSections", "PickOverTransfer", "SettleMidAnswer" }
 \* One change to the code for each bug that check.ts lists under FINDINGS.
-Fixes == {"NoLateHandOff", "BulkUpdatesHeld", "KnowOwnCreates", "HoldWithinSection",
-          "SheetWaitsForTransfer", "SettleOncePerAnswer"}
+Fixes == {}
 ASSUME Variant \subseteq Breaks /\ Repairs \subseteq Fixes
 
 On(change) == change \in Variant
@@ -82,6 +83,7 @@ VARIABLES
     problem,    \* #problem
     tri,        \* Triage
     outgoing,   \* Composer #outgoing
+    created,    \* Composer #created
     kept,       \* Composer #refused
     editor,     \* the open TransactionEditor, or None
     destroyed,  \* #destroyed
@@ -93,16 +95,16 @@ VARIABLES
 
 State == [view |-> view, list |-> list, more |-> more, asked |-> asked,
           server |-> server, ops |-> ops, held |-> held, undo |-> undo, sel |-> sel,
-          problem |-> problem, tri |-> tri, outgoing |-> outgoing, kept |-> kept,
+          problem |-> problem, tri |-> tri, outgoing |-> outgoing, created |-> created, kept |-> kept,
           editor |-> editor, destroyed |-> destroyed, calls |-> calls,
           budgets |-> budgets, facts |-> facts]
 
 vars == <<view, list, more, asked, server, ops, held, undo, sel, problem, tri,
-          outgoing, kept, editor, destroyed, calls, budgets, facts, page, did>>
+          outgoing, created, kept, editor, destroyed, calls, budgets, facts, page, did>>
 
 \* The configs name it as the VIEW, so that `did` and `page` split no states.
 Distinct == <<view, list, more, asked, server, ops, held, undo, sel, problem, tri,
-              outgoing, kept, editor, destroyed, calls, budgets, facts>>
+              outgoing, created, kept, editor, destroyed, calls, budgets, facts>>
 
 Spend(s, event) == [s EXCEPT !.budgets[event] = @ + 1]
 
@@ -264,7 +266,7 @@ Filtering(name) == name /= "all"
 Admits(name, saved) ==
     IF saved = None THEN FALSE ELSE name = "waiting" => ~saved.approved
 Answer(name, table) == TLCEval([id \in Ids |-> IF Admits(name, table[id]) THEN table[id] ELSE None])
-\* tri:117 return { ...scope, ...args, uncategorized: true as const };
+\* tri:120 return { ...scope, ...args, uncategorized: true as const };
 MoreAnswer(name, table) ==
     TLCEval([id \in Ids |-> IF ~Admits(name, table[id]) THEN None
                     ELSE IF table[id].cat = "none" THEN table[id] ELSE None])
@@ -275,37 +277,42 @@ LiveIds(s) == {id \in Ids : Live(s, id)}
 \* reg:109 const sectionOf
 ApprovedIn(table, id) == table[id].approved
 SectionOf(saved) == IF saved.approved THEN "Approved" ELSE "Unapproved"
+Labels == {"", "Unapproved", "Approved"}
 
-\* A repaired order has this mark between its sections, and no row looks past it.
-Edge == "edge"
 RECURSIVE BeforeHeld(_, _, _)
 BeforeHeld(order, at, placed) ==
-    IF at = 0 THEN 0 ELSE IF order[at] = Edge THEN 0
+    IF at = 0 THEN 0
     ELSE IF order[at] \in SetOf(placed) THEN at ELSE BeforeHeld(order, at - 1, placed)
 RECURSIVE AfterHeld(_, _, _)
 AfterHeld(order, at, placed) ==
-    IF at > Len(order) THEN 0 ELSE IF order[at] = Edge THEN 0
+    IF at > Len(order) THEN 0
     ELSE IF order[at] \in SetOf(placed) THEN at ELSE AfterHeld(order, at + 1, placed)
-\* ord:53 function placeFor(
+\* ord:45 function placeFor(
 PlaceFor(order, at, placed) ==
     LET before == BeforeHeld(order, at - 1, placed)
         after == AfterHeld(order, at + 1, placed)
     IN IF before /= 0 THEN IndexIn(placed, order[before])
        ELSE IF after = 0 THEN 0 ELSE IndexIn(placed, order[after]) - 1
 
+\* ord:62 const order = held.orders.get(label) ?? [];
+\* The rows that a held row takes its place from.
+Neighbours(s, label) ==
+    IF On("AnchorAcrossSections")
+    THEN s.held.orders[""] \o s.held.orders["Unapproved"] \o s.held.orders["Approved"]
+    ELSE s.held.orders[label]
 RECURSIVE PlaceHeld(_, _, _, _)
-PlaceHeld(s, label, at, placed) ==
-    IF at > Len(s.held.order) THEN placed
-    ELSE IF s.held.order[at] = Edge THEN PlaceHeld(s, label, at + 1, placed)
-    ELSE LET id == s.held.order[at]
+PlaceHeld(s, label, i, placed) ==
+    IF i > Len(s.held.orders[label]) THEN placed
+    ELSE LET id == s.held.orders[label][i]
              entry == s.held.rows[id]
              shows == Live(s, id) \/ (Filtering(s.view.name) /\ entry.snapshot /= None)
-         IN PlaceHeld(s, label, at + 1,
+             order == Neighbours(s, label)
+         IN PlaceHeld(s, label, i + 1,
                       IF entry = None THEN placed
-                      ELSE IF entry.section /= label \/ ~shows THEN placed
-                      ELSE InsertAfter(placed, PlaceFor(s.held.order, at, placed), id))
+                      ELSE IF ~shows THEN placed
+                      ELSE InsertAfter(placed, PlaceFor(order, IndexIn(order, id), placed), id))
 
-\* ord:62 export function arrange<
+\* ord:53 export function arrange<
 \* reg:178 readonly #arranged
 Section(s, label) ==
     PlaceHeld(s, label, 1, SelectSeq(Newest, LAMBDA id :
@@ -317,35 +324,31 @@ Listed(s) ==
     IF s.list = None THEN <<>>
     ELSE IF Filtering(s.view.name) THEN Section(s, "")
     ELSE Section(s, "Unapproved") \o Section(s, "Approved")
-OrderToHold(s) ==
-    IF Fixed("HoldWithinSection") /\ ~Filtering(s.view.name)
-    THEN Section(s, "Unapproved") \o <<Edge>> \o Section(s, "Approved") ELSE Listed(s)
+OrdersToHold(s) ==
+    TLCEval([label \in Labels |->
+        IF Filtering(s.view.name) = (label = "") THEN Section(s, label) ELSE <<>>])
 
 SavedRow(s, id) == IF Live(s, id) THEN s.list[id] ELSE s.held.rows[id].snapshot
-\* reg:524 #projected(row: Row): Row {
+\* reg:525 #projected(row: Row): Row {
 Shown(s, id) == Project(s.ops, id, SavedRow(s, id))
 
-\* reg:572 isBusy(row: Row) {
+\* reg:574 isBusy(row: Row) {
 IsBusy(s, id, shown) == Locks(s.ops, id, shown.approved)
 
-\* reg:560 clearHeldOrder() {
-NothingHeld == [order |-> <<>>, rows |-> TLCEval([id \in Ids |-> None])]
+\* reg:562 clearHeldOrder() {
+NothingHeld == [orders |-> TLCEval([label \in Labels |-> <<>>]), rows |-> TLCEval([id \in Ids |-> None])]
 
-\* reg:555 #hold(row: Row) {
-\* hel:34 hold(row: Row, listed: readonly Row[], section: string): boolean {
-\* ord:24 export function hold<
+\* reg:557 #hold(row: Row) {
+\* hel:34 hold(row: Row, shown: readonly Section<Row>[]): boolean {
+\* ord:19 export function hold<
 Holds(s, id) == ~On("NoHold") /\ ~s.view.grouped /\ id \in SetOf(Listed(s))
 Hold(s, id) ==
-    LET saved == SavedRow(s, id)
-        section == IF s.held.rows[id] /= None THEN s.held.rows[id].section
-                   ELSE IF Filtering(s.view.name) THEN "" ELSE SectionOf(saved)
-    IN IF ~Holds(s, id) THEN s
-       ELSE [s EXCEPT !.held = [order |-> OrderToHold(s),
-                                rows |-> [s.held.rows EXCEPT
-                                            ![id] = [section |-> section, snapshot |-> saved]]]]
+    IF ~Holds(s, id) THEN s
+    ELSE [s EXCEPT !.held = [orders |-> OrdersToHold(s),
+                             rows |-> [s.held.rows EXCEPT ![id] = [snapshot |-> SavedRow(s, id)]]]]
 StartsHold(s, id) == Holds(s, id) /\ s.held.rows[id] = None
 
-\* ord:48 export function release<
+\* ord:40 export function release<
 Release(s, id) == [s EXCEPT !.held.rows[id] = None]
 
 (***************************************************************************)
@@ -364,7 +367,7 @@ InView(s, from) == (~s.destroyed \/ On("NoDestroyCheck")) /\ from.scope = s.view
 OwnsSelection(s, from) == InView(s, from) /\ Owns(s, from)
 
 \* und:51 begin(trackSelection = false) {
-\* reg:502 #begin(trackSelection = false) {
+\* reg:503 #begin(trackSelection = false) {
 Begin(s) ==
     LET undone == IF s.undo.entry = None THEN FALSE ELSE s.undo.entry.kind = "undone"
     IN [s EXCEPT !.problem = None,
@@ -458,7 +461,7 @@ Open(s) ==
     ELSE SelectSeq(CardOrder(s), LAMBDA id :
            Project(s.ops, id, LoadedRow(s, id)).cat = "none" /\ ~MovesAccounts(s, id))
 
-\* tri:168 find(id: TransactionId): Row | undefined {
+\* tri:171 find(id: TransactionId): Row | undefined {
 Found(s, id) == Loaded(s, id) \/ s.tri.seen[id] /= None
 Find(s, id) == Project(s.ops, id, IF Loaded(s, id) THEN LoadedRow(s, id) ELSE s.tri.seen[id])
 
@@ -516,12 +519,12 @@ BackCard(queue) ==
 
 NoCards == [current |-> None, skipped |-> {}, refused |-> <<>>, trail |-> <<>>]
 
-\* reg:429 if (!this.#destroyed) this.#problem = problem;
+\* reg:430 if (!this.#destroyed) this.#problem = problem;
 Report(s, id) ==
     IF s.destroyed /\ ~On("NoDestroyCheck") THEN s ELSE SetProblem(s, "late", id)
 
-\* tri:144 close() {
-\* tri:146 const [unsaved] = this.#queue.refused;
+\* tri:147 close() {
+\* tri:149 const [unsaved] = this.#queue.refused;
 CloseSheet(s) ==
     LET refused == s.tri.queue.refused
         closed == [s EXCEPT !.tri.active = FALSE, !.tri.fresh = s.more /= None, !.more = None,
@@ -529,9 +532,9 @@ CloseSheet(s) ==
     IN IF ~s.tri.active THEN s
        ELSE IF refused = <<>> THEN closed ELSE Report(closed, Head(refused))
 
-\* tri:217 #show(next: Queue) {
-\* tri:226 #turnTo(id: TransactionId) {
-\* tri:223 if (next.current === undefined && this.#more.status === 'Exhausted') this.close();
+\* tri:220 #show(next: Queue) {
+\* tri:229 #turnTo(id: TransactionId) {
+\* tri:226 if (next.current === undefined && this.#more.status === 'Exhausted') this.close();
 \* `byHand` says that the user asked for the next card.
 Show(s, queue, byHand) ==
     LET before == CardOf(s.tri.queue)
@@ -545,7 +548,7 @@ Show(s, queue, byHand) ==
                            !.facts.strayedCard = @ \/ strays]
     IN IF next = "" /\ s.more /= None THEN CloseSheet(shown) ELSE shown
 
-\* tri:154 settle() {
+\* tri:157 settle() {
 SettleSheet(s) ==
     IF ~s.tri.active THEN s ELSE Show(s, SettleQueue(s.tri.queue, Open(s)), FALSE)
 
@@ -555,22 +558,23 @@ OpenEditor(s, opened) ==
     IF s.editor /= None THEN s ELSE [s EXCEPT !.editor = opened]
 EditorOn(kind, id, draft) == [kind |-> kind, row |-> id, draft |-> draft, saving |-> FALSE]
 
-\* reg:639 edit(row: Row, option?: string) {
-\* tri:242 #handOff(row: Row, option: string) {
+\* reg:641 edit(row: Row, option?: string) {
+\* reg:642 if (this.#destroyed || this.isBusy(row)) return;
+\* tri:245 #handOff(row: Row, option: string) {
 HandOff(s, id, shown) ==
-    IF IsBusy(s, id, shown) THEN s
+    IF (s.destroyed /\ ~On("LateHandOff")) \/ IsBusy(s, id, shown) THEN s
     ELSE [OpenEditor(s, EditorOn("handOff", id, 0)) EXCEPT !.facts.spoke = @ \/ s.destroyed]
 
-\* tri:262 #leave(row: Row, option: string) {
-\* tri:272 if (this.#active) this.#show(advance(this.#queue, this.#open, row.payeeId));
+\* tri:265 #leave(row: Row, option: string) {
+\* tri:275 if (this.#active) this.#show(advance(this.#queue, this.#open, row.payeeId));
 Leave(s, id, cat, byHand) ==
     LET ready == [s EXCEPT !.tri.lookingUp = FALSE]
     IN IF ~s.tri.active THEN ready
        ELSE IF cat = "none" THEN Show(ready, Skip(ready.tri.queue, Open(ready)), byHand)
        ELSE Show(ready, Advance(ready.tri.queue, Open(ready), PayeeOf(id)), byHand)
 
-\* tri:291 #refused(row: Row, option: string, reason: string, sameVisit: boolean) {
-\* tri:293 this.#host.onproblem(`${payeeOf(row)}: ${reason}`);
+\* tri:294 #refused(row: Row, option: string, reason: string, sameVisit: boolean) {
+\* tri:296 this.#host.onproblem(`${payeeOf(row)}: ${reason}`);
 RefusePick(s, id, visit) ==
     LET owes == [s EXCEPT !.facts.owed = IF s.destroyed THEN @ ELSE @ \cup {id}]
     IN IF visit /= s.tri.visit \/ ~s.tri.active
@@ -670,7 +674,7 @@ Become(next, step) ==
         /\ view' = s.view /\ list' = s.list /\ more' = s.more /\ asked' = s.asked
         /\ server' = s.server /\ ops' = s.ops /\ held' = s.held /\ undo' = s.undo
         /\ sel' = s.sel /\ problem' = s.problem /\ tri' = s.tri /\ outgoing' = s.outgoing
-        /\ kept' = s.kept /\ editor' = s.editor /\ destroyed' = s.destroyed
+        /\ created' = s.created /\ kept' = s.kept /\ editor' = s.editor /\ destroyed' = s.destroyed
         /\ calls' = s.calls /\ budgets' = s.budgets /\ facts' = s.facts
         /\ page' = Page(s) /\ did' = step
 
@@ -678,9 +682,9 @@ Step(what) == [do |-> what, row |-> "", option |-> "", count |-> 0]
 StepOn(what, id) == [Step(what) EXCEPT !.row = id]
 StepWith(what, id, option) == [StepOn(what, id) EXCEPT !.option = option]
 
-\* reg:882 async approve(row: Row) {
-\* reg:883 if (row.approved || this.isBusy(row) || this.hasLeft(row)) return;
-\* reg:903 !operation.claimUndo({
+\* reg:884 async approve(row: Row) {
+\* reg:885 if (row.approved || this.isBusy(row) || this.hasLeft(row)) return;
+\* reg:905 !operation.claimUndo({
 ApproveRow(id) ==
     LET s == Spend(Touch(Begin(State), id), "approves")
         started == StartOp(Hold(s, id), "rows", {id}, "approve", "none", TRUE, "category")
@@ -703,10 +707,10 @@ AskLookup(asks, call) ==
                    ELSE asks[i].calls[1].row = call.row /\ asks[i].calls[1].cat = call.cat}
     IN IF same = {} THEN Append(asks, [what |-> "lookup", calls |-> <<call>>])
        ELSE [asks EXCEPT ![CHOOSE i \in same : TRUE].calls = Append(@, call)]
-\* reg:817 async saveCategory(
-\* reg:822 const retire = this.#undo.retiring();
-\* reg:823 const id = this.#start(row, change);
-\* reg:837 const startedHold = hold && this.#hold(row);
+\* reg:819 async saveCategory(
+\* reg:824 const retire = this.#undo.retiring();
+\* reg:825 const id = this.#start(row, change);
+\* reg:839 const startedHold = hold && this.#hold(row);
 \* The part up to its first await.
 SaveCategory(s, call, id, shown, option) ==
     LET retiring == Retiring(s)
@@ -724,10 +728,10 @@ SaveCategory(s, call, id, shown, option) ==
     IN IF looksUp THEN [started EXCEPT !.asked = AskLookup(@, picked)]
        ELSE Send(IF holds THEN Hold(started, id) ELSE started, picked)
 
-\* reg:745 pickCategory(row: Row, option: string, remember: boolean) {
-\* reg:719 #isSettledOn(row: Row, option: string, remembers: boolean) {
-\* reg:576 isPickerLocked(row: Row) {
-\* reg:791 async #categorizeRow(
+\* reg:747 pickCategory(row: Row, option: string, remember: boolean) {
+\* reg:721 #isSettledOn(row: Row, option: string, remembers: boolean) {
+\* reg:578 isPickerLocked(row: Row) {
+\* reg:793 async #categorizeRow(
 \* The user leaves Remember off, and never picks for a Transfer or a split here.
 PickOf(s, id) ==
     LET pick == Latest(s.ops, id, "category")
@@ -749,20 +753,20 @@ PickCategory(id, option) ==
        /\ Changes(State, id, shown, option)
        /\ Become(SaveCategory(s, call, id, shown, option), StepWith("pick", id, option))
 
-\* reg:495 #unapprovedIn(rows: readonly Row[]) {
+\* reg:496 #unapprovedIn(rows: readonly Row[]) {
 \* reg:236 readonly #approvable
 Unapproved(ids) == {id \in ids : ~list[id].approved}
 Approvable ==
     IF sel.mode THEN Unapproved(Selected(State)) ELSE Unapproved(LiveIds(State))
 ApprovesScope == ~sel.mode /\ ~Filtering(view.name)
 
-\* reg:626 #beginBulk(operation: Operation) {
+\* reg:628 #beginBulk(operation: Operation) {
 BeginBulk(s, call) == [s EXCEPT !.sel.bulk = [call |-> call.id, from |-> call.from,
                                               selectVisit |-> s.sel.selectVisit]]
 
-\* reg:927 async approveEvery() {
+\* reg:929 async approveEvery() {
 \* reg:251 readonly approveAllBlocked
-\* reg:585 #bulkApproveOverlapsPending() {
+\* reg:587 #bulkApproveOverlapsPending() {
 ApproveEvery ==
     LET ids == Approvable
         s == Stir(Spend(Begin(State), "bulks"), ids)
@@ -779,7 +783,7 @@ ApproveEvery ==
           ELSE \A id \in ids : ~HasPending(ops, id)
        /\ Become(IF sel.mode THEN BeginBulk(sent, call) ELSE sent, Step("approveEvery"))
 
-\* reg:971 async categorizeSelected(option: string, approveToo: boolean) {
+\* reg:975 async categorizeSelected(option: string, approveToo: boolean) {
 \* reg:243 readonly bulkCategoryBlocked
 \* The user ticks "Approve them too".
 CategorizeSelected(option) ==
@@ -787,14 +791,14 @@ CategorizeSelected(option) ==
         s == Stir(Spend(Begin(State), "bulks"), ids)
         started == StartOp(s, "selection", ids, "categorize", option, TRUE, "category")
         call == [Call(s, "categorizeMany", ids) EXCEPT
-                    !.cat = option, !.op = LastOp(started), !.revision = s.undo.revision,
-                    !.tracks = TRUE, !.selectVisit = s.sel.selectVisit]
+                    !.cat = option, !.approves = TRUE, !.op = LastOp(started),
+                    !.revision = s.undo.revision, !.tracks = TRUE, !.selectVisit = s.sel.selectVisit]
     IN /\ budgets.bulks < MaxBulks /\ CanAct /\ list /= None /\ sel.mode
        /\ option \in Options /\ ~IsTransfer(option) /\ ids /= {}
        /\ ~BulkPending(ops, "categorize") /\ \A id \in ids : ~HasPending(ops, id)
        /\ Become(BeginBulk(Send(started, call), call), StepWith("categorizeSelected", "", option))
 
-\* reg:1020 async undo() {
+\* reg:1023 async undo() {
 \* und:82 take() {
 PressUndo ==
     LET entry == ShownUndo(State)
@@ -806,13 +810,13 @@ PressUndo ==
        /\ entry.kind /= "undone" /\ ~UndoBlocked(State)
        /\ Become(Send(s, call), Step("undo"))
 
-\* reg:605 async startSelecting() {
+\* reg:607 async startSelecting() {
 PressSelect ==
     /\ budgets.selects < MaxSelects /\ CanAct /\ ~sel.mode
     /\ Become([Spend(State, "selects") EXCEPT !.sel.mode = TRUE, !.sel.selectVisit = @ + 1],
               Step("select"))
 
-\* reg:595 select(ids: readonly TransactionId[], picked: boolean) {
+\* reg:597 select(ids: readonly TransactionId[], picked: boolean) {
 \* sel:48 set(ids: readonly TransactionId[], picked: boolean) {
 TickRow(id) ==
     /\ budgets.ticks < MaxTicks /\ CanAct /\ sel.mode /\ id \in Bank /\ Live(State, id)
@@ -822,8 +826,8 @@ TickRow(id) ==
                  !.sel.ids = IF id \in @ THEN @ \ {id} ELSE @ \cup {id},
                  !.facts.selections = @ + 1], StepOn("tick", id))
 
-\* reg:612 async stopSelecting() {
-\* reg:615 if (!this.#bulk?.ownsSelection()) this.#selection.clear();
+\* reg:614 async stopSelecting() {
+\* reg:617 if (!this.#bulk?.ownsSelection()) this.#selection.clear();
 PressDone ==
     LET s == [State EXCEPT !.sel.mode = FALSE]
         owned == IF sel.bulk = None THEN FALSE ELSE OwnsSelection(State, sel.bulk.from)
@@ -849,7 +853,7 @@ GroupByPayee ==
     /\ Become([NoFingers(Spend(State, "groups")) EXCEPT !.view.grouped = ~@, !.held = NothingHeld],
               Step("group"))
 
-\* reg:435 mount(): () => void {
+\* reg:436 mount(): () => void {
 \* und:46 destroy() {
 \* com:133 if (this.#host === host) this.#host = undefined;
 LeavePage ==
@@ -861,15 +865,15 @@ LeavePage ==
                  !.facts.owed = {}], Step("leavePage"))
 
 \* com:206 async #create(creation: Creation) {
-\* com:221 knownServerIds: this.#host?.savedIds ?? NOTHING_SAVED,
+\* com:221 knownServerIds: new Set([...(this.#host?.savedIds ?? []), ...this.#created]),
 SendCreate(s, draft) ==
-    LET own == IF Fixed("KnowOwnCreates") THEN s.facts.created ELSE {}
+    LET own == IF On("ForgetOwnCreates") THEN {} ELSE s.created
         known == own \cup (IF s.destroyed THEN {} ELSE LiveIds(s) \cap Created)
         call == [Call(s, "create", {}) EXCEPT !.draft = draft]
     IN Send([s EXCEPT !.outgoing = Append(@, [draft |-> draft, known |-> known])], call)
 
-\* com:238 async #revise({ row, draft, fields, shown }: Revision) {
-\* reg:648 #beginEdit(row: Row, patch: RowPatch) {
+\* com:239 async #revise({ row, draft, fields, shown }: Revision) {
+\* reg:650 #beginEdit(row: Row, patch: RowPatch) {
 \* The edit sets Category B, and saving approves.
 SendRevision(s, id, draft) ==
     LET cleared == Retiring([s EXCEPT !.problem = None])
@@ -919,9 +923,9 @@ CancelEditor ==
     /\ Become([State EXCEPT !.editor = None, !.facts.discarded = @ \cup {editor.draft}],
               Step("cancelEditor"))
 
-\* tri:129 open(opener: HTMLElement | null) {
-\* tri:133 this.#seen.clear();
-\* reg:421 onopen: () => {
+\* tri:132 open(opener: HTMLElement | null) {
+\* tri:136 this.#seen.clear();
+\* reg:422 onopen: () => {
 \* reg:288 readonly offersTriage
 TriageStart ==
     LET s == [NoFingers(Spend(State, "opens")) EXCEPT
@@ -934,9 +938,9 @@ TriageStart ==
        /\ \E id \in LiveIds(State) : list[id].cat = "none"
        /\ Become(Show(s, ShowNext(NoCards, Open(s), ""), TRUE), Step("openTriage"))
 
-\* tri:211 #ready(): Row | undefined {
-\* tri:212 if (this.#lookingUp || !this.showing) return undefined;
-\* tri:213 if (performance.now() - this.#changedAt < SETTLE_MS) return undefined;
+\* tri:214 #ready(): Row | undefined {
+\* tri:215 if (this.#lookingUp || !this.showing) return undefined;
+\* tri:216 if (performance.now() - this.#changedAt < SETTLE_MS) return undefined;
 \* The model waits 250 ms before every tap. The replay also taps early and sees no effect.
 Card == CardOf(tri.queue)
 Ready ==
@@ -945,10 +949,11 @@ Ready ==
 
 ByHand(s, queue) == [Show(s, queue, TRUE) EXCEPT !.facts.owed = @ \ {Card}]
 
-\* tri:173 pick(option: string) {
-\* tri:176 if (option === UNCATEGORIZED_OPTION && needsCategory(row)) {
-\* tri:180 if (row.transfer || row.splits) {
-\* tri:247 async #save(row: Row, picked: CategoryChange) {
+\* tri:176 pick(option: string) {
+\* tri:178 if (row === undefined || this.#host.isPickerLocked(row)) return;
+\* tri:179 if (option === UNCATEGORIZED_OPTION && needsCategory(row)) {
+\* tri:183 if (row.transfer || row.splits) {
+\* tri:250 async #save(row: Row, picked: CategoryChange) {
 TriagePick(option) ==
     LET s == Spend(State, "cards")
         shown == Find(State, Card)
@@ -958,7 +963,7 @@ TriagePick(option) ==
         looking == IF pick = None THEN FALSE ELSE pick.phase = "lookup"
         locked == IsBusy(State, Card, shown) /\ ~looking
     IN /\ Ready /\ option \in Options /\ Uncached(Card, option)
-       /\ (Fixed("SheetWaitsForTransfer") => ~locked)
+       /\ (~locked \/ On("PickOverTransfer"))
        /\ Become(IF option = "none" /\ shown.cat = "none"
                  THEN ByHand(s, Skip(tri.queue, Open(s)))
                  ELSE IF ~Movable(shown) THEN HandOff(s, Card, shown)
@@ -968,20 +973,20 @@ TriagePick(option) ==
                  ELSE Leave(saving, Card, option, TRUE),
                  StepWith("triagePick", Card, option))
 
-\* tri:194 skip() {
+\* tri:197 skip() {
 TriageSkip ==
     LET s == Spend(State, "cards")
     IN /\ Ready
        /\ Become(ByHand(s, Skip(tri.queue, Open(s))), Step("triageSkip"))
 
-\* tri:198 back() {
+\* tri:201 back() {
 \* tri:96 readonly canGoBack
 TriageBack ==
     /\ budgets.cards < MaxCards /\ tri.active /\ editor = None /\ ~destroyed
     /\ ~tri.lookingUp /\ tri.queue.trail /= <<>>
     /\ Become(Show(Spend(State, "cards"), BackCard(tri.queue), TRUE), Step("triageBack"))
 
-\* tri:202 split() {
+\* tri:205 split() {
 TriageSplit ==
     /\ Ready /\ ~IsBusy(State, Card, Find(State, Card))
     /\ Become(HandOff(Spend(State, "cards"), Card, Find(State, Card)), Step("triageSplit"))
@@ -993,19 +998,17 @@ TriageClose ==
 (***************************************************************************)
 (* What runs when a promise settles.                                       *)
 (***************************************************************************)
-\* reg:542 #confirm(row: Row, id: OperationId, change: OperationChange) {
-\* ord:37 export function resnapshot<
-Confirm(s, id, op) ==
-    LET entry == s.held.rows[id]
-        moves == op.kind = "categorize" /\ op.phase /= "category"
-        settled == [s EXCEPT !.ops = SettleOp(@, op.id, "confirmed")]
-    IN IF entry = None THEN settled
-       ELSE IF entry.snapshot = None THEN settled
-       ELSE [settled EXCEPT !.held.rows[id].snapshot =
-               IF moves THEN None ELSE Applied(entry.snapshot, op)]
+\* reg:543 #confirm(rows: readonly TransactionId[], id: OperationId, change: OperationChange) {
+\* ord:30 export function resnapshot<
+Confirm(s, ids, op) ==
+    LET moves == op.kind = "categorize" /\ op.phase /= "category"
+        update(entry) == IF entry = None THEN None ELSE IF entry.snapshot = None THEN entry
+                         ELSE [snapshot |-> IF moves THEN None ELSE Applied(entry.snapshot, op)]
+    IN [s EXCEPT !.ops = SettleOp(@, op.id, "confirmed"),
+                 !.held.rows = TLCEval([id \in Ids |-> IF id \in ids THEN update(@[id]) ELSE @[id]])]
 
-\* reg:550 #refuse(row: Row, id: OperationId, startedHold: boolean) {
-\* reg:552 if (startedHold && !hasPending(this.#ops, row._id)) this.#held.release(row._id);
+\* reg:552 #refuse(row: Row, id: OperationId, startedHold: boolean) {
+\* reg:554 if (startedHold && !hasPending(this.#ops, row._id)) this.#held.release(row._id);
 RefuseOp(s, call) ==
     LET settled == [s EXCEPT !.ops = SettleOp(@, call.op, "refused")]
         free == ~HasPending(settled.ops, call.row)
@@ -1015,27 +1018,27 @@ RefuseOp(s, call) ==
 OpOf(call, kind, phase) ==
     [id |-> call.op, kind |-> kind, cat |-> call.cat, approves |-> call.approves, phase |-> phase]
 
-\* reg:824 const superseded = () => latest(this.#ops, row._id, 'category')?.id !== id;
+\* reg:826 const superseded = () => latest(this.#ops, row._id, 'category')?.id !== id;
 Superseded(s, call) ==
     LET pick == Latest(s.ops, call.row, "category")
     IN IF pick = None THEN TRUE ELSE pick.id /= call.op
 
 AfterApprove(s, call, ok) ==
-    LET confirmed == Confirm(s, call.row, OpOf(call, "approve", "category"))
+    LET confirmed == Confirm(s, {call.row}, OpOf(call, "approve", "category"))
     IN IF ok THEN Claim(RetireAt(confirmed, {call.row}, call.revision), call,
                         Entry(call, "approved", {call.row}))
        ELSE IF s.destroyed /\ ~On("NoDestroyCheck") THEN RefuseOp(s, call)
        ELSE SetProblem(RefuseOp(s, call), "approve", call.row)
 
-\* reg:845 const outcome = superseded() ? { kind: 'superseded' as const } : undefined;
-\* reg:855 #surface(operation: Operation, row: Row, problem: string) {
-\* tri:275 #afterSave(row: Row, picked: CategoryChange, result: CategorySave, sameVisit: boolean) {
-\* tri:278 if (sameVisit) this.#seen.set(row._id, applied({ ...row, id: row._id }, picked.change));
+\* reg:847 const outcome = superseded() ? { kind: 'superseded' as const } : undefined;
+\* reg:857 #surface(operation: Operation, row: Row, problem: string) {
+\* tri:278 #afterSave(row: Row, picked: CategoryChange, result: CategorySave, sameVisit: boolean) {
+\* tri:281 if (sameVisit) this.#seen.set(row._id, applied({ ...row, id: row._id }, picked.change));
 AfterCategorize(s, call, ok) ==
     LET lost == Superseded(s, call)
         phase == IF IsTransfer(call.cat) THEN "transfer" ELSE "category"
         change == OpOf(call, "categorize", phase)
-        saved == Confirm(RetireAt(s, {call.row}, call.retires), call.row, change)
+        saved == Confirm(RetireAt(s, {call.row}, call.retires), {call.row}, change)
         moved == IF phase = "transfer" THEN LetGo(saved, call.row) ELSE saved
         refused == RefuseOp(s, call)
     IN IF ok
@@ -1046,13 +1049,13 @@ AfterCategorize(s, call, ok) ==
        ELSE IF s.destroyed /\ ~On("NoDestroyCheck") THEN refused
        ELSE SetProblem(refused, IF InView(s, call.from) THEN "pick" ELSE "late", call.row)
 
-\* reg:777 async #linksAnImport(row: Row, option: string) {
-\* reg:828 if (superseded()) return { kind: 'superseded' };
-\* reg:830 this.#ops = settle(this.#ops, id, 'abandoned');
-\* reg:834 this.#ops = updatePhase(this.#ops, id, 'transfer');
-\* reg:805 if (!operation.inView()) return;
-\* tri:252 if (this.#visit === visit) this.#leave(row, picked.change.option);
-\* tri:284 this.#handOff(row, picked.change.option);
+\* reg:779 async #linksAnImport(row: Row, option: string) {
+\* reg:830 if (superseded()) return { kind: 'superseded' };
+\* reg:832 this.#ops = settle(this.#ops, id, 'abandoned');
+\* reg:836 this.#ops = updatePhase(this.#ops, id, 'transfer');
+\* reg:807 if (!operation.inView()) return;
+\* tri:255 if (this.#visit === visit) this.#leave(row, picked.change.option);
+\* tri:287 this.#handOff(row, picked.change.option);
 \* The other Account of T1 holds an import that the Transfer could link to.
 AfterLookup(s, call) ==
     LET sameVisit == call.visit = s.tri.visit
@@ -1067,13 +1070,12 @@ AfterLookup(s, call) ==
     IN IF Superseded(s, call) THEN s
        ELSE IF call.cat = "T0" THEN Send(IF holds THEN Hold(left, call.row) ELSE left, sent)
        ELSE IF call.src = "triage"
-       THEN IF s.destroyed /\ Fixed("NoLateHandOff") THEN abandoned
-            ELSE HandOff(abandoned, call.row, call.shown)
+       THEN HandOff(abandoned, call.row, call.shown)
        ELSE IF InView(s, call.from) THEN HandOff(abandoned, call.row, call.shown)
        ELSE abandoned
 
-\* reg:620 #finishSelecting(operation: Operation) {
-\* reg:622 if (this.#bulk === operation && this.#bulkSelectVisit === this.#selectVisit)
+\* reg:622 #finishSelecting(operation: Operation) {
+\* reg:624 if (this.#bulk === operation && this.#bulkSelectVisit === this.#selectVisit)
 \* und:75 clearSelection: () => {
 FinishSelecting(s, call) ==
     LET mine == IF s.sel.bulk = None THEN FALSE ELSE s.sel.bulk.call = call.id
@@ -1086,22 +1088,19 @@ FinishSelecting(s, call) ==
                        !.sel.bulk = IF mine THEN [@ EXCEPT !.from = Mark(cleared)] ELSE @,
                        !.facts.strayedSelection = @ \/ strays]
 
-\* reg:952 operation.retireOverlapping(approved.value);
-\* reg:1004 operation.retireOverlapping(saved.value.changes.map((change) => change.transactionId));
-\* reg:954 if (!operation.ownsSelection()) {
-\* reg:959 const undoable = operation.claimUndo({
+\* reg:956 operation.retireOverlapping(approved.value);
+\* reg:1007 operation.retireOverlapping(saved.value.changes.map(({ transactionId }) => transactionId));
+\* reg:958 if (!operation.ownsSelection()) {
+\* reg:963 const undoable = operation.claimUndo({
 ChangedBy(call) == {call.changes[i].id : i \in 1..Len(call.changes)}
-Updated(entry, change) ==
-    IF entry = None THEN None ELSE IF entry.snapshot = None THEN entry
-    ELSE [entry EXCEPT !.snapshot = change.after]
-UpdateHeld(s, call) ==
-    [s EXCEPT !.held.rows = TLCEval([id \in Ids |->
-        IF id \notin ChangedBy(call) THEN @[id]
-        ELSE Updated(@[id], call.changes[CHOOSE i \in 1..Len(call.changes) :
-                                           call.changes[i].id = id])])]
+\* reg:955 this.#confirm(transactionIds ?? approved.value, id, change);
+\* reg:1006 this.#confirm(transactionIds, id, change);
 AfterBulk(s, call, ok) ==
-    LET told == IF ok /\ Fixed("BulkUpdatesHeld") THEN UpdateHeld(s, call) ELSE s
-        settled == [told EXCEPT !.ops = SettleOp(@, call.op, IF ok THEN "confirmed" ELSE "refused")]
+    LET op == OpOf(call, IF call.kind = "categorizeMany" THEN "categorize" ELSE "approve", "category")
+        acted == IF On("BulkLeavesHeld") THEN {}
+                 ELSE IF call.kind = "approveAll" THEN ChangedBy(call) ELSE call.ids
+        settled == IF ok THEN Confirm(s, acted, op)
+                   ELSE [s EXCEPT !.ops = SettleOp(@, call.op, "refused")]
         failed == [settled EXCEPT !.sel.bulk = None]
         changed == ChangedBy(call)
         retired == RetireAt(settled, changed, call.revision)
@@ -1115,7 +1114,7 @@ AfterBulk(s, call, ok) ==
        ELSE Claim(finished, claims, Entry(claims, kind, changed))
 
 \* und:92 putBack: ()
-\* reg:1041 if (!operation.claimUndo({ kind: 'undone', text: restored.value })) return;
+\* reg:1044 if (!operation.claimUndo({ kind: 'undone', text: restored.value })) return;
 AfterUndo(s, call, ok) ==
     LET retired == (s.destroyed /\ ~On("NoDestroyCheck")) \/ IsRetired(s, call.undone.ids, call.origin)
         superseded == s.undo.entry /= None \/ call.revision <= s.undo.claimed
@@ -1125,29 +1124,30 @@ AfterUndo(s, call, ok) ==
 
 \* com:229 this.#outgoing = this.#outgoing.filter((entry) => entry.tempId !== tempId);
 \* com:230 this.#keep({ row: undefined, draft, problem: refusalOf(created.error, 'Save') });
-\* com:233 this.#outgoing = resolveOutgoing(this.#outgoing, tempId, created.value);
+\* com:233 this.#created = new Set([...this.#created, created.value]);
+\* com:234 this.#outgoing = resolveOutgoing(this.#outgoing, tempId, created.value);
 Keep(s, call) ==
     IF On("DropRefusedDraft") THEN s
     ELSE [s EXCEPT !.kept = Append(@, [draft |-> call.draft, row |-> call.row])]
 AfterCreate(s, call, ok) ==
     IF ok THEN [s EXCEPT !.outgoing = ResolveOutgoing(@, call.draft, call.changes[1].id),
-                         !.facts.saved = @ \cup {call.draft},
-                         !.facts.created = @ \cup {call.changes[1].id}]
+                         !.created = @ \cup {call.changes[1].id},
+                         !.facts.saved = @ \cup {call.draft}]
     ELSE Keep([s EXCEPT !.outgoing = SelectSeq(@, LAMBDA entry : entry.draft /= call.draft)], call)
 
-\* reg:657 #settleEdit(id: OperationId, outcome: EditOutcome) {
-\* reg:659 if (edit === undefined || this.#destroyed) return;
-\* com:245 if (!saved.ok) this.#keep({ row, draft, problem: refusalOf(saved.error, 'Save') });
+\* reg:659 #settleEdit(id: OperationId, outcome: EditOutcome) {
+\* reg:661 if (edit === undefined || this.#destroyed) return;
+\* com:246 if (!saved.ok) this.#keep({ row, draft, problem: refusalOf(saved.error, 'Save') });
 AfterUpdate(s, call, ok) ==
     LET silent == s.destroyed \/ call.op = 0
         retired == RetireAt(s, {call.row}, call.retires)
-        confirmed == Confirm(retired, call.row, OpOf(call, "edit", "category"))
+        confirmed == Confirm(retired, {call.row}, OpOf(call, "edit", "category"))
         saved == LetGo(Release(confirmed, call.row), call.row)
     IN IF ok THEN [(IF silent THEN s ELSE saved) EXCEPT !.facts.saved = @ \cup {call.draft}]
        ELSE Keep(IF silent THEN s ELSE SettleSheet(RefuseOp(s, call)), call)
 
-\* reg:468 ondone: (message, row) => {
-\* reg:474 this.#undo.retiring()([row._id]);
+\* reg:469 ondone: (message, row) => {
+\* reg:475 this.#undo.retiring()([row._id]);
 AfterSplit(s, call, ok) ==
     LET retiring == Retiring(s)
         done == Release(RetireAt(retiring, {call.row}, retiring.undo.revision), call.row)
@@ -1267,18 +1267,21 @@ RefuseMutation ==
 RejectMutation == \E i \in 1..Len(calls) : Rejects(calls[i]) /\ Refuse(i, State, Step("reject"))
 
 \* row:145 #arrive() {
-\* reg:487 #settle() {
+\* reg:488 #settle() {
 Listing(s, answered) == s.list /= None \/ "view" \in answered
 \* row:113 this.#first = usePaginatedQuery(
 \* row:123 this.#second = usePaginatedQuery(
-\* The register without a filter is two lists: Unapproved, then Approved. Each one calls back on
-\* its own. A row that was just approved has left the first list and is not yet in the second.
+\* pag:77 const arrive = () => {
+\* pag:79 queueMicrotask(() => {
+\* The register without a filter is two lists: Unapproved, then Approved. The client updates them
+\* one by one, and #arrive runs once both have their new rows. SettleMidAnswer runs it between
+\* them, when a row that was just approved has left the first list and is not yet in the second.
 FirstPart(s) ==
     TLCEval([id \in Ids |->
         IF s.server[id] /= None /\ ~ApprovedIn(s.server, id) THEN s.server[id]
         ELSE IF s.list[id] /= None /\ ApprovedIn(s.list, id) THEN s.list[id] ELSE None])
 Arrive(s, answered) ==
-    LET parts == s.list /= None /\ ~Filtering(s.view.name) /\ ~Fixed("SettleOncePerAnswer")
+    LET parts == s.list /= None /\ ~Filtering(s.view.name) /\ On("SettleMidAnswer")
         begun == IF parts THEN SettleSheet([s EXCEPT !.list = FirstPart(s)]) ELSE s
         lists == [begun EXCEPT
             !.list = IF Listing(s, answered) THEN Answer(s.view.name, s.server) ELSE None,
@@ -1296,7 +1299,8 @@ Arrive(s, answered) ==
 \* cli:472 const completedRequests = this.requestManager.removeCompleted(
 \* cli:475 this.notifyOnQueryResultChanges(completedRequests);
 \* req:169 removeCompleted(ts: Long)
-\* The list callbacks run in this stretch of code, and the promise continuations after it.
+\* The lists change in this stretch of code. Their arrivals run in the first microtasks after it,
+\* before the continuations of the saves, which pass through more promises.
 \* A transition answers the oldest subscriptions, so it can leave the newest one open.
 \* A lookup passes through more promises than a save, so the saves settle first.
 ReceiveTransition ==
@@ -1334,20 +1338,21 @@ Start == [
     problem |-> None,
     tri |-> [active |-> FALSE, visit |-> 0, queue |-> NoCards, lookingUp |-> FALSE, fresh |-> FALSE,
              seen |-> [id \in Ids |-> None]],
-    outgoing |-> <<>>, kept |-> <<>>, editor |-> None, destroyed |-> FALSE, calls |-> <<>>,
+    outgoing |-> <<>>, created |-> {}, kept |-> <<>>, editor |-> None, destroyed |-> FALSE, calls |-> <<>>,
     budgets |-> [calls |-> 0, ops |-> 0, approves |-> 0, picks |-> 0, edits |-> 0, bulks |-> 0,
                  undos |-> 0, ticks |-> 0, selects |-> 0, views |-> 0, groups |-> 0,
                  creates |-> 0, drafts |-> 0, reviews |-> 0, opens |-> 0, cards |-> 0,
                  refusals |-> 0, late |-> 0],
     facts |-> [told |-> Table, last |-> [id \in Ids |-> 0], refused |-> {}, confirmed |-> {},
                selections |-> 0, strayedSelection |-> FALSE, strayedCard |-> FALSE,
-               fingers |-> [id \in Ids |-> None], stirred |-> {}, saved |-> {}, created |-> {}, discarded |-> {},
+               fingers |-> [id \in Ids |-> None], stirred |-> {}, saved |-> {}, discarded |-> {},
                owed |-> {}, spoke |-> FALSE]]
 
 Init ==
     /\ view = Start.view /\ list = Start.list /\ more = None /\ asked = <<>>
     /\ server = Start.server /\ ops = <<>> /\ held = Start.held /\ undo = Start.undo
-    /\ sel = Start.sel /\ problem = None /\ tri = Start.tri /\ outgoing = <<>> /\ kept = <<>>
+    /\ sel = Start.sel /\ problem = None /\ tri = Start.tri /\ outgoing = <<>> /\ created = {}
+    /\ kept = <<>>
     /\ editor = None /\ destroyed = FALSE /\ calls = <<>> /\ budgets = Start.budgets
     /\ facts = Start.facts /\ page = Page(Start) /\ did = Step("start")
 
@@ -1461,7 +1466,7 @@ RefusalReturns == \A id \in facts.owed : tri.active /\ id \in SetOf(tri.queue.re
 \* Category.
 CardMovesByHand == ~facts.strayedCard
 
-\* Not a promise. check.ts asks TLC to break it, which gives a path to a step that random runs
-\* do not reach, and replays that path.
-NeverRejects == did.do /= "reject"
+\* The page never asks the server to put a Category over a Transfer or a split that it already
+\* has. RejectMutation is what the server does with such a request.
+NeverRejects == ~\E i \in 1..Len(calls) : IsNext(i) /\ Rejects(calls[i])
 =============================================================================
