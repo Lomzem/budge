@@ -1,5 +1,4 @@
 <script lang="ts">
-	import PlusIcon from '@lucide/svelte/icons/plus';
 	import { onMount, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 
@@ -275,6 +274,15 @@
 {/snippet}
 
 {#snippet actions()}
+	<DropdownMenu.Item
+		disabled={filters.accountPending}
+		aria-keyshortcuts="Alt+N"
+		onSelect={() => {
+			register.add();
+		}}
+	>
+		Add Transaction
+	</DropdownMenu.Item>
 	<DropdownMenu.Item disabled={filters.accountPending} onSelect={() => importDialog?.open()}>
 		Import file
 	</DropdownMenu.Item>
@@ -321,21 +329,7 @@
 		submitSearch={() => {
 			filters.submitSearch();
 		}}
-	>
-		<div class="hidden lg:block">
-			<Button
-				data-add-transaction
-				disabled={filters.accountPending}
-				aria-keyshortcuts="Alt+N"
-				onclick={() => {
-					register.add();
-				}}
-			>
-				<PlusIcon aria-hidden="true" />
-				Add Transaction
-			</Button>
-		</div>
-	</TransactionFilters>
+	/>
 	<div
 		class={register.problem === ''
 			? 'sr-only'

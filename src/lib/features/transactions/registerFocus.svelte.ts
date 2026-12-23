@@ -17,7 +17,7 @@ export const approveButtonOf = controlOf('data-approve');
 const bankActionOf = controlOf('data-bank-action');
 const selectBoxOf = controlOf('data-select');
 
-export const addTrigger = () => firstVisible(['[data-add-transaction]']);
+export const menuTrigger = () => firstVisible(['[data-register-actions]']);
 
 export class RegisterFocus {
 	approveAllButton: HTMLButtonElement | HTMLAnchorElement | null = $state(null);
@@ -59,12 +59,12 @@ export class RegisterFocus {
 
 	nextUnapproved(waiting: readonly Row[]) {
 		const next = this.#stillWaiting(waiting);
-		return categoryPickerOf(next) ?? editButtonOf(next) ?? this.approveAllButton ?? addTrigger();
+		return categoryPickerOf(next) ?? editButtonOf(next) ?? this.approveAllButton ?? menuTrigger();
 	}
 
 	neighborOf(at: number, gone: Id<'transactions'> | null) {
 		const remaining = this.#listed().filter((row) => row._id !== gone);
-		return editButtonOf(remaining[at]) ?? editButtonOf(remaining[at - 1]) ?? addTrigger();
+		return editButtonOf(remaining[at]) ?? editButtonOf(remaining[at - 1]) ?? menuTrigger();
 	}
 
 	afterPick(row: Row, at: number, waiting: readonly Row[], approves: boolean) {
@@ -78,7 +78,7 @@ export class RegisterFocus {
 		const target = [row, listed[at], listed[at - 1]]
 			.map((candidate) => categoryPickerOf(candidate) ?? editButtonOf(candidate))
 			.find((element) => element !== undefined);
-		(target ?? addTrigger())?.focus();
+		(target ?? menuTrigger())?.focus();
 	}
 
 	afterApproval(
@@ -117,11 +117,11 @@ export class RegisterFocus {
 			const target = bankActionOf(candidate) ?? editButtonOf(candidate);
 			if (target !== undefined) return target;
 		}
-		return addTrigger();
+		return menuTrigger();
 	}
 
 	afterUndo(ids: Iterable<Id<'transactions'>>, control: ControlOf) {
-		(this.#firstOf(ids, control) ?? this.approveAllButton ?? addTrigger())?.focus();
+		(this.#firstOf(ids, control) ?? this.approveAllButton ?? menuTrigger())?.focus();
 	}
 
 	afterLoading(ids: Iterable<Id<'transactions'>>, button: EventTarget | null) {

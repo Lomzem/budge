@@ -1,7 +1,7 @@
 <script lang="ts">
 	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { tick, type Snippet } from 'svelte';
+	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 
 	import { getShellQueries } from '$lib/features/shell';
@@ -32,15 +32,13 @@
 		onchange,
 		showAccount,
 		payees,
-		submitSearch,
-		children
+		submitSearch
 	}: {
 		values: TransactionFilterValues;
 		onchange: (changed: Partial<TransactionFilterValues>) => void;
 		showAccount: boolean;
 		payees: PayeeOption[];
 		submitSearch: () => void;
-		children: Snippet;
 	} = $props();
 
 	const accounts = getAccounts();
@@ -242,7 +240,6 @@
 				</span>
 			</Button>
 		</div>
-		{@render children()}
 	</div>
 	{#if activeFilters.length > 0}
 		<ul bind:this={activeFilterList} aria-label="Active filters" class="flex flex-wrap gap-2">

@@ -9,6 +9,7 @@ import {
 	expectClearOf,
 	expectNothingPastTheRightEdge,
 	openAccount,
+	openAddTransaction,
 	openImport,
 	reloadOnceSaved,
 	type Journey
@@ -41,7 +42,7 @@ export const imports = {
 				await page.goto('/');
 				await openAccount(page, 'Savings');
 				const before = await balance();
-				await page.getByRole('button', { name: 'Add Transaction' }).click();
+				await openAddTransaction(page);
 				const add = page.getByRole('dialog', { name: 'Add Transaction' });
 				await add.getByLabel('Payee').fill(manual);
 				await add.getByLabel('Amount').fill('23.45');

@@ -14,7 +14,7 @@ import {
 	type OutgoingEntry,
 	type RowPatch
 } from './domain/rowOperations';
-import { addTrigger, editButtonOf } from './registerFocus.svelte';
+import { menuTrigger, editButtonOf } from './registerFocus.svelte';
 import type { Row } from './registerRows.svelte';
 import { refusalOf, type Creation, type KeptDraft, type Revision } from './submission';
 import type { EditorHost, TransactionEditor } from './transactionEditor.svelte';
@@ -91,7 +91,7 @@ export class Composer {
 		opener: (opened) => {
 			switch (this.#opened.kind) {
 				case 'add':
-					return addTrigger();
+					return menuTrigger();
 				case 'review':
 					return editButtonOf(this.#opened.row);
 				case 'edit':

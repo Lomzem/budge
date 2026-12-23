@@ -24,11 +24,7 @@
 	import { setShellQueries, ShellQueries } from './shellQueries.svelte';
 	import SidebarAccounts from './sidebar-accounts.svelte';
 
-	let {
-		onadd,
-		showTabBar = true,
-		children
-	}: { onadd: () => void; showTabBar?: boolean; children: Snippet } = $props();
+	let { showTabBar = true, children }: { showTabBar?: boolean; children: Snippet } = $props();
 
 	function monthTheBudgetLinkNames(url: URL) {
 		const linked = url.searchParams.get('month');
@@ -87,7 +83,6 @@
 	<ShellFrame
 		counts={settled ? counts : undefined}
 		accounts={settled ? sidebarAccounts : undefined}
-		onadd={settled && accounts.all.length > 0 ? onadd : undefined}
 		{showTabBar}
 		children={settled ? children : undefined}
 	/>

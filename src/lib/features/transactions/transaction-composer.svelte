@@ -18,10 +18,6 @@
 		if (from && from.url.pathname !== to?.url.pathname) composer.leavePage();
 	});
 
-	export function add() {
-		composer.add();
-	}
-
 	export function docked() {
 		return composer.docked;
 	}

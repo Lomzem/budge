@@ -70,6 +70,11 @@ async function openRegisterMenu(page: Page) {
 		.click();
 }
 
+export async function openAddTransaction(page: Page) {
+	await openRegisterMenu(page);
+	await page.getByRole('menuitem', { name: 'Add Transaction', exact: true }).click();
+}
+
 export async function openImport(page: Page) {
 	await openRegisterMenu(page);
 	await page.getByRole('menuitem', { name: 'Import file', exact: true }).click();
