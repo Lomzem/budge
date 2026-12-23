@@ -93,6 +93,10 @@ export class RegisterFocus {
 		target?.focus();
 	}
 
+	afterRefusal(row: Row) {
+		if (document.activeElement === document.body) approveButtonOf(row)?.focus();
+	}
+
 	afterApprovingAll(trigger: HTMLElement | null) {
 		const stayed =
 			document.activeElement === trigger ||

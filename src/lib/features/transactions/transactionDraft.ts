@@ -6,6 +6,7 @@ import type { Doc, Id } from '$convex/_generated/dataModel';
 import { isIsoDate } from '$lib/shared/domain/date';
 import { formatCents, parseCents } from '$lib/shared/domain/money';
 import { SPLIT_LINE_LIMIT } from './domain/limits';
+import { UNCATEGORIZED_OPTION } from './domain/rowOperations';
 
 export type Fields = FunctionArgs<typeof api.transactions.functions.create>;
 
@@ -189,7 +190,6 @@ export interface View<Candidate> {
 
 export const NEW_SIDE = 'new';
 
-const UNCATEGORIZED_OPTION = '';
 const SPLIT_OPTION = 'split';
 const TRANSFER_OPTION = 'transfer:';
 const UNRESOLVED_OPTION = 'unresolved';

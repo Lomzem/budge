@@ -59,6 +59,16 @@ function receipt(page: Page, text: string) {
 	return page.locator('[aria-live="polite"]').getByText(text, { exact: true });
 }
 
+async function rowPlaces(page: Page) {
+	await page.evaluate(() => document.fonts.ready.then(() => undefined));
+	return page.locator('[data-tx-id]').evaluateAll((rows) =>
+		rows.map((row) => {
+			const { top, height } = row.getBoundingClientRect();
+			return [row.getAttribute('data-tx-id'), Math.round(top + scrollY), Math.round(height)];
+		})
+	);
+}
+
 export const transactions = {
 	create: {
 		title: 'adding a Transaction changes the Account balance',
@@ -459,6 +469,27 @@ export const transactions = {
 			);
 
 			await step(
+				'with only Uncategorized shown, a row keeps its place with its new Category until reload',
+				async () => {
+					await page.goto('/transactions?category=uncategorized');
+					const rows = page.locator('[data-tx-id]');
+					const idsShown = () =>
+						rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-tx-id')));
+					await expect(rows.first()).toBeVisible();
+					const before = await idsShown();
+					const id = String(before[0]);
+					const category = page.getByRole('button').and(page.locator(`[data-category="${id}"]`));
+					await choose(category, 'Gifts');
+					await expect(category).toHaveAccessibleName(/^Gifts, /);
+					await waitUntilSaved(page);
+					expect(await idsShown()).toEqual(before);
+					await expect(category).toHaveAccessibleName(/^Gifts, /);
+					await reloadOnceSaved(page);
+					await expect(page.locator(`[data-tx-id="${id}"]`)).toHaveCount(0);
+				}
+			);
+
+			await step(
 				'a Checking outflow offers Ready to Assign with the Categories and its Transfers in their own section, and Transfer: Card pays the card',
 				async () => {
 					const cardBalance = await (async () => {
@@ -609,6 +640,17 @@ export const transactions = {
 				await expect(
 					page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ })
 				).toBeEnabled();
+				failed.failNext('transactions/functions:categorize');
+				await choose(picker, 'Coffee');
+				await failed.called('transactions/functions:categorize');
+				await page.getByRole('searchbox', { name: 'Search' }).fill('HARDWARE');
+				await expect(picker).toHaveCount(0);
+				failed.failWithServerError('transactions/functions:categorize');
+				await expect(page.getByRole('alert')).toHaveText(
+					'SAMPLE BOOKSHOP 0193: Category change failed'
+				);
+				await page.getByRole('button', { name: 'Clear search and filters' }).click();
+				await expect(picker).toHaveText('Uncategorized');
 				await expect(cleared).toBeChecked();
 				await cleared.click();
 				await failed.called('transactions/functions:setCleared');
@@ -665,34 +707,27 @@ export const transactions = {
 				return unapprovedRows();
 			};
 
+			const rowOf = (payee: string) =>
+				page.getByRole('row').filter({
+					has: page.getByRole('button', { name: new RegExp(`^${payee}, .*edit Transaction on`) })
+				});
+			const approvedBookshop = page.getByRole('button', {
+				name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/
+			});
+
 			await step(
-				"a row's Approve offers Undo, which puts it back and focuses its Approve again",
+				"a row's Approve shows at once without moving any row, offers Undo only once saved, and Undo puts it back and focuses its Approve again",
 				async () => {
 					const rowApprove = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+					await expect(rowApprove).toBeVisible();
+					const places = await rowPlaces(page);
 					await rowApprove.click();
 					await held.held;
-					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
-					await expect(pending).toBeDisabled();
-					await expect(pending).toHaveText('Approving…');
-					await expect(
-						page.getByRole('button', { name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/ })
-					).toBeDisabled();
-					const fit = await pending.evaluate((button) => {
-						const box = button.getBoundingClientRect();
-						const container = button
-							.closest('[data-slot="table-container"]')
-							?.getBoundingClientRect();
-						const cell = button.closest('td')?.getBoundingClientRect();
-						return {
-							contained:
-								container !== undefined &&
-								box.left >= container.left &&
-								box.right <= container.right + 0.5,
-							insideCell:
-								cell !== undefined && box.left >= cell.left && box.right <= cell.right + 0.5
-						};
-					});
-					expect(fit).toEqual({ contained: true, insideCell: true });
+					await expect(rowApprove).toHaveCount(0);
+					await expect(page.getByRole('button', { name: /^Approving / })).toHaveCount(0);
+					await expect(approvedBookshop).toBeEnabled();
+					await expect(rowOf('SAMPLE BOOKSHOP 0193')).toContainText('Approved');
+					expect(await rowPlaces(page)).toEqual(places);
 					await expect(approveAll).toHaveText(label ?? '');
 					await expect(approveAll).toBeDisabled();
 					await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeHidden();
@@ -702,6 +737,7 @@ export const transactions = {
 					await expect(receipt(page, 'Approved SAMPLE BOOKSHOP 0193')).toBeVisible();
 					await expect(searchbox).toBeFocused();
 					await expect(rowApprove).toHaveCount(0);
+					expect(await rowPlaces(page)).toEqual(places);
 					await page.getByRole('button', { name: 'Undo', exact: true }).click();
 					await expect(rowApprove).toBeFocused();
 					await expect(approveAll).toHaveText(label ?? '');
@@ -709,7 +745,7 @@ export const transactions = {
 			);
 
 			await step(
-				'a refused row approval permits unrelated work, guards a repeated key press, and leaves the newer Undo available',
+				'a refused row approval permits unrelated work, guards a repeated key press, puts the row back to Unapproved, and leaves the newer Undo available',
 				async () => {
 					const refusal = await failFirstCallTo(
 						page,
@@ -719,14 +755,16 @@ export const transactions = {
 					await reloadOnceSaved(page);
 					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
 					const hardware = page.getByRole('button', { name: /^Approve SAMPLE HARDWARE 2208,/ });
-					const pending = page.getByRole('button', { name: /^Approving SAMPLE BOOKSHOP 0193,/ });
-					await bookshop.click();
+					await bookshop.focus();
+					await page.keyboard.press('Enter');
+					await page.keyboard.press('Enter');
 					await refusal.called('transactions/functions:approve');
-					await expect(pending).toBeDisabled();
-					await pending.press('Enter');
+					await expect(bookshop).toHaveCount(0);
+					await expect(approvedBookshop).toBeVisible();
+					await expect(hardware).toBeEnabled();
 					await hardware.click();
 					await expect(receipt(page, 'Approved SAMPLE HARDWARE 2208')).toBeVisible();
-					await expect(pending).toBeVisible();
+					await expect(approvedBookshop).toBeVisible();
 					await expect(approveAll).toHaveText(`Approve all ${String(total - 1)}`);
 					const transactionsLink = (unapproved: number) =>
 						page.getByRole('link', {
@@ -738,6 +776,7 @@ export const transactions = {
 					await searchbox.focus();
 					refusal.failWithServerError('transactions/functions:approve');
 					await expect(bookshop).toBeEnabled();
+					await expect(approvedBookshop).toHaveCount(0);
 					await expect(searchbox).toBeFocused();
 					await expect(page.getByRole('alert')).toHaveText('Approve failed: SAMPLE BOOKSHOP 0193');
 					await expect(receipt(page, 'Approved SAMPLE HARDWARE 2208')).toBeVisible();
@@ -885,6 +924,66 @@ export const transactions = {
 					await reloadOnceSaved(page);
 					await expect.poll(unapprovedRows).toEqual(waiting);
 					await expect(approveAll).toHaveText(label ?? '');
+				}
+			);
+		}
+	},
+	'approve-in-place': {
+		title:
+			'on a filtered list an approved row keeps its place at every width, opens its editor, and leaves once the view changes',
+		fixture: 'bank-sync',
+		run: async (page, { step }) => {
+			const waitingRows = page.getByRole('button', { name: /, Unapproved, edit Transaction on / });
+			const approvedBookshop = page.getByRole('button', {
+				name: /^SAMPLE BOOKSHOP 0193, edit Transaction on/
+			});
+
+			await step(
+				'with only Unapproved shown, an approved row stays in place, opens its editor, and leaves once the view is grouped',
+				async () => {
+					await page.goto('/transactions?status=unapproved');
+					const bookshop = page.getByRole('button', { name: /^Approve SAMPLE BOOKSHOP 0193,/ });
+					await expect(waitingRows).not.toHaveCount(0);
+					const total = await waitingRows.count();
+					const undo = page.getByRole('button', { name: 'Undo', exact: true });
+					const grouping = page.getByRole('button', { name: 'Group by Payee' });
+					const approveInPlace = async () => {
+						const places = await rowPlaces(page);
+						await bookshop.click();
+						await expect(receipt(page, 'Approved SAMPLE BOOKSHOP 0193')).toBeVisible();
+						await expect(waitingRows).toHaveCount(total - 1);
+						expect(await rowPlaces(page), `at ${String(page.viewportSize()?.width)} px`).toEqual(
+							places
+						);
+					};
+					for (const width of [390, 600, 800]) {
+						await page.setViewportSize({ width, height: 800 });
+						await expect(grouping).toHaveCount(width < 640 ? 0 : 1);
+						await approveInPlace();
+						await undo.click();
+						await expect(bookshop).toBeFocused();
+						await expect(waitingRows).toHaveCount(total);
+					}
+					await page.setViewportSize({ width: 1280, height: 800 });
+					await approveInPlace();
+					await expect(
+						page.getByRole('checkbox', { name: /^Select SAMPLE BOOKSHOP 0193,/ })
+					).toBeDisabled();
+					await approvedBookshop.click();
+					const editing = page.getByRole('dialog', { name: 'Edit Transaction' });
+					await expect(editing.getByLabel('Payee')).toHaveValue('SAMPLE BOOKSHOP 0193');
+					await page.keyboard.press('Escape');
+					await expect(editing).toBeHidden();
+					await expect(approvedBookshop).toBeVisible();
+					await grouping.click();
+					await expect(approvedBookshop).toHaveCount(0);
+					await grouping.click();
+					await expect(grouping).toHaveAttribute('aria-pressed', 'false');
+					await expect(waitingRows).toHaveCount(total - 1);
+					await expect(approvedBookshop).toHaveCount(0);
+					await undo.click();
+					await expect(bookshop).toBeFocused();
+					await expect(waitingRows).toHaveCount(total);
 				}
 			);
 		}

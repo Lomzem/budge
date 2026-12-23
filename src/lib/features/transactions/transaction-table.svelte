@@ -163,12 +163,11 @@
 {#snippet transactionRow(row: Row)}
 	{@const payee = payeeOf(row)}
 	{@const bankChange = bankChangeOf(row)}
-	{@const looksApproved = row.approved || register.isApproving(row)}
 	{@const categoryClass =
 		row.categoryName === null && !row.transfer && !row.splits ? 'text-warning' : undefined}
 	<Table.Row
-		weight={looksApproved ? 'normal' : 'strong'}
-		aria-busy={register.isBusy(row)}
+		weight={row.approved ? 'normal' : 'strong'}
+		aria-busy={register.isSaving(row)}
 		opens
 		data-tx-id={row._id}
 		data-state={register.isSelected(row._id) ? 'selected' : undefined}
@@ -184,6 +183,7 @@
 						register.select([row._id], checked);
 					}
 				}
+				disabled={register.hasLeft(row)}
 				aria-label="Select {payee}, {formatDate(row.date)}"
 			/>
 		</Table.Cell>
@@ -204,7 +204,7 @@
 				<button
 					data-edit={row._id}
 					aria-disabled={register.isBusy(row)}
-					aria-label="{payee}, {looksApproved ? '' : 'Unapproved, '}edit Transaction on {formatDate(
+					aria-label="{payee}, {row.approved ? '' : 'Unapproved, '}edit Transaction on {formatDate(
 						row.date
 					)}"
 					class="block max-w-full min-w-11 rounded-sm text-left hover:underline active:bg-pressed @max-lg:min-h-11 @max-lg:leading-5 pointer-coarse:min-h-11"
@@ -220,6 +220,7 @@
 						<span
 							class={[
 								'break-words whitespace-normal @4xl:line-clamp-1',
+								register.isHeld(row) && 'font-medium',
 								row.payeeName === null && !row.transfer && 'text-muted-foreground'
 							]}
 						>
@@ -240,8 +241,14 @@
 							{registerDate(row.date)}
 						</time>
 					{/if}
-					<span class={['hidden shrink-0 @lg:block', looksApproved && '@2xl:hidden']}>
-						{looksApproved ? 'Approved' : 'Unapproved'}
+					<span
+						class={[
+							'hidden shrink-0 @lg:block',
+							row.approved ? '@2xl:hidden' : '@2xl:sr-only',
+							register.isHeld(row) && '@max-2xl:min-w-18'
+						]}
+					>
+						{row.approved ? 'Approved' : 'Unapproved'}
 					</span>
 					{@render rowCategory(row, payee, ['@4xl:hidden', categoryClass])}
 				</span>
@@ -328,8 +335,8 @@
 				{/if}
 				<span
 					class={[
-						'flex items-center justify-end @max-lg:-mx-2 @lg:mt-2',
-						row.approved ? '@lg:hidden' : '@2xl:hidden'
+						'flex items-center justify-end @max-lg:-mx-2 @lg:mt-2 @lg:min-h-8 @lg:pointer-coarse:min-h-11',
+						row.approved && !register.isHeld(row) ? '@lg:hidden' : '@2xl:hidden'
 					]}
 				>
 					{#if !row.approved}
@@ -359,23 +366,15 @@
 {/snippet}
 
 {#snippet rowApprove(row: Row, payee: string)}
-	{@const pending = register.isApproving(row)}
-	{@const busy = register.isBusy(row)}
 	<button
 		type="button"
 		data-approve={row._id}
 		class="min-h-11 min-w-11 rounded-md font-medium text-primary hover:bg-accent active:bg-pressed aria-disabled:opacity-60 @max-lg:w-16 @max-lg:text-xs @lg:min-h-8 @lg:border @lg:border-input @lg:bg-card @lg:px-2 pointer-coarse:min-h-11"
-		aria-disabled={busy}
+		aria-disabled={register.isBusy(row) || register.hasLeft(row)}
 		onclick={() => register.approve(row)}
-		aria-label="{pending ? 'Approving' : 'Approve'} {payee}, {formatDate(row.date)}"
+		aria-label="Approve {payee}, {formatDate(row.date)}"
 	>
-		{#if !pending}
-			Approve
-		{:else if compact.current}
-			Saving…
-		{:else}
-			Approving…
-		{/if}
+		Approve
 	</button>
 {/snippet}
 
@@ -441,18 +440,17 @@
 			{/each}
 		</span>
 	{:else}
-		{@const pick = register.categoryOf(row)}
 		<span class={['min-w-0', className]}>
 			<CategoryPicker
 				inline
-				disabled={register.isLocked(row)}
+				disabled={register.isPickerLocked(row)}
 				data-category={row._id}
-				aria-label="{pick.saving ? 'Saving' : category}, Category of {payee} on {formatDate(
-					row.date
-				)}"
+				aria-label="{register.isSaving(row, 'category')
+					? 'Saving'
+					: category}, Category of {payee} on {formatDate(row.date)}"
 				searchLabel={row.startingBalance ? 'Search Categories' : 'Search Categories and Transfers'}
-				value={pick.picked ?? savedOptionOf(row)}
-				shown={pick.picked === undefined ? category : undefined}
+				value={savedOptionOf(row)}
+				shown={category}
 				choices={register.choicesFor(row)}
 				optIn={register.rememberingFor(row)}
 				context={{ title: payee, amount: formatCents(row.amount) }}
@@ -479,13 +477,11 @@
 			<span class="sr-only">Reconciled</span>
 		</button>
 	{:else}
-		{@const state = register.clearedOf(row)}
+		{@const saving = register.isSaving(row, 'cleared')}
 		<Checkbox
-			bind:checked={
-				() => state.checked, (checked: boolean) => void register.setCleared(row, checked)
-			}
-			disabled={register.isBusy(row)}
-			aria-busy={state.saving}
+			bind:checked={() => row.cleared, (checked: boolean) => void register.setCleared(row, checked)}
+			disabled={saving || register.isBusy(row)}
+			aria-busy={saving}
 			aria-label="Cleared: {payee}, {formatDate(row.date)}"
 		/>
 	{/if}
@@ -588,7 +584,10 @@
 				{/if}
 				<p
 					aria-live="polite"
-					class="flex min-h-6 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground max-sm:leading-5"
+					class={[
+						'flex min-h-6 max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground max-sm:leading-5',
+						register.undoable && 'max-sm:flex-nowrap'
+					]}
 				>
 					{#if register.selecting}
 						<span class="truncate font-medium text-foreground">
@@ -605,7 +604,7 @@
 							Clear
 						</button>
 					{:else if register.undoable}
-						<span class="break-words">{register.undoable.text}</span>
+						<span class="min-w-0 break-words max-sm:truncate">{register.undoable.text}</span>
 						{#if register.undoable.kind !== 'undone'}
 							<button
 								bind:this={focus.undoButton}
@@ -693,7 +692,7 @@
 		{/if}
 	</div>
 
-	<div class={['@container', register.rows.length === 0 && 'hidden']}>
+	<div class={['@container', register.empty && 'hidden']}>
 		<Table.Root layout="fixed">
 			<colgroup>
 				<col class="w-8 sm:w-12" />
