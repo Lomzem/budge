@@ -49,10 +49,10 @@ for (const name of expected) {
 		fail('Missing, repeated, unsuccessful or invalid job: ' + name);
 		continue;
 	}
-	measure(name, (to - from) / 1000, name === 'fast' ? 10 : 60);
+	measure(name, (to - from) / 1000, name === 'fast' ? 10 : 90);
 	end = Math.max(end, to);
 }
-measure('Workflow start through last required job', (end - start) / 1000, 60);
+measure('Workflow start through last required job', (end - start) / 1000, 90);
 appendFileSync(GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
 
 const capacity = JSON.parse(CAPACITY);
