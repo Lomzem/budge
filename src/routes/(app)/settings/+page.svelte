@@ -22,11 +22,11 @@
 
 <div class="flex max-w-2xl flex-col gap-6">
 	<h1 class="text-2xl font-bold tracking-tight">Settings</h1>
-	<div class="flex flex-col divide-y rounded-lg border bg-card">
-		<div class="p-5 sm:p-6">
+	<div class="flex flex-col divide-y border-t">
+		<div class="py-6">
 			<CutoverDate />
 		</div>
-		<div class="p-5 sm:p-6">
+		<div class="py-6">
 			<fieldset class="min-w-0">
 				<legend id="theme-legend" class="mb-3 text-lg font-bold">Theme</legend>
 				<RadioGroup.Root
@@ -48,13 +48,13 @@
 				</RadioGroup.Root>
 			</fieldset>
 		</div>
-		<div class="p-5 sm:p-6">
+		<div class="py-6">
 			<fieldset class="min-w-0">
 				<legend class="mb-3 text-lg font-bold">Export</legend>
 				<ExportButtons />
 			</fieldset>
 		</div>
-		<div class="p-5 sm:p-6">
+		<div class="py-6">
 			<SignOutButton />
 		</div>
 	</div>

@@ -6,7 +6,6 @@
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
-	import LandmarkIcon from '@lucide/svelte/icons/landmark';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import { tick } from 'svelte';
 
@@ -123,7 +122,6 @@
 	const reconnectFirst = $derived(
 		connection.status === 'needsAttention' || connection.consentEndsAt !== null
 	);
-	const reconnectInMenu = $derived(!reconnectFirst && connection.bankLogin);
 	const renew = $derived(!paused && connection.consentEndsAt !== null);
 	const reconnectLabel = $derived(renew ? 'Renew consent' : 'Reconnect');
 	const reconnectReason = $derived(connection.bankLogin ? undefined : `problems-${connection._id}`);
@@ -217,15 +215,10 @@
 	id="connection-{connection._id}"
 	aria-label={connection.name}
 	tabindex="-1"
-	class="scroll-mt-4 rounded-lg border bg-card outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+	class="-mx-3 flex scroll-mt-4 flex-col gap-4 rounded-lg px-3 py-5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
 >
-	<div class="flex flex-col gap-3 p-4 sm:p-5">
+	<div class="flex flex-col gap-1">
 		<div class="flex min-w-0 items-center gap-3">
-			<span
-				class="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
-			>
-				<LandmarkIcon aria-hidden="true" class="size-5" />
-			</span>
 			<div class="min-w-0 flex-1 text-lg font-bold break-words">{connection.name}</div>
 			<DropdownMenu.Root bind:open={menuOpen}>
 				<DropdownMenu.Trigger>
@@ -242,9 +235,10 @@
 					{/snippet}
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content align="end">
-					{#if reconnectInMenu}
+					{#if !reconnectFirst}
 						<DropdownMenu.Item
 							disabled={menuOpen && reconnectBlocked}
+							aria-describedby={reconnectReason}
 							onSelect={() => void reconnect()}
 						>
 							Reconnect
@@ -255,7 +249,7 @@
 							Stop syncing {labelOf({ name: feed.bankName, mask: feed.mask })}
 						</DropdownMenu.Item>
 					{/each}
-					{#if connection.feeds.length > 0 || reconnectInMenu}
+					{#if connection.feeds.length > 0 || !reconnectFirst}
 						<DropdownMenu.Separator />
 					{/if}
 					<DropdownMenu.Item variant="destructive" onSelect={() => (confirmRemove = true)}>
@@ -264,7 +258,7 @@
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
 		</div>
-		<div class="flex flex-col gap-1 sm:pl-13">
+		<div class="flex flex-col gap-1">
 			{#if connection.feeds.length > 0}
 				<ul aria-label="Where {connection.name} goes" class="flex flex-col gap-2">
 					{#each connection.feeds as feed (feed.connectionAccountId)}
@@ -320,11 +314,9 @@
 				</ul>
 			{/if}
 		</div>
-		<div
-			class="flex flex-col gap-x-4 gap-y-3 sm:pl-13 xl:flex-row xl:items-start xl:justify-between"
-		>
-			<div class="min-w-0 xl:flex-1">
-				<div class="min-h-18 min-w-0 sm:min-h-12 xl:min-h-14 xl:pt-2">
+		<div class="flex flex-wrap items-start gap-x-4 gap-y-1">
+			<div class="min-w-0 flex-1 basis-48">
+				<div class="min-h-14 min-w-0 pt-1.5 pointer-coarse:pt-2.5">
 					<p
 						class={[
 							'flex min-w-0 items-start gap-1.5 text-sm break-words',
@@ -363,10 +355,10 @@
 				{result?.text}
 			</span>
 			<div class="flex flex-wrap gap-2">
-				{#if !reconnectInMenu}
-					<div class="grid flex-1 sm:w-36 sm:flex-none">
+				{#if reconnectFirst}
+					<div class="grid w-36">
 						<Button
-							variant={reconnectFirst && connection.bankLogin ? 'default' : 'outline'}
+							variant={connection.bankLogin ? 'default' : 'outline'}
 							aria-disabled={reconnectBlocked}
 							aria-describedby={reconnectReason}
 							onclick={reconnect}
@@ -377,13 +369,13 @@
 				{/if}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div
-					class="grid flex-1 sm:w-36 sm:flex-none"
+					class="grid w-36"
 					onclick={(event) => {
 						if (event.target === event.currentTarget) void sync();
 					}}
 				>
 					<Button
-						variant={reconnectFirst || !connection.bankLogin ? 'outline' : 'default'}
+						variant="outline"
 						aria-disabled={syncBlocked}
 						aria-describedby={syncReason}
 						onclick={sync}
@@ -396,10 +388,7 @@
 		</div>
 	</div>
 	{#if held.length > 0}
-		<section
-			aria-label="New bank Accounts"
-			class="flex flex-col gap-1 border-t px-4 pt-3 pb-4 sm:px-5"
-		>
+		<section aria-label="New bank Accounts" class="flex flex-col gap-1">
 			<div class="flex justify-between gap-2 font-medium">
 				<span>New bank Accounts</span>
 				<span class="tabular-nums">{held.length}</span>
@@ -434,10 +423,7 @@
 		</section>
 	{/if}
 	{#if connection.ignored.length > 0}
-		<section
-			aria-label="Ignored bank Accounts"
-			class="flex flex-col gap-1 border-t px-4 pt-3 pb-4 sm:px-5"
-		>
+		<section aria-label="Ignored bank Accounts" class="flex flex-col gap-1">
 			<details class="group">
 				<summary
 					class="flex min-h-11 cursor-pointer items-center justify-between gap-2 font-medium"

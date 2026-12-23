@@ -19,7 +19,7 @@
 		needed: number;
 		label?: string | undefined;
 		size?: 'wrap' | 'xs';
-		variant?: 'default' | 'outline' | 'subtle';
+		variant?: 'default' | 'outline' | 'ghost';
 		onassigned: (cents: number) => void;
 	} = $props();
 
@@ -58,7 +58,7 @@
 	{busy ? 'Saving…' : `Assign ${formatCents(needed)}`}
 </Button>
 {#if error}
-	<span id={errorId} role="alert" class="block text-xs whitespace-normal text-destructive">
+	<span id={errorId} role="alert" class="block w-full text-xs whitespace-normal text-destructive">
 		{error}
 	</span>
 {/if}

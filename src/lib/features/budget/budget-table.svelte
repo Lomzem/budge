@@ -20,7 +20,6 @@
 	import * as ContextMenu from '$lib/components/ui/context-menu';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Table from '$lib/components/ui/table';
-	import { neededOf } from './domain/budget';
 	import { formatCents } from '$lib/shared/domain/money';
 	import { firstVisible, mainRegion } from '$lib/shared/focusReturn';
 	import { keepRefusalInView } from '$lib/shared/refusalInView';
@@ -45,9 +44,9 @@
 		checkedIds,
 		selecting = false,
 		disabled = false,
+		phone,
 		collapsed,
 		onselect,
-		onwaiting,
 		onmoved,
 		ontoggle,
 		ontoggleCheck,
@@ -62,10 +61,10 @@
 		checkedIds: ReadonlySet<Id<'categories'>>;
 		selecting?: boolean;
 		disabled?: boolean;
+		phone: boolean;
 
 		collapsed: ReadonlySet<Id<'categoryGroups'>>;
 
-		onwaiting: (id: Id<'categories'>) => void;
 		onmoved: (id: Id<'categories'>) => void;
 		onselect: (id: Id<'categories'>) => void;
 
@@ -291,9 +290,8 @@
 	{@const status = availableStatus(category)}
 	{@const selected = category.id === selectedId}
 	{@const checked = checkedIds.has(category.id)}
-	{@const needed = neededOf(category)}
 	{@const nameEditing = editing(category.id)}
-	<div class="group/row flex items-center gap-1">
+	<div class="flex items-center gap-1">
 		<div class="min-w-0 flex-1">
 			<InlineName
 				name={category.name}
@@ -308,10 +306,7 @@
 					<button
 						type="button"
 						class="block w-full rounded-sm text-left font-medium break-words whitespace-normal underline-offset-4 hover:underline active:bg-pressed xs:pl-3 pointer-coarse:min-h-11"
-						aria-label={category.payment ? shown : undefined}
-						aria-describedby={category.payment?.waitingOn.length
-							? `waiting-${category.id}`
-							: undefined}
+						aria-describedby={status?.text ? `status-${category.id}` : undefined}
 						aria-expanded={selected}
 						aria-controls={selected ? 'category-inspector' : undefined}
 						data-category-id={category.id}
@@ -319,24 +314,7 @@
 							onselect(category.id);
 						}}
 					>
-						{#if category.payment?.waitingOn.length}
-							<span class="flex flex-wrap items-baseline justify-between gap-x-1">
-								<span class="min-w-0 break-words">{shown}</span>
-								<span
-									id="waiting-{category.id}"
-									class="text-xs text-warning tabular-nums sm:hidden"
-								>
-									Waiting {formatCents(
-										category.payment.waitingOn.reduce((sum, item) => sum + item.amount, 0)
-									)}
-								</span>
-							</span>
-						{:else}
-							{shown}
-						{/if}
-						{#if category.payment && status?.text}
-							<span class="block text-xs font-normal {status.class}">{status.text}</span>
-						{/if}
+						{shown}
 					</button>
 				{/snippet}
 			</InlineName>
@@ -352,8 +330,10 @@
 				/>
 			</span>
 		{/if}
-		{#if group.kind === 'normal' && !nameEditing.current}
-			<span class="shrink-0 text-muted-foreground hover:text-foreground">
+		{#if group.kind === 'normal' && !nameEditing.current && !phone}
+			<span
+				class="shrink-0 text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 hover:text-foreground has-aria-expanded:opacity-100 pointer-coarse:opacity-100"
+			>
 				<DropdownMenu.Root onOpenChange={tracksMenu(category.id)}>
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
@@ -374,41 +354,33 @@
 			</span>
 		{/if}
 	</div>
-	{#if category.target}
-		<div class="mt-1.5 xs:pl-3">
-			<TargetBar target={category.target} name={category.name} />
+	{#if status?.text}
+		<span
+			id="status-{category.id}"
+			class="block text-xs whitespace-normal tabular-nums xs:pl-3 {status.class}"
+		>
+			{status.text}
+		</span>
+	{:else if category.target}
+		<div class="flex flex-wrap items-center gap-x-2 xs:pl-3">
+			<div class="min-w-12 flex-1 py-1">
+				<TargetBar target={category.target} name={category.name} quiet />
+			</div>
+			{#if category.target.needed > 0 && !phone}
+				<div class="contents pointer-coarse:*:min-h-11">
+					<AssignNeededButton
+						categoryId={category.id}
+						needed={category.target.needed}
+						label="Assign {formatCents(category.target.needed)} to {category.name}"
+						size="xs"
+						variant="ghost"
+						onassigned={() => {
+							focusName(category.id);
+						}}
+					/>
+				</div>
+			{/if}
 		</div>
-	{/if}
-	{#if status?.text && !category.payment}
-		<span class="block text-xs whitespace-normal xs:pl-3 {status.class}">{status.text}</span>
-	{/if}
-	{#if needed > 0}
-		<div class="mt-1.5 max-sm:mt-0 xs:pl-3 pointer-coarse:*:min-h-11">
-			<AssignNeededButton
-				categoryId={category.id}
-				{needed}
-				label="Assign {formatCents(needed)} to {category.name}"
-				size="xs"
-				variant="subtle"
-				onassigned={() => {
-					focusName(category.id);
-				}}
-			/>
-		</div>
-	{/if}
-	{#if category.payment?.waitingOn.length}
-		{#each category.payment.waitingOn as item (item.id)}
-			<button
-				type="button"
-				class="hidden w-full max-w-sm items-center justify-between gap-x-1 rounded-sm pl-3 text-left text-xs whitespace-normal text-warning underline-offset-4 hover:underline sm:flex pointer-coarse:min-h-11"
-				onclick={() => {
-					onwaiting(item.id);
-				}}
-			>
-				<span class="min-w-0 break-words">Waiting on {item.name}</span>
-				<span class="tabular-nums">{formatCents(item.amount)}</span>
-			</button>
-		{/each}
 	{/if}
 	{#if actions.failure?.id === category.id}
 		<p role="alert" class="text-xs text-destructive xs:pl-3" {@attach keepRefusalInView}>
@@ -423,13 +395,23 @@
 	</span>
 {/snippet}
 
+{#snippet available(category: CategoryBudget)}
+	{#if phone}
+		<span class={['font-medium', availableStatus(category)?.class]}>
+			{formatCents(category.available)}
+		</span>
+	{:else}
+		<AvailablePopover {category} {view} {onselect} {disabled} />
+	{/if}
+{/snippet}
+
 {#snippet groupHeader(group: Group, shut: boolean)}
 	{@const overspent = group.categories.filter((c) => c.status === 'overspent').length}
 	{@const nameEditing = editing(group.id)}
 	{@const groupCheckedCount = group.categories.filter((c) => checkedIds.has(c.id)).length}
 	{@const allChecked = group.categories.length > 0 && groupCheckedCount === group.categories.length}
 	{@const someChecked = groupCheckedCount > 0 && !allChecked}
-	<div class="group/row flex items-center gap-1">
+	<div class="flex items-center gap-1">
 		<InlineName
 			name={group.name}
 			label="Category Group name"
@@ -603,15 +585,15 @@
 											<div class="relative -mr-2 sm:-mr-3">
 												{@render assigned(category)}
 											</div>
-											<div class="-mt-1 flex justify-end @md:hidden">
-												<AvailablePopover {category} {view} {onselect} compact {disabled} />
+											<div class="-mt-1">
+												{@render stackedAvailable(category.available, status?.class ?? '')}
 											</div>
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="xl">
-											<ActivityLink {category} {month} />
+											<ActivityLink {category} {month} quiet />
 										</Table.Cell>
 										<Table.Cell align="end" numeric showFrom="md">
-											<AvailablePopover {category} {view} {onselect} {disabled} />
+											{@render available(category)}
 										</Table.Cell>
 									</Table.Row>
 								{/snippet}

@@ -389,10 +389,13 @@ export const budget = {
 				async () => {
 					await page.getByRole('button', { name: 'Previous month', exact: true }).click();
 					const dining = page.getByRole('textbox', { name: 'Assigned for Dining Out' });
-					const card = page
-						.getByRole('row')
-						.filter({ has: page.getByRole('button', { name: 'Card', exact: true }) });
-					const waiting = card.getByRole('button', { name: /^Waiting on Dining Out/ });
+					const cardName = page.getByRole('button', { name: 'Card', exact: true });
+					const card = page.getByRole('row').filter({ has: cardName });
+					const waiting = page
+						.getByRole('complementary', { name: 'Card', exact: true })
+						.getByRole('button', { name: /^Waiting on Dining Out/ });
+					await expect(card.getByText('Unfunded debt', { exact: true })).toBeVisible();
+					await cardName.click();
 					const beforeWaiting = cents(/\$[\d,]+\.\d{2}/.exec(await waiting.innerText())?.[0] ?? '');
 					const payment = await centsIn(card.getByRole('cell').last());
 					const readyBefore = await ready();
@@ -404,6 +407,7 @@ export const budget = {
 					await expect.poll(() => centsIn(card.getByRole('cell').last())).toBe(payment);
 					await expect.poll(ready).toBe(readyBefore - 1000);
 					await reloadOnceSaved(page);
+					await cardName.click();
 					await expect(waiting).toHaveAccessibleName(
 						`Waiting on Dining Out ${formatCents(beforeWaiting - 1000)}`
 					);
@@ -1260,23 +1264,30 @@ export const budget = {
 			await withCleanup(
 				async () => {
 					await step(
-						"on a 320 px touch screen a Group's actions button takes taps across 44 px",
+						"on a 320 px touch screen Group and Category actions take taps across 44 px, and a Category's are in its inspector",
 						async () => {
 							await openBudget(page);
 							await expectFourCategoriesAboveTabs(page);
-							await expectTapTargetHeight(
-								page.getByRole('button', { name: 'Row actions for Rent', exact: true }),
-								44
-							);
-							await expectTapTargetHeight(
-								page.getByRole('button', { name: 'Rent', exact: true }),
-								44
-							);
+							const rent = page.getByRole('button', { name: 'Rent', exact: true });
+							await expectTapTargetHeight(rent, 44);
 							await expectTapTargetHeight(
 								page.getByRole('button', { name: 'Everyday actions', exact: true }),
 								44
 							);
 							await expectNothingPastTheRightEdge(page);
+							await expect(page.getByRole('button', { name: /^Row actions for / })).toHaveCount(0);
+							await expect(page.locator('[data-available-action]')).toHaveCount(0);
+							await tap(page, rent);
+							const inspector = page.getByRole('dialog', { name: 'Rent', exact: true });
+							const actions = inspector.getByRole('button', { name: 'Rent actions', exact: true });
+							await expectTapTargetHeight(actions, 44);
+							await tap(page, actions);
+							for (const name of ['Rename', 'Move to group', 'Hide', 'Merge into…'])
+								await expect(page.getByRole('menuitem', { name, exact: true })).toBeVisible();
+							await page.keyboard.press('Escape');
+							await tap(page, inspector.getByRole('button', { name: 'Close Rent', exact: true }));
+							await expect(inspector).toBeHidden();
+							await expect(rent).toBeFocused();
 						}
 					);
 				},

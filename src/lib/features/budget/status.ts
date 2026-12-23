@@ -19,8 +19,9 @@ export function availableStatus(
 		};
 	const uncovered = category.payment?.uncovered ?? 0;
 	if (uncovered > 0) return { text: 'Unfunded debt', class: 'text-warning' };
-	if (category.payment?.waitingOn.length || category.status === 'underfunded')
-		return { class: 'text-warning' };
+	const waiting = category.payment?.waitingOn.reduce((sum, item) => sum + item.amount, 0) ?? 0;
+	if (waiting > 0) return { text: `Waiting ${formatCents(waiting)}`, class: 'text-warning' };
+	if (category.status === 'underfunded') return { class: 'text-warning' };
 	return category.status === 'funded' ? { class: 'text-funded' } : undefined;
 }
 

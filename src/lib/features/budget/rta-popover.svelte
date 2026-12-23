@@ -59,15 +59,22 @@
 				{...props}
 				type="button"
 				{disabled}
-				data-testid="ready-to-assign"
+				data-ready-to-assign
 				aria-label="Ready to Assign: {formatCents(ready.amount)}"
-				class={[
-					'inline-flex items-center gap-1 rounded-sm text-lg leading-none font-bold whitespace-nowrap tabular-nums underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 xs:text-xl sm:text-2xl sm:leading-tight',
-					ready.amount < 0 ? 'text-destructive' : 'text-funded'
-				]}
+				class="group/ready flex flex-col items-start justify-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 max-sm:min-h-11 sm:items-end pointer-coarse:min-h-11"
 			>
-				{formatCents(ready.amount)}
-				<ChevronDownIcon class="size-4 text-muted-foreground" aria-hidden="true" />
+				<span class="text-xs font-medium text-muted-foreground max-sm:leading-4 sm:text-sm">
+					Ready to Assign
+				</span>
+				<span
+					class={[
+						'flex items-center gap-1 text-lg leading-tight font-bold whitespace-nowrap underline-offset-4 group-hover/ready:underline sm:text-2xl',
+						ready.amount < 0 ? 'text-destructive' : 'text-funded'
+					]}
+				>
+					<span data-testid="ready-to-assign">{formatCents(ready.amount)}</span>
+					<ChevronDownIcon class="size-4 text-muted-foreground max-xs:hidden" aria-hidden="true" />
+				</span>
 			</button>
 		{/snippet}
 	</Popover.Trigger>
@@ -143,7 +150,7 @@
 	bind:pending={confirming.current}
 	{disabled}
 	applying={budget.applyingPlan}
-	returnFocusFallback={() => firstVisible(['[data-testid="ready-to-assign"]']) ?? mainRegion()}
+	returnFocusFallback={() => firstVisible(['[data-ready-to-assign]']) ?? mainRegion()}
 	onconfirm={(snapshot) => {
 		void commitPlanSnapshot(budget, view, snapshot);
 	}}

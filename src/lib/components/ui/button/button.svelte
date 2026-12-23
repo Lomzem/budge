@@ -13,8 +13,6 @@
 					'border-input bg-card hover:bg-muted hover:text-foreground active:bg-pressed aria-expanded:bg-muted aria-expanded:text-foreground',
 				secondary:
 					'bg-secondary text-secondary-foreground hover:bg-secondary-hover active:bg-pressed aria-expanded:bg-secondary aria-expanded:text-secondary-foreground',
-				subtle:
-					'border-border bg-muted/70 hover:bg-selected-tint hover:text-primary active:bg-pressed aria-expanded:bg-selected-tint aria-expanded:text-primary',
 				ghost:
 					'hover:bg-muted hover:text-foreground active:bg-pressed aria-expanded:bg-muted aria-expanded:text-foreground',
 				destructive:

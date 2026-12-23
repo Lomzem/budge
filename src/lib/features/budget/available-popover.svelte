@@ -25,14 +25,12 @@
 		category,
 		view,
 		onselect,
-		disabled = false,
-		compact = false
+		disabled = false
 	}: {
 		category: CategoryBudget;
 		view: BudgetView;
 		onselect: (id: Id<'categories'>) => void;
 		disabled?: boolean;
-		compact?: boolean;
 	} = $props();
 
 	const budget = getBudgetMonth();
@@ -172,17 +170,14 @@
 				{...props}
 				type="button"
 				{disabled}
-				data-available-action={compact ? undefined : category.id}
-				data-available-action-compact={compact ? category.id : undefined}
+				data-available-action={category.id}
 				aria-label="Available for {category.name}: {formatCents(category.available)}"
 				class={[
-					compact
-						? 'inline-flex items-center rounded-sm text-xs font-medium tabular-nums underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-sm:leading-4'
-						: 'inline-flex items-center rounded-sm border border-border/70 px-1.5 font-medium tabular-nums underline-offset-4 transition-colors hover:border-input hover:bg-muted hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+					'-mr-1.5 inline-flex items-center rounded-sm px-1.5 font-medium tabular-nums underline-offset-4 transition-colors hover:bg-muted hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring pointer-coarse:min-h-11',
 					status?.class
 				]}
 			>
-				{#if compact}<span class="sr-only">Available </span>{/if}{formatCents(category.available)}
+				{formatCents(category.available)}
 			</button>
 		{/snippet}
 	</Popover.Trigger>

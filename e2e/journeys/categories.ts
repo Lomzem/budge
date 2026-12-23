@@ -65,6 +65,11 @@ async function fromGroupMenu(page: Page, group: string, action: string) {
 	await page.getByRole('menuitem', { name: action, exact: true }).click();
 }
 
+async function fromAddMenu(page: Page, action: 'Add Category' | 'Add Category Group') {
+	await page.getByRole('button', { name: 'Add Category or Group', exact: true }).click();
+	await page.getByRole('menuitem', { name: action, exact: true }).click();
+}
+
 function menuVisibleWhenEditingStarts() {
 	return new Promise<boolean>((resolve) => {
 		document.addEventListener('focusin', function check({ target }) {
@@ -129,7 +134,7 @@ export const categories = {
 					await openBudget(page);
 					everydayAtTheStart = await everydayWidthOnAPhone(page);
 					expect(everydayAtTheStart).toBeGreaterThan(0);
-					await page.getByRole('button', { name: 'Add Category', exact: true }).click();
+					await fromAddMenu(page, 'Add Category');
 					const addCategory = page.getByRole('dialog', { name: 'Add Category' });
 					await expect(
 						addCategory.getByRole('combobox', { name: 'Category Group' })
@@ -142,6 +147,15 @@ export const categories = {
 					await expect(addCategory).toBeHidden();
 				}
 			);
+
+			await step('Add Category Group asks only for its name, and Escape adds nothing', async () => {
+				await fromAddMenu(page, 'Add Category Group');
+				const addGroup = page.getByRole('dialog', { name: 'Add Category Group' });
+				await expect(addGroup.getByLabel('Name')).toBeFocused();
+				await expect(addGroup.getByRole('combobox')).toHaveCount(0);
+				await page.keyboard.press('Escape');
+				await expect(addGroup).toBeHidden();
+			});
 
 			await step("a group's menu adds a Category to that group", async () => {
 				await fromGroupMenu(page, 'Savings Goals', 'Add Category');
@@ -160,7 +174,7 @@ export const categories = {
 			await step(
 				'a new group needs its own name, and a Category the server refuses is retried into that same group',
 				async () => {
-					await page.getByRole('button', { name: 'Add Category', exact: true }).click();
+					await fromAddMenu(page, 'Add Category');
 					const addCategory = page.getByRole('dialog', { name: 'Add Category' });
 					await choose(addCategory.getByLabel('Category Group'), 'New Category Group…');
 					const groupName = addCategory.getByLabel('Group name');
@@ -555,7 +569,7 @@ export const categories = {
 				const cutover = page.getByRole('group', { name: 'Cutover date', exact: true });
 				await cutover.getByRole('button', { name: 'Save' }).click();
 				await expect(cutover.getByRole('button', { name: 'Change' })).toBeVisible();
-				await page.getByRole('button', { name: 'Add Category', exact: true }).click();
+				await fromAddMenu(page, 'Add Category');
 				const addCategory = page.getByRole('dialog', { name: 'Add Category' });
 				await choose(addCategory.getByLabel('Category Group'), 'New Category Group…');
 				await addCategory.getByLabel('Group name').fill('Smoke Test Group');
