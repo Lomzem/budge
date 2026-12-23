@@ -116,7 +116,7 @@
 {#if account}
 	{#key account._id}
 		<TransactionTable accountId={account._id}>
-			{#snippet header(actions)}
+			{#snippet header(actions, compact)}
 				<header class="flex flex-wrap items-center gap-x-3">
 					<div class="flex w-full min-w-0 items-center gap-x-3 sm:w-auto">
 						<RegisterHeading {account} />
@@ -150,13 +150,13 @@
 								align="end"
 								collisionPadding={{ top: 8, left: 8, right: 8, bottom: 80 }}
 							>
-								{#if actions}
+								{#if compact}
 									<DropdownMenu.Item onSelect={() => reconcileDialog?.open()}>
 										Reconcile
 									</DropdownMenu.Item>
-									{@render actions()}
-									<DropdownMenu.Separator />
 								{/if}
+								{@render actions()}
+								<DropdownMenu.Separator />
 								<DropdownMenu.Item onSelect={() => renameDialog?.open()}>Rename</DropdownMenu.Item>
 								<DropdownMenu.Item
 									disabled={!accounts.canMove(account._id, -1)}
@@ -216,7 +216,7 @@
 	<div
 		class={noticeText === '' && moveError === ''
 			? 'sr-only'
-			: 'fixed inset-x-4 bottom-20 z-50 mx-auto flex max-w-md items-center gap-3 rounded-md border bg-popover py-2 pr-2 pl-4 text-sm shadow-lg lg:bottom-6'}
+			: 'fixed inset-x-4 bottom-clear z-50 mx-auto flex max-w-md items-center gap-3 rounded-md border bg-popover py-2 pr-2 pl-4 text-sm shadow-lg'}
 	>
 		<div class="min-w-0 flex-1">
 			<p role="status">{noticeText}</p>

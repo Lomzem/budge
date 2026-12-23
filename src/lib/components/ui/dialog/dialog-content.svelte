@@ -20,6 +20,7 @@
 		size = 'default',
 		side = 'top',
 		layout = 'default',
+		fixedHeight = false,
 		bar,
 		returnFocus,
 		onOpenAutoFocus,
@@ -33,6 +34,7 @@
 		size?: 'default' | 'wide';
 		side?: 'top' | 'bottom';
 		layout?: 'default' | 'sheet';
+		fixedHeight?: boolean;
 		bar?: Snippet;
 		returnFocus: FocusReturn;
 	} = $props();
@@ -128,6 +130,7 @@
 				? 'inset-x-0 bottom-0 max-h-sheet rounded-t-xl pb-safe data-open:slide-in-from-bottom'
 				: 'top-4 left-1/2 max-h-dialog-height max-w-dialog-width -translate-x-1/2 rounded-xl sm:top-16 sm:max-h-dialog-height-sm sm:max-w-md data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
 			size === 'wide' && 'sm:max-w-3xl',
+			fixedHeight && (side === 'bottom' ? 'h-sheet' : 'h-160'),
 			className
 		)}
 		{...restProps}

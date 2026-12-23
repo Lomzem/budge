@@ -190,11 +190,9 @@
 		submitSearch();
 	}}
 >
-	<div class="flex items-end gap-2">
-		<div class="flex min-w-0 flex-1 flex-col gap-1">
-			<div class="@max-md:sr-only">
-				<Label for="transaction-search">Search</Label>
-			</div>
+	<div class="flex items-center gap-2">
+		<div class="min-w-0 flex-1">
+			<div class="sr-only"><Label for="transaction-search">Search</Label></div>
 			<Input
 				id="transaction-search"
 				bind:ref={searchInput}

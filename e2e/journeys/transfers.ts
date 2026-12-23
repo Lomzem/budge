@@ -8,6 +8,7 @@ import {
 	choose,
 	chooseBankFile,
 	openAccount,
+	openImport,
 	reloadOnceSaved,
 	type Journey
 } from './journey';
@@ -20,7 +21,7 @@ async function importRow(page: Page, bankText: string, type: 'Debit' | 'Credit')
 		'Account Number,Transaction Description,Transaction Date,Transaction Type,Transaction Amount,Balance',
 		`0000,${bankText},${month ?? ''}/${day ?? ''}/${year ?? ''},${type},31.17,100.00`
 	].join('\n');
-	await page.getByRole('button', { name: 'Import file' }).click();
+	await openImport(page);
 	const dialog = page.getByRole('dialog', { name: 'Import a bank file' });
 	await expect(dialog.getByLabel('Account')).not.toHaveText('Pick an Account');
 	await chooseBankFile(page, 'bank.csv', csv);
@@ -77,7 +78,10 @@ export const transfers = {
 				await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
 				await dialog.getByLabel('Memo').fill(memo);
 				const date = dialog.getByLabel('Date', { exact: true });
-				const save = dialog.getByRole('button', { name: 'Save', exact: true });
+				const save = dialog.getByRole('button', {
+					name: 'Save',
+					exact: true
+				});
 				await date.fill('');
 				await save.click();
 				await expect(date).toBeFocused();
@@ -108,7 +112,9 @@ export const transfers = {
 					const category = dialog.getByLabel('Category or Transfer');
 					await choose(category, 'Groceries');
 					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-					const replace = page.getByRole('alertdialog', { name: 'Replace Transfer' });
+					const replace = page.getByRole('alertdialog', {
+						name: 'Replace Transfer'
+					});
 					await expect(replace).toContainText('Checking balance +$12.34');
 					await replace.getByRole('button', { name: 'Cancel' }).click();
 					await choose(category, 'Transfer: Checking');
@@ -141,10 +147,15 @@ export const transfers = {
 					await dialog.getByLabel('Amount').fill('9');
 					await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
 					await dialog.getByLabel('Memo').fill(memo);
-					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					const save = dialog.getByRole('button', {
+						name: 'Save',
+						exact: true
+					});
 					await save.click();
 					await expect(dialog).toBeHidden();
-					const cleared = row.getByRole('checkbox', { name: /^Cleared: Transfer/ });
+					const cleared = row.getByRole('checkbox', {
+						name: /^Cleared: Transfer/
+					});
 					await cleared.check();
 					await expect(cleared).toBeEnabled();
 					await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
@@ -172,7 +183,10 @@ export const transfers = {
 					await expect(amount).toBeDisabled();
 					await unlock();
 					await amount.fill('10');
-					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					const save = dialog.getByRole('button', {
+						name: 'Save',
+						exact: true
+					});
 					await save.click();
 					await expect(dialog).toBeHidden();
 					await expect.poll(balance(page)).toBe(before.checking - 1000);
@@ -180,7 +194,10 @@ export const transfers = {
 			);
 
 			await step('moving the expense into Savings also removes its deposit', async () => {
-				const save = dialog.getByRole('button', { name: 'Save', exact: true });
+				const save = dialog.getByRole('button', {
+					name: 'Save',
+					exact: true
+				});
 				await openAccount(page, 'Savings');
 				await expect.poll(balance(page)).toBe(before.savings + 1000);
 				await openAccount(page, 'Checking');
@@ -188,16 +205,23 @@ export const transfers = {
 					row.getByRole('button', { name: /^To Savings, Category of / }),
 					'Transfer: Card'
 				);
-				const inline = page.getByRole('alertdialog', { name: 'Replace Transfer' });
+				const inline = page.getByRole('alertdialog', {
+					name: 'Replace Transfer'
+				});
 				await expect(
-					inline.getByRole('row', { name: 'Savings +$10.00 Move → Card', exact: true })
+					inline.getByRole('row', {
+						name: 'Savings +$10.00 Move → Card',
+						exact: true
+					})
 				).toBeVisible();
 				await inline.getByRole('button', { name: 'Keep Transfer' }).click();
 				await row.getByRole('button', { name: /^Transfer/ }).click();
 				await choose(dialog.getByLabel('Category or Transfer'), 'Groceries');
 				await choose(dialog.getByLabel('Account', { exact: true }), 'Savings');
 				await save.click();
-				const confirm = page.getByRole('alertdialog', { name: 'Replace Transfer' });
+				const confirm = page.getByRole('alertdialog', {
+					name: 'Replace Transfer'
+				});
 				await expect(confirm).toContainText('Savings balance −$20.00');
 				await confirm.getByRole('button', { name: 'Save' }).click();
 				await expect(dialog).toBeHidden();
@@ -216,20 +240,26 @@ export const transfers = {
 			await page.setViewportSize({ width: 1280, height: 800 });
 			const dialog = page.getByRole('dialog');
 			const save = dialog.getByRole('button', { name: 'Save', exact: true });
-			const confirm = page.getByRole('alertdialog', { name: 'Replace Transfer' });
+			const confirm = page.getByRole('alertdialog', {
+				name: 'Replace Transfer'
+			});
 			const memo = 'Payment from Checking';
 			const receipt = 'Keep this receipt';
 			await step('review a Card import in place of the Savings deposit', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Card');
 				await importRow(page, 'SAMPLE CARD PAYMENT', 'Credit');
-				const approve = page.getByRole('button', { name: /^Approve SAMPLE CARD PAYMENT,/ });
+				const approve = page.getByRole('button', {
+					name: /^Approve SAMPLE CARD PAYMENT,/
+				});
 				await approve.click();
 				await expect(approve).toBeHidden();
 				await openAccount(page, 'Checking');
 				await importRow(page, 'SAMPLE PAYMENT OUT', 'Debit');
 				await choose(
-					page.getByRole('button', { name: /Category of SAMPLE PAYMENT OUT on / }),
+					page.getByRole('button', {
+						name: /Category of SAMPLE PAYMENT OUT on /
+					}),
 					'Transfer: Savings'
 				);
 				await page
@@ -240,7 +270,9 @@ export const transfers = {
 					.click();
 				await choose(dialog.getByLabel('Category or Transfer'), 'Transfer: Card');
 				await expect(
-					dialog.getByRole('radio', { name: /^Link the import SAMPLE CARD PAYMENT/ })
+					dialog.getByRole('radio', {
+						name: /^Link the import SAMPLE CARD PAYMENT/
+					})
 				).toBeChecked();
 				await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();
 				await dialog.getByLabel('Memo', { exact: true }).fill(memo);
@@ -319,7 +351,9 @@ export const transfers = {
 					const picker = page.getByRole('button', {
 						name: /Category of SAMPLE E2E XFER OUT on /
 					});
-					const approveRow = page.getByRole('button', { name: /^Approve SAMPLE E2E XFER OUT,/ });
+					const approveRow = page.getByRole('button', {
+						name: /^Approve SAMPLE E2E XFER OUT,/
+					});
 
 					const first = lookup.count();
 					await choose(picker, 'Transfer: Card');
@@ -376,9 +410,14 @@ export const transfers = {
 				async () => {
 					await linked.getByRole('button', { name: /^Transfer/ }).click();
 					await choose(dialog.getByLabel('Category or Transfer'), 'Groceries');
-					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					const save = dialog.getByRole('button', {
+						name: 'Save',
+						exact: true
+					});
 					await save.click();
-					const confirm = page.getByRole('alertdialog', { name: 'Replace Transfer' });
+					const confirm = page.getByRole('alertdialog', {
+						name: 'Replace Transfer'
+					});
 					await expect(confirm).toContainText('Checking balance +$31.17');
 					await editChecking(page, memo, (editor) =>
 						editor.getByLabel('Memo', { exact: true }).fill(revised)
@@ -409,9 +448,14 @@ export const transfers = {
 					await linked.getByRole('button', { name: /^Transfer/ }).click();
 					await expect(dialog.getByLabel('Memo', { exact: true })).toHaveValue(revised);
 					await choose(dialog.getByLabel('Category or Transfer'), 'Groceries');
-					const save = dialog.getByRole('button', { name: 'Save', exact: true });
+					const save = dialog.getByRole('button', {
+						name: 'Save',
+						exact: true
+					});
 					await save.click();
-					const confirm = page.getByRole('alertdialog', { name: 'Replace Transfer' });
+					const confirm = page.getByRole('alertdialog', {
+						name: 'Replace Transfer'
+					});
 					await expect(confirm).toContainText('Checking balance +$31.17');
 
 					await editChecking(page, memo, async (editor) => {

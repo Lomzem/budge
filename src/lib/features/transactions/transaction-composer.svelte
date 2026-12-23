@@ -21,13 +21,17 @@
 	export function add() {
 		composer.add();
 	}
+
+	export function docked() {
+		return composer.docked;
+	}
 </script>
 
 {@render children()}
 <Sheet />
 {#if composer.showsBar}
 	<div
-		class="fixed inset-x-4 bottom-20 z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-md border border-destructive bg-popover px-4 py-3 text-sm text-destructive shadow-lg lg:bottom-6"
+		class="fixed inset-x-4 bottom-clear z-30 mx-auto flex max-w-md items-center justify-between gap-3 rounded-md border border-destructive bg-popover px-4 py-3 text-sm text-destructive shadow-lg"
 	>
 		{#if composer.refused}
 			{@const { draft, problem } = composer.refused}
@@ -50,7 +54,7 @@
 {:else if composer.receipt !== ''}
 	<p
 		role="status"
-		class="pointer-events-none fixed inset-x-4 bottom-20 z-30 mx-auto max-w-sm rounded-md border bg-popover px-4 py-2 text-sm break-words shadow-lg lg:bottom-6"
+		class="pointer-events-none fixed inset-x-4 bottom-clear z-30 mx-auto max-w-sm rounded-md border bg-popover px-4 py-2 text-sm break-words shadow-lg"
 	>
 		{composer.receipt}
 	</p>

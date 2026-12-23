@@ -1,5 +1,6 @@
 import { useMutation } from 'convex-svelte';
 import { createContext, type Component } from 'svelte';
+import type { Attachment } from 'svelte/attachments';
 
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
@@ -70,8 +71,9 @@ export class Composer {
 	#receiptTimeout: ReturnType<typeof setTimeout> | undefined;
 	#Sheet = $state.raw<Component | undefined>();
 	#unavailable = $state(false);
-	#editor: TransactionEditor | undefined;
-	#waitingToOpen: ((editor: TransactionEditor) => void) | undefined;
+	#editor = $state.raw<TransactionEditor | undefined>();
+	#waitingToOpen = $state.raw<((editor: TransactionEditor) => void) | undefined>();
+	#docked = $state(false);
 
 	readonly outgoing = $derived.by(() => this.#outgoing);
 	readonly refused = $derived.by(() => this.#refused[0]);
@@ -79,6 +81,10 @@ export class Composer {
 	readonly unavailable = $derived.by(() => this.#unavailable);
 	readonly showsBar = $derived.by(() => this.#unavailable || this.#refused.length > 0);
 	readonly Sheet = $derived.by(() => this.#Sheet);
+	readonly editing = $derived.by(
+		() => this.#editor?.isOpen === true || this.#waitingToOpen !== undefined
+	);
+	readonly docked = $derived.by(() => this.#docked);
 	readonly #here = $derived.by(() => (this.#from === this.#host ? this.#host : undefined));
 
 	readonly returnFocus: FocusReturn = {
@@ -127,6 +133,13 @@ export class Composer {
 			if (this.#host === host) this.#host = undefined;
 		};
 	}
+
+	readonly dock: Attachment<HTMLElement> = () => {
+		this.#docked = true;
+		return () => {
+			this.#docked = false;
+		};
+	};
 
 	present(editor: TransactionEditor): () => void {
 		this.#editor = editor;
@@ -181,8 +194,13 @@ export class Composer {
 	async #load() {
 		if (this.#Sheet !== undefined) return;
 		const loaded = await attempt(() => import('./composer-sheet.svelte'));
-		if (loaded.ok) this.#Sheet = loaded.value.default;
-		this.#unavailable = !loaded.ok && this.#waitingToOpen !== undefined;
+		if (loaded.ok) {
+			this.#Sheet = loaded.value.default;
+			this.#unavailable = false;
+			return;
+		}
+		if (this.#waitingToOpen !== undefined) this.#unavailable = true;
+		this.#waitingToOpen = undefined;
 	}
 
 	async #create(creation: Creation) {

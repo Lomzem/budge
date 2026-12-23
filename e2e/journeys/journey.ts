@@ -63,9 +63,36 @@ export async function openAccount(page: Page, name: string) {
 	await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
 
+async function openRegisterMenu(page: Page) {
+	await page
+		.getByRole('main')
+		.getByRole('button', { name: / actions$/ })
+		.click();
+}
+
+export async function openImport(page: Page) {
+	await openRegisterMenu(page);
+	await page.getByRole('menuitem', { name: 'Import file', exact: true }).click();
+}
+
+export async function groupByPayee(page: Page, grouped: boolean) {
+	await openRegisterMenu(page);
+	const grouping = page.getByRole('menuitemcheckbox', {
+		name: 'Group by Payee'
+	});
+	await expect(grouping).toBeChecked({ checked: !grouped });
+	await grouping.click();
+	await expect(grouping).toBeHidden();
+}
+
 export async function bringBack(connection: Locator, label: string) {
-	const ignored = connection.getByRole('region', { name: 'Ignored bank Accounts' });
-	const restore = ignored.getByRole('button', { name: `Bring back ${label}`, exact: true });
+	const ignored = connection.getByRole('region', {
+		name: 'Ignored bank Accounts'
+	});
+	const restore = ignored.getByRole('button', {
+		name: `Bring back ${label}`,
+		exact: true
+	});
 	await expect(ignored).toBeVisible();
 	await expect(restore).toBeHidden();
 	await ignored.getByText('Ignored bank Accounts').click();
@@ -75,7 +102,11 @@ export async function bringBack(connection: Locator, label: string) {
 export async function chooseBankFile(page: Page, name: string, csv: string) {
 	const field = page.getByRole('dialog', { name: 'Import a bank file' }).getByLabel('File');
 	await expect(field).toBeEnabled();
-	await field.setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });
+	await field.setInputFiles({
+		name,
+		mimeType: 'text/csv',
+		buffer: Buffer.from(csv)
+	});
 }
 
 const signedInStartup = 20_000;
@@ -182,10 +213,15 @@ export async function expectEveryAmountShownInFull(table: Locator) {
 
 export async function useATouchScreen(page: Page) {
 	const emulation = await page.context().newCDPSession(page);
-	await emulation.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+	await emulation.send('Emulation.setTouchEmulationEnabled', {
+		enabled: true,
+		maxTouchPoints: 1
+	});
 	await expect.poll(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
 	return async () => {
-		await emulation.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+		await emulation.send('Emulation.setTouchEmulationEnabled', {
+			enabled: false
+		});
 		await emulation.detach();
 	};
 }
@@ -200,7 +236,10 @@ export async function touchscreen(page: Page) {
 	const cdp = await page.context().newCDPSession(page);
 	return {
 		async touch(type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', fingers: Finger[]) {
-			await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: fingers });
+			await cdp.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: fingers
+			});
 		},
 		async detach() {
 			await cdp.detach();

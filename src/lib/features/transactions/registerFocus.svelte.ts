@@ -15,12 +15,15 @@ export const editButtonOf = controlOf('data-edit');
 export const categoryPickerOf = controlOf('data-category');
 export const approveButtonOf = controlOf('data-approve');
 const bankActionOf = controlOf('data-bank-action');
+const selectBoxOf = controlOf('data-select');
 
 export const addTrigger = () => firstVisible(['[data-add-transaction]']);
 
 export class RegisterFocus {
 	approveAllButton: HTMLButtonElement | HTMLAnchorElement | null = $state(null);
 	undoButton: HTMLButtonElement | null = $state(null);
+	selectButton: HTMLButtonElement | null = $state(null);
+	doneButton: HTMLButtonElement | null = $state(null);
 	readonly #listed: () => readonly Row[];
 
 	constructor(listed: () => readonly Row[]) {
@@ -42,8 +45,12 @@ export class RegisterFocus {
 		);
 	}
 
-	start() {
-		(this.approveAllButton ?? addTrigger())?.focus();
+	selecting() {
+		(this.doneButton ?? this.selectButton)?.focus();
+	}
+
+	afterSelecting() {
+		if (document.activeElement === document.body) this.selectButton?.focus();
 	}
 
 	undo() {
@@ -119,6 +126,6 @@ export class RegisterFocus {
 
 	afterLoading(ids: Iterable<Id<'transactions'>>, button: EventTarget | null) {
 		if (document.activeElement === button || document.activeElement === document.body)
-			this.#firstOf(ids, editButtonOf)?.focus();
+			(this.#firstOf(ids, editButtonOf) ?? this.#firstOf(ids, selectBoxOf))?.focus();
 	}
 }

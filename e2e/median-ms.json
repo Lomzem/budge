@@ -83,6 +83,7 @@
 	"transactions/select-categorize": 5287,
 	"transactions/select-categorize-late": 11672,
 	"transactions/select-categorize-mobile": 6030,
+	"transactions/triage": 14900,
 	"transfers/import-link": 14797,
 	"transfers/pair": 13145,
 	"transfers/review-import": 10217

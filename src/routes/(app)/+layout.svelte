@@ -15,11 +15,11 @@
 
 	setupConvexWithClerk();
 	const auth = useAuth();
-	let composer: { add: () => void } | undefined = $state();
+	let composer: { add: () => void; docked: () => boolean } | undefined = $state();
 </script>
 
 {#if auth.isAuthenticated}
-	<AuthenticatedShell onadd={() => composer?.add()}>
+	<AuthenticatedShell onadd={() => composer?.add()} showTabBar={composer?.docked() !== true}>
 		<TransactionComposer bind:this={composer}>{@render children()}</TransactionComposer>
 	</AuthenticatedShell>
 {:else if auth.isLoading}

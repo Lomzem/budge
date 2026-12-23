@@ -226,9 +226,12 @@
 			scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom));
 		}
 	}
-	/* While Transactions are selected, what scrolls into view stops below the sticky selection bar. */
-	html:has([data-selection-bar]) {
+	/* While Transactions are selected, what scrolls into view stops clear of the selection bar: sticky at the top, or docked at the bottom in place of the phone tab bar. */
+	html:has([data-selection-bar='top']) {
 		scroll-padding-top: calc(var(--selection-bar-height, 0px) + 1rem);
+	}
+	html:has([data-selection-bar='docked']) {
+		scroll-padding-bottom: calc(var(--selection-bar-height, 0px) + 1rem);
 	}
 	/* While a menu is open, a click or tap anywhere outside it lands on this layer and only closes the menu. */
 	[data-slot='menu-dismiss-layer'] {
@@ -284,6 +287,27 @@
 	grid-template-columns:
 		minmax(3.5rem, 1fr) minmax(5rem, 1.35fr) 3.25rem minmax(3.5rem, 1fr)
 		minmax(3.75rem, 1fr);
+}
+
+/* Messages float above whatever is fixed to the bottom of the screen; a second one floats above the first. */
+@utility bottom-clear {
+	bottom: 5rem;
+	@variant lg {
+		bottom: 1.5rem;
+	}
+	html:has([data-selection-bar='docked']) & {
+		bottom: calc(var(--selection-bar-height, 0px) + 0.75rem);
+	}
+}
+
+@utility bottom-clear-next {
+	bottom: 10rem;
+	@variant lg {
+		bottom: 7rem;
+	}
+	html:has([data-selection-bar='docked']) & {
+		bottom: calc(var(--selection-bar-height, 0px) + 5.75rem);
+	}
 }
 
 @utility pb-safe {

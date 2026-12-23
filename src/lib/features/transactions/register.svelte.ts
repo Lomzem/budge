@@ -5,6 +5,8 @@ import { MediaQuery } from 'svelte/reactivity';
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { getAccounts } from '$lib/features/accounts';
+import { getAvailableNow } from '$lib/features/budget';
+import { getShellQueries } from '$lib/features/shell';
 import { attempt } from '$lib/shared/attempt';
 import type { Choices } from '$lib/shared/choices';
 import { DialogSession } from '$lib/shared/dialogSession.svelte';
@@ -32,6 +34,7 @@ import {
 	type CategorizeChange,
 	type Field,
 	type OperationChange,
+	UNCATEGORIZED_OPTION,
 	type OperationId,
 	type RowPatch
 } from './domain/rowOperations';
@@ -46,7 +49,7 @@ import {
 	editButtonOf,
 	RegisterFocus
 } from './registerFocus.svelte';
-import { RegisterRows, type Row } from './registerRows.svelte';
+import { payeeOf, RegisterRows, type Row } from './registerRows.svelte';
 import { RegisterUndo, touchedBy } from './registerUndo.svelte';
 import { RowChoices } from './rowChoices.svelte';
 import {
@@ -57,6 +60,7 @@ import {
 } from './selection.svelte';
 import { deletionChanges, replacementChanges, type TransactionChange } from './transactionChanges';
 import { rowChoiceFor, savedOptionOf, transferToReplace, type RowChoice } from './transactionDraft';
+import { Triage } from './triage.svelte';
 
 type TransactionId = Id<'transactions'>;
 type AccountId = Id<'accounts'>;
@@ -82,6 +86,7 @@ export type CategorySave =
 interface CategorySaveOptions {
 	readonly hold: boolean;
 	readonly replaceTransfer?: Replacement['expected'] | undefined;
+	readonly onsend?: (() => void) | undefined;
 }
 
 interface PendingEdit {
@@ -103,10 +108,6 @@ const DONE = 'Approved';
 const keyed = (row: Row) => ({ ...row, id: row._id });
 const sectionOf = (row: Row) => (row.approved ? DONE : WAITING);
 
-export function payeeOf(row: Pick<Row, 'payeeName' | 'transfer'>) {
-	return row.payeeName ?? (row.transfer ? 'Transfer' : 'No Payee');
-}
-
 function approvedText(count: number) {
 	return `Approved ${counted(count, 'Transaction')}`;
 }
@@ -123,6 +124,8 @@ function keptText(label: string, kept: number, restored: number) {
 export class RegisterController {
 	readonly #accounts = getAccounts();
 	readonly #choices = new RowChoices();
+	readonly #available = getAvailableNow();
+	readonly #shell = getShellQueries();
 	readonly #client = useConvexClient();
 	readonly #setCleared = useMutation(api.transactions.functions.setCleared);
 	readonly #approve = useMutation(api.transactions.functions.approve);
@@ -136,6 +139,7 @@ export class RegisterController {
 
 	readonly filters: RegisterFilters;
 	readonly focus: RegisterFocus;
+	readonly triage: Triage;
 	readonly #composer = getComposer();
 	readonly #rows: RegisterRows;
 	readonly #selection: SelectionPerScope;
@@ -146,6 +150,10 @@ export class RegisterController {
 
 	#ops = $state.raw(emptyOperations<TransactionId>());
 	bulkPick = $state(NOTHING_PICKED);
+	#selectMode = $state(false);
+	#bulk: Operation | undefined;
+	#bulkSelectVisit = 0;
+	#selectVisit = 0;
 
 	#replacement = $state<(PickedCategory & { other: Replacement }) | null>(null);
 	#replacementOpener: HTMLElement | undefined;
@@ -219,13 +227,14 @@ export class RegisterController {
 	readonly empty = $derived.by(() => this.sections.every((section) => section.placed.length === 0));
 
 	readonly selected: Row[] = $derived.by(() => this.#selection.of(this.rows));
-	readonly selecting = $derived.by(() => this.selected.length > 0);
+	readonly selectMode = $derived.by(() => this.#selectMode);
+	readonly selecting = $derived.by(() => this.#selectMode && this.selected.length > 0);
 	readonly selectedUnapproved = $derived.by(() => this.#unapprovedIn(this.selected));
 	readonly #shownUnapproved = $derived.by(() =>
 		this.filters.filtering ? this.#unapprovedIn(this.rows) : null
 	);
 	readonly #approvable = $derived.by(() =>
-		this.selecting ? this.selectedUnapproved : this.#shownUnapproved
+		this.#selectMode ? this.selectedUnapproved : this.#shownUnapproved
 	);
 	readonly categorizable = $derived.by(() => this.selected.filter((row) => !keepsItsCategory(row)));
 	readonly approvingAll = $derived.by(() => bulkPending(this.#ops, 'approve'));
@@ -250,7 +259,7 @@ export class RegisterController {
 		() => this.approvingAll || this.#approvable !== null || this.#rows.unapprovedCount > 0
 	);
 	readonly approveAllLabel = $derived.by(() => {
-		if (this.selecting) {
+		if (this.#selectMode) {
 			const count = this.selectedUnapproved.length;
 			return count === 0 ? 'Approve selected' : `Approve ${String(count)} selected`;
 		}
@@ -264,6 +273,30 @@ export class RegisterController {
 			return `Approve ${formatUnapprovedCount(UNAPPROVED_COUNT_LIMIT)}`;
 		if (count === 1) return 'Approve 1';
 		return `Approve all ${formatUnapprovedCount(count)}`;
+	});
+	readonly countsReady = $derived.by(() => this.#rows.countsReady);
+	readonly unapprovedCount = $derived.by(() => this.#rows.unapprovedCount);
+	readonly bankChangeCount = $derived.by(() =>
+		this.filters.scopeAccountId === undefined ? (this.#shell.bankChangeCount.data?.count ?? 0) : 0
+	);
+	readonly #uncategorized = $derived.by(
+		() => this.rows.filter((row) => savedOptionOf(row) === UNCATEGORIZED_OPTION).length
+	);
+	readonly #countsEveryUncategorized = $derived.by(
+		() => !this.filters.filtering && this.filters.scopeAccountId === undefined
+	);
+	readonly offersTriage = $derived.by(() => {
+		const { args } = this.filters;
+		if (this.#selectMode || args.categoryId !== undefined || args.bankChanges) return false;
+		return this.#countsEveryUncategorized
+			? this.#available.uncategorizedCount > 0
+			: this.#uncategorized > 0;
+	});
+	readonly triageLabel = $derived.by(() => {
+		if (this.#countsEveryUncategorized)
+			return `Categorize ${formatUnapprovedCount(this.#available.uncategorizedCount)}`;
+		if (!this.filters.filtering || this.#rows.paging !== 'done') return 'Categorize';
+		return `Categorize ${String(this.#uncategorized)}`;
 	});
 	readonly bulkChoices = $derived.by(() => this.#choices.categories);
 
@@ -321,9 +354,9 @@ export class RegisterController {
 		}
 		if (count === 0 && this.filters.args.bankChanges) return '0 bank changes';
 		if (count === 0 && this.filters.filtering) return '0 matches';
-		if (this.#compact.current) return `${String(count)} shown`;
+		if (count > 0 && !this.filters.filtering) return '';
 		const shown = countedTransactions(count, this.filters.values);
-		return this.canShowMore ? `${shown} shown, more below` : shown;
+		return this.canShowMore && !this.#compact.current ? `${shown} shown, more below` : shown;
 	});
 	readonly #unselectedNote = $derived.by(() => {
 		const count = this.#selection.leftTheList?.count;
@@ -372,6 +405,31 @@ export class RegisterController {
 		this.#selection = new SelectionPerScope(() => this.filters.key);
 		this.#undo = new RegisterUndo(this.filters, this.#selection);
 		this.#held = new HeldOrderPerView(this.filters);
+		this.triage = new Triage({
+			filters: this.filters,
+			loaded: () => this.rows,
+			projected: (row) => this.#projected(row),
+			movesAccounts: (row) => this.#pick(row)?.phase === 'transfer',
+			editing: () => this.#composer.editing,
+			categoryChange: (pick) => this.categoryChange(pick),
+			choicesFor: (row) => this.choicesFor(row),
+			rememberingFor: (row) => this.rememberingFor(row),
+			saveCategory: (row, change, options) => this.saveCategory(row, change, options),
+			edit: (row, option) => {
+				this.edit(row, option);
+			},
+			onopen: () => {
+				this.#problem = '';
+				this.clearHeldOrder();
+			},
+			onfinish: (categorized) => {
+				if (categorized > 0) this.#receipt(`${counted(categorized, 'Transaction')} categorized`);
+			},
+			onproblem: (problem) => {
+				if (!this.#destroyed) this.#problem = problem;
+			},
+			returnTo: () => this.focus.approveAllButton
+		});
 	}
 
 	mount(): () => void {
@@ -396,7 +454,7 @@ export class RegisterController {
 			returnFocus: this.#editorFocus,
 			live: (id) => {
 				const row = this.#byId.get(id);
-				return row && this.#projected(row);
+				return row ? this.#projected(row) : this.triage.find(id);
 			},
 			setCleared: (row, checked) => void this.setCleared(row, checked),
 			onOptimisticEdit: (row, patch) => this.#beginEdit(row, patch),
@@ -420,6 +478,7 @@ export class RegisterController {
 			ondeleted: (transactionId) => {
 				this.#deleted = transactionId;
 				this.#held.release(transactionId);
+				this.triage.forget(transactionId);
 			}
 		};
 		return this.#composer.attach(host);
@@ -430,6 +489,7 @@ export class RegisterController {
 		if (!this.#rows.ready) return;
 		if (this.#selection.settle(this.rows.map((row) => row._id)))
 			this.#announce(this.#unselectedNote);
+		this.triage.settle();
 	}
 
 	#unapprovedIn(rows: readonly Row[]) {
@@ -539,7 +599,33 @@ export class RegisterController {
 	clearSelection() {
 		this.#selection.clear();
 		this.#announce('Selection cleared');
-		this.focus.start();
+		this.focus.selecting();
+	}
+
+	async startSelecting() {
+		this.#selectVisit += 1;
+		this.#selectMode = true;
+		await tick();
+		this.focus.selecting();
+	}
+
+	async stopSelecting() {
+		if (!this.#selectMode) return;
+		this.#selectMode = false;
+		if (!this.#bulk?.ownsSelection()) this.#selection.clear();
+		await tick();
+		this.focus.selecting();
+	}
+
+	#finishSelecting(operation: Operation) {
+		operation.clearSelection();
+		if (this.#bulk === operation && this.#bulkSelectVisit === this.#selectVisit)
+			this.#selectMode = false;
+	}
+
+	#beginBulk(operation: Operation) {
+		this.#bulk = operation;
+		this.#bulkSelectVisit = this.#selectVisit;
 	}
 
 	showMore(button: EventTarget | null) {
@@ -564,6 +650,7 @@ export class RegisterController {
 		this.#handOffDone();
 		const id = this.#start(row, { kind: 'edit', patch });
 		this.#edits.set(id, { row, patch, retire: this.#undo.retiring() });
+		this.triage.settle();
 		return id;
 	}
 
@@ -574,6 +661,7 @@ export class RegisterController {
 		const { row, patch, retire } = edit;
 		if (outcome.kind === 'refused') {
 			this.#refuse(row, id, false);
+			this.triage.settle();
 			return;
 		}
 		retire([row._id]);
@@ -729,7 +817,7 @@ export class RegisterController {
 	async saveCategory(
 		row: Row,
 		{ choice, change }: CategoryChange,
-		{ hold, replaceTransfer }: CategorySaveOptions
+		{ hold, replaceTransfer, onsend }: CategorySaveOptions
 	): Promise<CategorySave> {
 		const retire = this.#undo.retiring();
 		const id = this.#start(row, change);
@@ -745,6 +833,7 @@ export class RegisterController {
 			sent = { ...change, phase: 'transfer' };
 			this.#ops = updatePhase(this.#ops, id, 'transfer');
 		}
+		onsend?.();
 		const startedHold = hold && this.#hold(row);
 		const saved = await attempt(() =>
 			this.#categorize({
@@ -840,6 +929,7 @@ export class RegisterController {
 		const trigger = this.focus.approveAllButton;
 		const operation = this.#begin(true);
 		const transactionIds = this.#approvable;
+		if (this.#selectMode) this.#beginBulk(operation);
 		const [ops, id] = begin(
 			this.#ops,
 			transactionIds === null
@@ -855,6 +945,7 @@ export class RegisterController {
 		);
 		this.#ops = settle(this.#ops, id, approved.ok ? 'confirmed' : 'refused');
 		if (!approved.ok) {
+			this.#bulk = undefined;
 			if (operation.inView()) this.#problem = 'Approve failed';
 			return;
 		}
@@ -864,13 +955,17 @@ export class RegisterController {
 			if (operation.inView()) this.#announce(text);
 			return;
 		}
-		operation.clearSelection();
-		if (!operation.claimUndo({ kind: 'approved', transactionIds: approved.value, text })) {
-			this.#announce(text);
-			return;
-		}
+		this.#finishSelecting(operation);
+		const undoable = operation.claimUndo({
+			kind: 'approved',
+			transactionIds: approved.value,
+			text
+		});
+		if (!undoable) this.#announce(text);
 		await tick();
-		if (approved.value.length > 0 && operation.ownsUndo()) this.focus.afterApprovingAll(trigger);
+		if (undoable && approved.value.length > 0 && operation.ownsUndo())
+			this.focus.afterApprovingAll(trigger);
+		this.focus.afterSelecting();
 	}
 
 	async categorizeSelected(option: string, approveToo: boolean) {
@@ -878,6 +973,7 @@ export class RegisterController {
 		const changing = this.categorizable;
 		if (choice === undefined || choice.kind === 'transfer' || this.bulkCategoryBlocked) return;
 		const operation = this.#begin(true);
+		this.#beginBulk(operation);
 		const label = labelOf(this.bulkChoices, option) ?? 'Category';
 		const [ops, id] = begin(
 			this.#ops,
@@ -901,6 +997,7 @@ export class RegisterController {
 		this.#ops = settle(this.#ops, id, saved.ok ? 'confirmed' : 'refused');
 		this.bulkPick = NOTHING_PICKED;
 		if (!saved.ok) {
+			this.#bulk = undefined;
 			if (operation.inView()) this.#problem = errorLabel(saved.error, 'Category change');
 			return;
 		}
@@ -910,16 +1007,14 @@ export class RegisterController {
 			if (operation.inView()) this.#announce(text);
 			return;
 		}
-		operation.clearSelection();
-		if (
-			saved.value.changes.length === 0 ||
-			!operation.claimUndo({ kind: 'categorized', record: saved.value, label, text })
-		) {
-			this.#announce(text);
-			return;
-		}
+		this.#finishSelecting(operation);
+		const undoable =
+			saved.value.changes.length > 0 &&
+			operation.claimUndo({ kind: 'categorized', record: saved.value, label, text });
+		if (!undoable) this.#announce(text);
 		await tick();
-		if (operation.ownsUndo()) this.focus.undo();
+		if (undoable && operation.ownsUndo()) this.focus.undo();
+		this.focus.afterSelecting();
 	}
 
 	async undo() {

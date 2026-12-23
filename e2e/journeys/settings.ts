@@ -14,6 +14,7 @@ import {
 	expectClearOf,
 	expectNothingPastTheRightEdge,
 	openAccount,
+	openImport,
 	openBudget,
 	typed,
 	reloadOnceSaved,
@@ -94,7 +95,9 @@ export const settings = {
 				await addAccount.getByLabel('Name').fill('Start Checking');
 				await addAccount.getByRole('radio', { name: 'Cash', exact: true }).check();
 				await addAccount
-					.getByLabel(`Starting balance on ${formatDate(start)}`, { exact: true })
+					.getByLabel(`Starting balance on ${formatDate(start)}`, {
+						exact: true
+					})
 					.fill('100');
 				await addAccount.getByRole('button', { name: 'Add Account' }).click();
 				await expect(page.getByRole('heading', { level: 1, name: 'Start Checking' })).toBeVisible();
@@ -105,11 +108,15 @@ export const settings = {
 					})
 				).toBeVisible();
 				await expect(
-					page.getByRole('checkbox', { name: `Cleared: Starting Balance, ${formatDate(start)}` })
+					page.getByRole('checkbox', {
+						name: `Cleared: Starting Balance, ${formatDate(start)}`
+					})
 				).toBeChecked();
 
-				await page.getByRole('button', { name: 'Import file' }).click();
-				const importing = page.getByRole('dialog', { name: 'Import a bank file' });
+				await openImport(page);
+				const importing = page.getByRole('dialog', {
+					name: 'Import a bank file'
+				});
 				await chooseBankFile(
 					page,
 					'checking.csv',
@@ -240,11 +247,15 @@ export const settings = {
 					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
 					await expect(dialog.getByLabel('Name')).toBeFocused();
 					await expect(
-						dialog.getByLabel(`Starting balance on ${formatDate(cutover)}`, { exact: true })
+						dialog.getByLabel(`Starting balance on ${formatDate(cutover)}`, {
+							exact: true
+						})
 					).toBeVisible();
 					await dialog.getByRole('radio', { name: 'Credit card' }).check();
 					await expect(
-						dialog.getByLabel(`Amount owed on ${formatDate(cutover)}`, { exact: true })
+						dialog.getByLabel(`Amount owed on ${formatDate(cutover)}`, {
+							exact: true
+						})
 					).toBeVisible();
 					await expectNothingPastTheRightEdge(page);
 				}
@@ -287,7 +298,9 @@ export const settings = {
 			await step('Previous month stops at the cutover month', async () => {
 				await openBudget(page);
 				const previous = page.getByRole('button', { name: 'Previous month' });
-				const cutoverMonth = page.getByText(formatMonth(monthOf(dayEarlier)), { exact: true });
+				const cutoverMonth = page.getByText(formatMonth(monthOf(dayEarlier)), {
+					exact: true
+				});
 				for (let back = 0; back < 3 && !(await cutoverMonth.isVisible()); back++) {
 					await previous.click();
 				}
@@ -351,7 +364,9 @@ export const settings = {
 				await expect(preview).toContainText(
 					`Cutover date ${formatDate(saved)} → ${formatDate(firstOfThisMonth)}`
 				);
-				const startingBalances = preview.getByRole('region', { name: 'Starting Balances' });
+				const startingBalances = preview.getByRole('region', {
+					name: 'Starting Balances'
+				});
 				await expect(startingBalances.getByRole('columnheader')).toHaveText([
 					'Account',
 					'Date',
@@ -504,9 +519,13 @@ export const settings = {
 				expect(unclearedDelta).not.toBe(0);
 				const reconciled = await cellsOf(preview, 'Card').nth(5).textContent();
 				expect(Number(reconciled)).toBeGreaterThan(0);
-				const move = preview.getByRole('button', { name: 'Move cutover date' });
+				const move = preview.getByRole('button', {
+					name: 'Move cutover date'
+				});
 				await expect(move).toBeDisabled();
-				const unlock = preview.getByRole('checkbox', { name: 'Unlock Reconciled history' });
+				const unlock = preview.getByRole('checkbox', {
+					name: 'Unlock Reconciled history'
+				});
 				await expect(unlock).toHaveAccessibleDescription(
 					`Reconciled → Cleared: ${reconciled ?? ''}`
 				);
@@ -524,8 +543,12 @@ export const settings = {
 						await page.goto('/settings');
 						await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
 						const pinned = preview.locator('[data-slot="dialog-bar"]');
-						const unlock = preview.getByRole('checkbox', { name: 'Unlock Reconciled history' });
-						const move = preview.getByRole('button', { name: 'Move cutover date' });
+						const unlock = preview.getByRole('checkbox', {
+							name: 'Unlock Reconciled history'
+						});
+						const move = preview.getByRole('button', {
+							name: 'Move cutover date'
+						});
 						await region.getByRole('button', { name: 'Change' }).click();
 						await saveCutover(page, firstOfThisMonth);
 						await expectNothingPastTheRightEdge(page);

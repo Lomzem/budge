@@ -19,48 +19,40 @@
 	<title>Transactions · Budge</title>
 </svelte:head>
 
-{#snippet addAccount()}
-	<Button variant="outline" onclick={() => accountDialog?.open()}>
-		<PlusIcon aria-hidden="true" />
-		Add Account
-	</Button>
-{/snippet}
-
 {#if accounts.all.length === 0}
 	<h1 class="text-2xl font-bold tracking-tight">Transactions</h1>
 	<div class="mt-4 flex flex-wrap gap-2">
-		{@render addAccount()}
+		<Button variant="outline" onclick={() => accountDialog?.open()}>
+			<PlusIcon aria-hidden="true" />
+			Add Account
+		</Button>
 		<Button variant="outline" href={resolve('/bank')}>Connect a bank</Button>
 	</div>
 {:else}
 	<TransactionTable>
 		{#snippet header(actions)}
-			<header class="flex items-start justify-between gap-2 sm:items-end">
-				<div class="min-w-0">
-					<RegisterHeading />
-					<p class="text-sm text-muted-foreground sm:text-base">
-						Net balance
-						<span class="font-bold text-foreground">{formatCents(total)}</span>
-					</p>
-				</div>
-				<div class="hidden sm:block">{@render addAccount()}</div>
-				<div class="sm:hidden">
-					<DropdownMenu.Root>
-						<DropdownMenu.Trigger>
-							{#snippet child({ props })}
-								<Button variant="ghost" size="icon-lg" aria-label="Transactions actions" {...props}>
-									<EllipsisIcon aria-hidden="true" />
-								</Button>
-							{/snippet}
-						</DropdownMenu.Trigger>
-						<DropdownMenu.Content align="end">
-							{@render actions?.()}
-							<DropdownMenu.Item onSelect={() => accountDialog?.open()}>
-								Add Account
-							</DropdownMenu.Item>
-						</DropdownMenu.Content>
-					</DropdownMenu.Root>
-				</div>
+			<header class="flex items-center gap-x-3">
+				<RegisterHeading />
+				<p class="ml-auto shrink-0 text-muted-foreground sm:ml-3">
+					<span class="max-sm:sr-only">Net balance</span>
+					<span class="text-lg font-bold text-foreground sm:text-xl">{formatCents(total)}</span>
+				</p>
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}
+							<Button variant="ghost" size="icon-lg" aria-label="Transactions actions" {...props}>
+								<EllipsisIcon aria-hidden="true" />
+							</Button>
+						{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end">
+						{@render actions()}
+						<DropdownMenu.Separator />
+						<DropdownMenu.Item onSelect={() => accountDialog?.open()}>
+							Add Account
+						</DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
 			</header>
 		{/snippet}
 	</TransactionTable>
