@@ -4,7 +4,7 @@
 	import AlertDialogOverlay from './alert-dialog-overlay.svelte';
 	import AlertDialogPortal from './alert-dialog-portal.svelte';
 	import type { ComponentProps } from 'svelte';
-	import { dialogOpener, restoreFocus, type FocusReturn } from '$lib/focusReturn';
+	import { dialogOpener, restoreFocus, type FocusReturn } from '$lib/shared/focusReturn';
 
 	let {
 		ref = $bindable(null),

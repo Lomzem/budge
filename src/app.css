@@ -4,7 +4,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* The Atkinson and Atkinson Fallback @font-face rules live in the page shell (`shellFontFaces` in src/lib/shellFontFaces.ts, put into src/app.html by src/hooks.server.ts), not here. `font-display: optional` never swaps after first paint, but the dev server replaces this stylesheet after hydration, and faces registered again by the new copy swap the cached font in mid-visit. */
+/* The Atkinson and Atkinson Fallback @font-face rules live in the page shell (`shellFontFaces` in src/lib/shared/shellFontFaces.ts, put into src/app.html by src/hooks.server.ts), not here. `font-display: optional` never swaps after first paint, but the dev server replaces this stylesheet after hydration, and faces registered again by the new copy swap the cached font in mid-visit. */
 
 :root {
 	color-scheme: light;

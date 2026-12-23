@@ -35,7 +35,7 @@ function indexedTransactions(receiver: ts.Expression) {
 	);
 }
 function paginatedTransactionFilter() {
-	const file = program.getSourceFile(resolve('convex/transactions.ts'));
+	const file = program.getSourceFile(resolve('convex/transactions/functions.ts'));
 	const owner = file?.statements.find(
 		(node): node is ts.FunctionDeclaration =>
 			ts.isFunctionDeclaration(node) && node.name?.text === 'filtered'

@@ -77,7 +77,7 @@ export const prepare = mutation({
 export const preview = query({
 	args: { input: v.any() },
 	handler: async (ctx, { input }) => {
-		const result = await ctx.runQuery(api.imports.preview, input);
+		const result = await ctx.runQuery(api.imports.functions.preview, input);
 		return { result, metrics: await ctx.meta.getTransactionMetrics() };
 	}
 });
@@ -85,7 +85,7 @@ export const preview = query({
 export const commit = mutation({
 	args: { input: v.any() },
 	handler: async (ctx, { input }) => {
-		const result = await ctx.runMutation(api.imports.commit, input);
+		const result = await ctx.runMutation(api.imports.functions.commit, input);
 		return { result, metrics: await ctx.meta.getTransactionMetrics() };
 	}
 });
@@ -93,7 +93,7 @@ export const commit = mutation({
 export const rebuild = mutation({
 	args: {},
 	handler: async (ctx) => {
-		await ctx.runMutation(internal.monthlyTotals.rebuild, {});
+		await ctx.runMutation(internal.maintenance.migrations.rebuildMonthlyTotals, {});
 		return { metrics: await ctx.meta.getTransactionMetrics() };
 	}
 });
@@ -296,7 +296,7 @@ export const cutoverTotalsFill = mutation({
 export const cutoverPreview = query({
 	args: { today: v.string() },
 	handler: async (ctx, { today }) => {
-		const result = await ctx.runQuery(api.settings.previewLaterCutover, {
+		const result = await ctx.runQuery(api.cutover.functions.previewLaterCutover, {
 			cutoverDate: CUTOVER_TO,
 			today
 		});
@@ -307,7 +307,7 @@ export const cutoverPreview = query({
 export const cutoverApply = mutation({
 	args: { today: v.string(), fingerprint: v.string() },
 	handler: async (ctx, { today, fingerprint }) => {
-		const result = await ctx.runMutation(api.settings.applyLaterCutover, {
+		const result = await ctx.runMutation(api.cutover.functions.applyLaterCutover, {
 			cutoverDate: CUTOVER_TO,
 			today,
 			fingerprint,
@@ -320,7 +320,7 @@ export const cutoverApply = mutation({
 export const cutoverUndo = mutation({
 	args: { moveId: v.string() },
 	handler: async (ctx, { moveId }) => {
-		const result = await ctx.runMutation(api.settings.undoLaterCutover, { moveId });
+		const result = await ctx.runMutation(api.cutover.functions.undoLaterCutover, { moveId });
 		return { result, metrics: await ctx.meta.getTransactionMetrics() };
 	}
 });
@@ -406,7 +406,7 @@ export const bulkIds = query({
 export const bulkCategorize = mutation({
 	args: { transactionIds: v.array(v.id('transactions')), categoryId: v.id('categories') },
 	handler: async (ctx, { transactionIds, categoryId }) => {
-		const result = await ctx.runMutation(api.transactions.categorizeMany, {
+		const result = await ctx.runMutation(api.transactions.functions.categorizeMany, {
 			transactionIds,
 			categoryId,
 			approve: true
@@ -418,7 +418,7 @@ export const bulkCategorize = mutation({
 export const bulkUndo = mutation({
 	args: { record: v.any() },
 	handler: async (ctx, { record }) => {
-		const result = await ctx.runMutation(api.transactions.undoCategorizeMany, record);
+		const result = await ctx.runMutation(api.transactions.functions.undoCategorizeMany, record);
 		return { result, metrics: await ctx.meta.getTransactionMetrics() };
 	}
 });

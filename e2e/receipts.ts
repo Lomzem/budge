@@ -1,13 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { test } from '@playwright/test';
-import type {
-	FullConfig,
-	Reporter,
-	Suite,
-	TestCase,
-	TestResult,
-	TestStep
-} from '@playwright/test/reporter';
+import type { Reporter, TestCase, TestResult, TestStep } from '@playwright/test/reporter';
+import * as Result from 'effect/Result';
 import { z } from 'zod';
 
 export const shiftTags = [
@@ -52,12 +46,6 @@ export function recordLayoutShift({ navigation, value, viewport, sources }: Shif
 }
 
 export default class Receipts implements Reporter {
-	onBegin(_config: FullConfig, suite: Suite) {
-		writeFileSync(
-			'discovered.json',
-			JSON.stringify(suite.allTests().map((test) => test.parent.title))
-		);
-	}
 	onStepEnd(_test: TestCase, _result: TestResult, step: TestStep) {
 		if (step.category !== 'fixture' || step.parent?.title !== 'Before Hooks') return;
 		if (step.title === 'Fixture "signedIn"') console.log('phase', 'sign-in', step.duration);
@@ -65,7 +53,7 @@ export default class Receipts implements Reporter {
 	}
 	onTestEnd(test: TestCase, result: TestResult) {
 		const name = test.parent.title;
-		console.log(name, result.status, result.duration);
+		console.log(name, result.status, result.duration, 'worker', result.parallelIndex);
 		if (result.status === 'passed' && test.expectedStatus === 'passed') {
 			this.passed.push([name, result.duration]);
 			return;
@@ -77,19 +65,17 @@ export default class Receipts implements Reporter {
 		}
 		const shift = result.annotations.find((item) => item.type === 'layout-shift');
 		if (result.status !== 'failed' || !shift?.description) return;
-		try {
-			const parsed = layoutShift.safeParse(JSON.parse(shift.description));
-			if (parsed.success) {
-				const { data } = parsed;
-				console.error(
-					'layout-shift',
-					name,
-					JSON.stringify({ ...data, value: Number(data.value.toFixed(6)) })
-				);
-			}
-		} catch {
-			return;
-		}
+		const { description } = shift;
+		const parsed = layoutShift.safeParse(
+			Result.getOrUndefined(Result.try((): unknown => JSON.parse(description)))
+		);
+		if (!parsed.success) return;
+		const { data } = parsed;
+		console.error(
+			'layout-shift',
+			name,
+			JSON.stringify({ ...data, value: Number(data.value.toFixed(6)) })
+		);
 	}
 	private passed: [string, number][] = [];
 	onEnd() {

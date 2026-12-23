@@ -1,15 +1,19 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+import { headlessShellInstalled } from '../scripts/local/browser';
+import { buildMarker, workersMarker } from '../scripts/local/build-marker';
 import { findCheckout, requireInstalled } from '../scripts/local/checkout';
+import { withCleanup } from '../scripts/local/cleanup';
 import { loadCredentials, testUserProblem } from '../scripts/local/credentials';
 import { inheritedEnvWithoutDeploymentSettings, readEnvFile } from '../scripts/local/env-file';
 import { portInUse } from '../scripts/local/processes';
 import { redact } from '../scripts/local/redaction';
 import { withTestBackend } from '../scripts/local/test-backend';
-import { partition, readPassed, workerGroups } from './shards';
+import type { WorkerBackend } from './backends';
+import { partition, readPassed } from './shards';
 
 function grepArg(cliArgs: readonly string[]) {
 	for (let i = 0; i < cliArgs.length; i++) {
@@ -47,134 +51,136 @@ async function main() {
 		if (shard) console.log('phase', name, Math.round(performance.now() - since));
 	}
 	const purpose = shard ? 'shard' : 'e2e';
-	await withTestBackend(checkout, purpose, credentials, async (first, startSecondary) => {
+	await withTestBackend(checkout, purpose, credentials, async (first, startSpare) => {
 		const { dir, ports } = first;
 		phase('checkout', start);
 		const setup = performance.now();
+		const browsersPath =
+			process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache', 'ms-playwright');
 		const env = {
 			...inheritedEnvWithoutDeploymentSettings(),
-			...(shard
-				? {
-						PLAYWRIGHT_BROWSERS_PATH:
-							process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache', 'ms-playwright')
-					}
-				: {}),
+			...(shard ? { PLAYWRIGHT_BROWSERS_PATH: browsersPath } : {}),
 			PUBLIC_CONVEX_URL: shard ? '' : 'http://127.0.0.1:' + String(ports.cloud),
 			PUBLIC_CLERK_PUBLISHABLE_KEY: credentials.PUBLIC_CLERK_PUBLISHABLE_KEY
 		};
-		async function run(
-			name: string,
-			command: string[],
-			extra: NodeJS.ProcessEnv = {},
-			worker = first
-		) {
+		async function run(name: string, command: string[], extra: NodeJS.ProcessEnv = {}) {
 			const before = performance.now();
-			const code = await worker.execute(command, { ...env, ...extra });
+			const code = await first.execute(command, { ...env, ...extra });
 			phase(name, before);
 			if (code !== 0) throw new Error('Failed: ' + command.slice(0, 3).join(' '));
 		}
-		const playwright = ['x', 'playwright', 'test'];
-		const reporter = '--reporter=./e2e/receipts.ts';
-		async function ready(worker: typeof first, name: string, since: number) {
-			try {
-				const { url } = await worker.ready;
-				return { ...worker, url };
-			} finally {
-				phase(name, since);
-			}
-		}
-		const primary = ready(first, 'primary-backend', setup);
 		let setupFailed = false;
 		function failSetup(error: unknown): never {
 			setupFailed = true;
 			throw error;
 		}
-		const build = run('build', ['run', 'build'], { BUDGE_PREVIEW_ONLY: '1' }).catch(failSetup);
-		const install = shard
-			? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
-					failSetup
-				)
-			: undefined;
-		const workers = ['primary', ...(startSecondary ? ['secondary', 'tertiary'] : [])];
-		async function prepare() {
-			await finish([
-				testUserProblem(credentials).then((problem) => {
-					phase('test-user', setup);
-					if (problem) throw new Error(problem);
-				}),
-				shard ? run('discovery', [...playwright, '--list', reporter]) : undefined,
-				primary
-			]);
-			if (!shard) return;
-			const all = JSON.parse(readFileSync(join(dir, 'discovered.json'), 'utf8')) as string[];
-			const selected = partition(all, Number(shard));
-			return { all, selected, groups: workerGroups(selected, workers.length) };
+		const build = run('build', ['--bun', 'run', 'build'], { BUDGE_PREVIEW_ONLY: '1' })
+			.then(() => {
+				writeFileSync(join(dir, buildMarker), '');
+			})
+			.catch(failSetup);
+		const install =
+			shard && !headlessShellInstalled(browsersPath)
+				? run('browser-install', ['x', 'playwright', 'install', '--only-shell', 'chromium']).catch(
+						failSetup
+					)
+				: undefined;
+		async function discover() {
+			const since = performance.now();
+			const { journeys } = await import('./journeys');
+			phase('discovery', since);
+			return journeys.map((journey) => journey.name);
 		}
-		const prepared = prepare();
-		const shared = finish([build, install, prepared]).then(([, , journeys]) => {
+		const inventory = finish([
+			shard ? discover() : undefined,
+			testUserProblem(credentials).then((problem) => {
+				phase('test-user', setup);
+				if (problem) throw new Error(problem);
+			})
+		]).then(([all]) => all && { all, selected: partition(all, Number(shard)) });
+		const shared = finish([build, install, inventory]).then(([, , journeys]) => {
 			phase('shared-setup', setup);
 			return journeys;
 		});
-		async function startWorker(name: string) {
-			if (!startSecondary || name === 'primary') return primary;
-			await prepared;
+		async function bootSpares() {
+			await finish([first.ready, inventory]);
 			if (setupFailed) await shared;
-			const since = performance.now();
-			return ready(await startSecondary(), name + '-backend', since);
 		}
-		const results = await finish(
-			workers.map(async (name, index) => {
-				const [worker, journeys] = await finish([startWorker(name), shared]);
-				if (index > 0)
-					cpSync(join(dir, '.svelte-kit'), join(worker.dir, '.svelte-kit'), { recursive: true });
-				const testEnv = {
-					...credentials,
-					PUBLIC_CONVEX_URL: worker.url,
-					E2E_PREBUILT: '1',
-					...(shard ? { E2E_TESTS_START: String(Date.now()) } : {}),
-					E2E_OWN_PREVIEW: '1',
-					E2E_PREVIEW_PORT: String(worker.ports.preview)
-				};
-				if (await portInUse(worker.ports.preview))
-					throw new Error(
-						`Preview port ${testEnv.E2E_PREVIEW_PORT} is in use before Playwright launch.`
-					);
-				if (!journeys) {
-					const grep = grepArg(args);
-					await run('tests', [...playwright, ...args], {
-						...testEnv,
-						...(grep ? { E2E_GREP: grep } : {})
-					});
-					return [];
+		const booting = startSpare ? bootSpares() : undefined;
+		booting?.catch(() => undefined);
+		const workers = finish([
+			first,
+			...(startSpare && booting ? [startSpare(booting), startSpare(booting)] : [])
+		]);
+		function ready(worker: typeof first, name: string) {
+			return withCleanup(
+				() => worker.ready,
+				() => {
+					phase(name + '-backend', setup);
 				}
-				const assigned = journeys.groups[index];
-				if (!assigned) throw new Error('Missing worker assignment.');
-				const grep = ' (?:' + assigned.join('|') + ') ';
-				await run(
-					name + '-tests',
-					[...playwright, reporter, '--grep', grep],
-					{ ...testEnv, E2E_GREP: grep },
-					worker
+			);
+		}
+		async function startWorkers() {
+			const started = await workers;
+			const names = ['primary', 'secondary', 'tertiary'];
+			await finish([
+				install,
+				...started.map((worker, index) => ready(worker, names[index] ?? String(index)))
+			]);
+			if (setupFailed) await shared;
+			writeFileSync(join(dir, workersMarker), '');
+		}
+		const startups = startWorkers();
+		async function test() {
+			const [started, journeys] = await finish([workers, inventory]);
+			if (setupFailed) await shared;
+			const previews = started.map((worker) => worker.ports.preview);
+			const inUse = await Promise.all(previews.map(portInUse));
+			if (inUse.includes(true))
+				throw new Error(
+					`Preview port ${String(previews[inUse.indexOf(true)])} is in use before Playwright launch.`
 				);
-				return readPassed(assigned, readFileSync(join(worker.dir, 'passed.json'), 'utf8'));
-			})
-		);
-		const journeys = await shared;
+			const backends: WorkerBackend[] = started.map((worker) => ({
+				dir: worker.dir,
+				convexUrl: 'http://127.0.0.1:' + String(worker.ports.cloud),
+				baseURL: 'http://127.0.0.1:' + String(worker.ports.preview)
+			}));
+			const grep = journeys ? ' (?:' + journeys.selected.join('|') + ') ' : grepArg(args);
+			const filters = journeys && grep ? ['--reporter=./e2e/receipts.ts', '--grep', grep] : args;
+			await run(
+				'tests',
+				['x', 'playwright', 'test', '--workers=' + String(backends.length), ...filters],
+				{
+					...credentials,
+					E2E_PREBUILT: '1',
+					E2E_BUILD_DIR: dir,
+					E2E_WORKER_BACKENDS: JSON.stringify(backends),
+					...(shard ? { E2E_TESTS_START: String(Date.now()) } : {}),
+					...(grep ? { E2E_GREP: grep } : {})
+				}
+			);
+			return journeys
+				? readPassed(journeys.selected, readFileSync(join(dir, 'passed.json'), 'utf8'))
+				: [];
+		}
+		const testing = test();
+		testing.catch(() => undefined);
+		const [journeys] = await finish([shared, startups]);
+		const passed = await testing;
 		if (!journeys) return;
-		const { all, selected } = journeys;
-		const passed = readPassed(selected, JSON.stringify(results.flat()));
-		report = 'shard' + String(Number(shard)) + '=' + JSON.stringify({ all, passed }) + '\n';
+		report =
+			'shard' + String(Number(shard)) + '=' + JSON.stringify({ all: journeys.all, passed }) + '\n';
 		done = performance.now();
 	});
 	phase('cleanup', done);
 	if (process.env.GITHUB_OUTPUT && report) appendFileSync(process.env.GITHUB_OUTPUT, report);
 }
 
-try {
-	await main();
-} catch (error) {
-	console.error(`e2e-local: ${redact(error instanceof Error ? error.message : String(error))}`);
-	process.exitCode = 1;
-} finally {
-	if (!process.env.CI) execFileSync(process.execPath, ['run', 'sync'], { stdio: 'inherit' });
-}
+await main()
+	.catch((error: unknown) => {
+		console.error(`e2e-local: ${redact(error instanceof Error ? error.message : String(error))}`);
+		process.exitCode = 1;
+	})
+	.finally(() => {
+		if (!process.env.CI) execFileSync(process.execPath, ['run', 'sync'], { stdio: 'inherit' });
+	});

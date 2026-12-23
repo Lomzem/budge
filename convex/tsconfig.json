@@ -27,13 +27,13 @@
 					},
 					/* PlaidClient is built on `effect/http`, which Effect still marks unstable. */
 					{
-						"include": ["./lib/plaidClient.ts"],
+						"include": ["./bank/plaidClient.ts"],
 						"options": { "diagnosticSeverity": { "unstableApiUsage": "off" } }
 					}
 				]
 			}
 		]
 	},
-	"include": ["./**/*", "../src/lib/domain/**/*"],
+	"include": ["./**/*", "../src/lib/features/*/domain/**/*", "../src/lib/shared/domain/**/*"],
 	"exclude": ["./_generated"]
 }

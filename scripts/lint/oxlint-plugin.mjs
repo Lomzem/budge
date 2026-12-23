@@ -1,9 +1,12 @@
 import globals from 'globals';
-import { DIRECTIVE, BANNED_COPY, EMPTY_STATE } from './policy.ts';
+import { DIRECTIVE, BANNED_COPY, proseIn } from './policy.ts';
 import ownedWrites from './rules/owned-writes.js';
 import noEffectDefects from './rules/no-effect-defects.js';
 import shellQueries from './rules/shell-queries.js';
 import budgetMutationOwner from './rules/budget-mutation-owner.js';
+import featureBoundaries from './rules/feature-boundaries.js';
+import noSvelteEffect from './rules/no-svelte-effect.js';
+import noConvexReexports from './rules/no-convex-reexports.js';
 import convex from './rules/convex.mjs';
 const browser = new Set([
 	...Object.keys(globals.browser).filter(
@@ -49,17 +52,19 @@ const domain = imports((source) => {
 	)
 		return 'Keep the domain independent of Convex, Svelte and SvelteKit.';
 });
+function copyOwner(owner) {
+	const parent = owner.parent;
+	return !(
+		parent.key === owner ||
+		parent.property === owner ||
+		parent.source === owner ||
+		parent.type === 'TSExternalModuleReference' ||
+		['cn', 'clsx'].includes(parent.callee?.name)
+	);
+}
 function strings(context, inspect) {
 	function check(node, text, owner) {
-		const parent = owner.parent;
-		if (
-			parent.key === owner ||
-			parent.source === owner ||
-			parent.type === 'TSExternalModuleReference' ||
-			['cn', 'clsx'].includes(parent.callee?.name)
-		)
-			return;
-		inspect(node, text);
+		if (copyOwner(owner)) inspect(node, text);
 	}
 	return {
 		Literal(node) {
@@ -78,6 +83,9 @@ export default {
 		'no-effect-defects': noEffectDefects,
 		'shell-queries': shellQueries,
 		'budget-mutation-owner': budgetMutationOwner,
+		'feature-boundaries': featureBoundaries,
+		'no-convex-reexports': noConvexReexports,
+		'no-svelte-effect': noSvelteEffect,
 		'banned-copy': {
 			create: (context) =>
 				strings(context, (node, text) => {
@@ -87,14 +95,21 @@ export default {
 				})
 		},
 		'no-ui-prose': {
-			create: (context) =>
-				strings(context, (node, text) => {
-					if (EMPTY_STATE.test(text.trim()))
-						context.report({
-							node,
-							message: 'Replace empty-state narration with a value or an action.'
-						});
-				})
+			create(context) {
+				const { Literal } = strings(context, inspect);
+				function inspect(node, text) {
+					const found = proseIn(text);
+					if (found)
+						context.report({ node, message: `${found} Use a label, a value or an action.` });
+				}
+				return {
+					Literal,
+					TemplateLiteral(node) {
+						const text = node.quasis.map((q) => q.value.cooked ?? q.value.raw).join('X');
+						if (copyOwner(node)) inspect(node, text);
+					}
+				};
+			}
 		},
 		'no-comments': {
 			create: (context) => ({
@@ -108,11 +123,19 @@ export default {
 				}
 			})
 		},
-		'result-errors': {
+		'no-try-catch': {
 			create: (context) => ({
 				TryStatement(node) {
-					context.report({ node, message: 'Return a result or use Effect.try instead.' });
-				},
+					context.report({
+						node,
+						message:
+							'Return a result with Result.try, handle the rejected promise, or clean up with withCleanup.'
+					});
+				}
+			})
+		},
+		'result-errors': {
+			create: (context) => ({
 				ThrowStatement(node) {
 					if (
 						!context.filename.includes('/convex/') ||
@@ -131,21 +154,20 @@ export default {
 				.split('/')
 				.at(-1);
 			if (
-				(name === 'transactions' && has('refreshDerivedFields')) ||
-				(name === 'monthlyTotals' &&
-					['countTransaction', 'countTransactions', 'rebuildTotals'].some(has))
+				name === 'totals' &&
+				['countTransaction', 'countTransactions', 'lineCounted', 'rebuildTotals'].some(has)
 			)
-				return 'Call an operation in convex/lib/transactions.ts to maintain derived fields and totals.';
+				return 'Call an operation in convex/transactions/ledger.ts to maintain derived fields and totals.';
 		}),
 		'keep-in-url': imports(
 			(source, has) =>
 				source === '$app/navigation' &&
 				(has('pushState') || has('replaceState')) &&
-				'Write view state with keepInUrl from $lib/keepInUrl.'
+				'Write view state with keepInUrl from $lib/shared/keepInUrl.'
 		),
 		'dialog-attempt': imports(
 			(source, has, file) =>
-				source === '$lib/attempt' &&
+				/(?:^|\/)shared\/attempt(?:\.[jt]s)?$/.test(source) &&
 				/(-dialog|\/accounts\/starting-balance-step|\/shell\/(?:bank-connections|held-accounts))\.svelte$/.test(
 					file
 				) &&

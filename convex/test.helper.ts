@@ -4,7 +4,7 @@ import type { FunctionReturnType } from 'convex/server';
 import { convexTest } from 'convex-test';
 import { afterEach, assert, beforeEach, vi } from 'vitest';
 
-import { readPublicError } from '../src/lib/publicError';
+import { readPublicError } from '../src/lib/shared/domain/errors';
 import { api, internal } from './_generated/api';
 import type { Id } from './_generated/dataModel';
 import schema from './schema';
@@ -30,7 +30,7 @@ export function newBackend() {
 }
 
 export function reviewedTransfer(
-	row: FunctionReturnType<typeof api.transactions.list>['page'][number] | undefined
+	row: FunctionReturnType<typeof api.transactions.functions.list>['page'][number] | undefined
 ) {
 	assert(row?.transfer);
 	return {
@@ -113,21 +113,25 @@ export async function startBudget<
 }: { cutoverDate?: string; accounts?: Accounts; groups?: Groups } = {}) {
 	const backend = newBackend();
 	const { owner } = backend;
-	await owner.mutation(api.settings.setCutoverDate, { cutoverDate });
+	await owner.mutation(api.cutover.functions.setCutoverDate, { cutoverDate });
 	const accountIds: Record<string, Id<'accounts'>> = {};
 	for (const [name, [kind, startingBalance]] of Object.entries(accounts ?? {})) {
-		accountIds[name] = await owner.mutation(api.accounts.create, { name, kind, startingBalance });
+		accountIds[name] = await owner.mutation(api.accounts.functions.create, {
+			name,
+			kind,
+			startingBalance
+		});
 	}
 	const groupIds: Record<string, Id<'categoryGroups'>> = {};
 	const categoryIds: Record<string, Id<'categories'>> = {};
 	for (const [groupName, categoryNames] of Object.entries(groups ?? {})) {
-		const groupId = await owner.mutation(api.categories.createGroup, { name: groupName });
+		const groupId = await owner.mutation(api.categories.functions.createGroup, { name: groupName });
 		groupIds[groupName] = groupId;
 		for (const name of categoryNames) {
-			categoryIds[name] = await owner.mutation(api.categories.create, { groupId, name });
+			categoryIds[name] = await owner.mutation(api.categories.functions.create, { groupId, name });
 		}
 	}
-	const { readyToAssignId } = await owner.query(api.categories.list, {});
+	const { readyToAssignId } = await owner.query(api.categories.functions.list, {});
 	assert(readyToAssignId !== null, 'setting the cutover date creates Ready to Assign');
 	return {
 		...backend,
@@ -171,5 +175,5 @@ export async function makeLegacyStartingBalance(
 			});
 		}
 	});
-	await t.mutation(internal.monthlyTotals.rebuild, {});
+	await t.mutation(internal.maintenance.migrations.rebuildMonthlyTotals, {});
 }

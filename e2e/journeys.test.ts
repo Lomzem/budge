@@ -1,7 +1,6 @@
-import { journeys } from './journeys';
-import { test } from './test';
+import { queue, test } from './test';
 
-for (const journey of journeys) {
+for (const journey of queue) {
 	test.describe(journey.name, () => {
 		test.use({ fixture: journey.fixture });
 

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { formatCents } from '../../src/lib/domain/money';
+import { formatCents } from '../../src/lib/shared/domain/money';
 import {
 	answerInsteadOfServer,
 	holdRequestTo,
@@ -64,12 +64,12 @@ function feedOf(page: Page, connection: string, bankAccount: string) {
 		.filter({ hasText: `from ${bankAccount}` });
 }
 
-const unconfirmed = 'Starting balance not confirmed';
+const unconfirmed = 'Starting balance: Unconfirmed';
 
 async function balanceControls(dialog: Locator) {
 	const controls = [
 		dialog.getByLabel('Starting balance'),
-		dialog.getByText('What it’s based on', { exact: true }),
+		dialog.getByText('Evidence', { exact: true }),
 		dialog.getByRole('button', { name: 'Suggest again' }),
 		dialog.getByRole('button', { name: /^(Skip|Cancel)$/ }),
 		dialog.getByRole('button', { name: 'Confirm' })
@@ -146,8 +146,10 @@ export const accounts = {
 				await openAccount(page, 'Savings');
 				const transfer = page.getByRole('button', { name: /^To Checking, Category of / });
 				await choose(transfer, 'Groceries');
-				const confirm = page.getByRole('alertdialog', { name: 'Replace this Transfer?' });
-				await expect(confirm).toContainText('deletes $25.00 in Checking');
+				const confirm = page.getByRole('alertdialog', { name: 'Replace Transfer' });
+				await expect(
+					confirm.getByRole('row', { name: 'Checking +$25.00 Delete', exact: true })
+				).toBeVisible();
 				await confirm.getByRole('button', { name: 'Keep Transfer' }).click();
 				await expect(transfer).toHaveText('To Checking');
 				await openAccount(page, 'Checking');
@@ -168,7 +170,7 @@ export const accounts = {
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
-			const network = await holdResponseTo(page, 'accounts:setStartingBalance');
+			const network = await holdResponseTo(page, 'accounts/functions:setStartingBalance');
 			const savingsEntry = '9,999.99';
 
 			const before = await step(
@@ -178,12 +180,7 @@ export const accounts = {
 					await openAccount(page, 'Checking');
 					const balance = await centsIn(page.getByTestId('account-balance'));
 					const checking = await openStartingBalance(page, 'Checking');
-					const start = cents(
-						(await checking.getByTestId('current-starting-balance').textContent())?.replace(
-							/^Now /,
-							''
-						) ?? null
-					);
+					const start = await centsIn(checking.getByTestId('current-starting-balance'));
 					await expect(checking.getByLabel('Starting balance')).toHaveValue(
 						(start / 100).toFixed(2)
 					);
@@ -212,7 +209,7 @@ export const accounts = {
 			await step("Checking's balance moves, and Savings' dialog keeps what was typed", async () => {
 				await expect(
 					page
-						.getByRole('navigation', { name: 'Sections and Accounts' })
+						.getByRole('navigation', { name: 'Accounts', exact: true })
 						.getByRole('link', { name: /^Checking/ })
 				).toContainText(balanceAfter);
 				await expect(
@@ -230,7 +227,7 @@ export const accounts = {
 					await openAccount(page, 'Checking');
 					const reopened = await openStartingBalance(page, 'Checking');
 					await expect(reopened.getByTestId('current-starting-balance')).toHaveText(
-						`Now ${formatCents(startAfter)}`
+						formatCents(startAfter)
 					);
 					await page.keyboard.press('Escape');
 					await expect(reopened).toBeHidden();
@@ -281,25 +278,21 @@ export const accounts = {
 			await step(
 				'bring Sample Savings Plus into Savings with a $1,000.00 Starting Balance',
 				async () => {
-					const suggestion = await holdRequestTo(page, 'heldAccounts:suggestStartingBalance');
-					const held = await openHeld(
-						page,
-						'Sample Savings Plus ending 4417',
-						'2 transactions waiting'
-					);
+					const suggestion = await holdRequestTo(page, 'bank/functions:suggestStartingBalance');
+					const held = await openHeld(page, 'Sample Savings Plus ending 4417', 'Waiting: 2');
 					const choose = page.getByRole('dialog', { name: 'Sample Savings Plus ending 4417' });
 					const savings = choose.getByRole('radio', { name: 'Into Savings' });
-					await expect(savings).toHaveAccessibleDescription('Already fed by Sample Community Bank');
+					await expect(savings).toHaveAccessibleDescription(
+						'Bank Connection: Sample Community Bank'
+					);
 					await expect(choose.getByRole('radio', { name: 'Into Card', exact: true })).toHaveCount(
 						0
 					);
 					await savings.check();
-					await choose.getByRole('button', { name: 'Import its transactions' }).click();
+					await choose.getByRole('button', { name: 'Import transactions' }).click();
 					await suggestion.held;
 					const starting = page.getByRole('dialog', { name: 'Starting balance for Savings' });
-					await expect(starting.getByTestId('current-starting-balance')).toHaveText(
-						'Now $8,150.00'
-					);
+					await expect(starting.getByTestId('current-starting-balance')).toHaveText('$8,150.00');
 					const field = starting.getByLabel('Starting balance');
 					await field.fill('1,000');
 					const before = await balanceControls(starting);
@@ -335,7 +328,7 @@ export const accounts = {
 				async () => {
 					const held = await openHeld(page, 'Sample Rewards Card ending 9021');
 					const choose = page.getByRole('dialog', { name: 'Sample Rewards Card ending 9021' });
-					await expect(choose).toContainText('2 transactions waiting');
+					await expect(choose).toContainText('Rows to set up 2');
 					await expect(choose.getByRole('radio', { name: 'Into Checking' })).toHaveCount(0);
 					await expect(choose.getByRole('radio', { name: 'Into Savings' })).toHaveCount(0);
 					await expect(choose.getByRole('radio', { name: 'Into Card', exact: true })).toBeVisible();
@@ -343,7 +336,7 @@ export const accounts = {
 					await expect(choose.getByLabel('Name')).toHaveValue('Sample Rewards Card');
 					await choose.getByLabel('Name').fill('Rewards Card');
 					await choose.getByRole('radio', { name: 'Credit card' }).check();
-					await choose.getByRole('button', { name: 'Import its transactions' }).click();
+					await choose.getByRole('button', { name: 'Import transactions' }).click();
 					await confirmStartingBalance(page, /^Amount owed on /, '100.00');
 					await expect(held).toBeHidden();
 				}
@@ -364,14 +357,14 @@ export const accounts = {
 			'a held bank Account the bank never described asks for its type instead of assuming cash',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const choose = page.getByRole('dialog', { name: 'An unnamed bank Account' });
+			const choose = page.getByRole('dialog', { name: 'Unnamed bank Account' });
 			const type = choose.getByRole('radiogroup').filter({ has: page.getByLabel('Credit card') });
-			const importIt = choose.getByRole('button', { name: 'Import its transactions' });
+			const importIt = choose.getByRole('button', { name: 'Import transactions' });
 
 			const held = await step(
 				'a new Account for it has no type until the owner picks one',
 				async () => {
-					const button = await openHeld(page, 'An unnamed bank Account', '1 transaction waiting');
+					const button = await openHeld(page, 'Unnamed bank Account', 'Waiting: 1');
 					await expect(choose.getByRole('radio', { name: 'Into a new Account' })).toBeChecked();
 					for (const name of ['Checking', 'Savings', 'Card']) {
 						await expect(
@@ -382,23 +375,18 @@ export const accounts = {
 					await expect(choose.getByRole('radio', { name: /^Cash/ })).not.toBeChecked();
 					await expect(choose.getByRole('radio', { name: 'Credit card' })).not.toBeChecked();
 					await importIt.click();
-					await expect(choose.getByRole('alert')).toHaveText(
-						"Choose this Account's type: cash or credit card."
-					);
+					await expect(choose.getByRole('alert')).toHaveText('Type: Required');
 					await expect(choose.getByRole('radio', { name: /^Cash/ })).toBeFocused();
 					await expect(type).toHaveAttribute('aria-invalid', 'true');
-					await expect(type).toHaveAccessibleDescription(
-						"Choose this Account's type: cash or credit card."
-					);
+					await expect(type).toHaveAccessibleDescription('Type: Required');
 					return button;
 				}
 			);
 
-			await step('choosing Checking says the bank gave no kind to check against', async () => {
+			await step('choosing Checking shows the unknown bank type beside its own', async () => {
 				await choose.getByRole('radio', { name: 'Into Checking' }).check();
-				await expect(choose).toContainText(
-					"The bank didn't say its kind. Make sure it's a cash Account."
-				);
+				await expect(choose).toContainText('Bank Account type Unknown');
+				await expect(choose).toContainText('Checking type Cash');
 				await expect(importIt).not.toHaveAttribute('aria-disabled', 'true');
 			});
 
@@ -423,20 +411,19 @@ export const accounts = {
 			const intoSavings = choose.getByRole('radio', { name: 'Into Savings' });
 
 			const held = await step('it opens on a new Account, not Savings', async () => {
-				const button = await openHeld(page, 'Savings ending 6630', '1 transaction waiting');
+				const button = await openHeld(page, 'Savings ending 6630', 'Waiting: 1');
 				await expect(choose.getByRole('radio', { name: 'Into a new Account' })).toBeChecked();
 				await expect(intoSavings).not.toBeChecked();
 				return button;
 			});
 
 			await step(
-				'choosing Savings asks the owner to check its kind, and Escape from its starting balance lands on its Check balance',
+				'choosing Savings shows the unknown bank type beside its own, and Escape from its starting balance lands on its Check balance',
 				async () => {
 					await intoSavings.check();
-					await expect(choose).toContainText(
-						"The bank didn't say its kind. Make sure it's a cash Account."
-					);
-					await choose.getByRole('button', { name: 'Import its transactions' }).click();
+					await expect(choose).toContainText('Bank Account type Unknown');
+					await expect(choose).toContainText('Savings type Cash');
+					await choose.getByRole('button', { name: 'Import transactions' }).click();
 					const starting = page.getByRole('dialog', { name: 'Starting balance' });
 					await expect(starting.getByRole('button', { name: 'Suggest again' })).toBeEnabled();
 					await page.keyboard.press('Escape');
@@ -475,43 +462,39 @@ export const accounts = {
 			);
 
 			await step(
-				'its basis names the bank Account and calls what Budge cannot know unknown',
+				'its evidence names the bank Account and marks what Budge cannot know Unknown',
 				async () => {
 					await check.click();
 					await expect(dialog.getByRole('button', { name: 'Suggest again' })).toBeEnabled();
 					await expect(dialog.getByLabel('Starting balance')).toHaveValue('');
 					await expect(dialog.getByLabel('Starting balance')).not.toHaveAttribute('placeholder');
-					await dialog.getByText('What it’s based on').click();
-					await expect(dialog).toContainText(
-						'Sample Statement Savings ending 6604 at Sample Community Bank'
+					await dialog.getByText('Evidence').click();
+					await expect(dialog.getByTestId('bank-account')).toHaveText(
+						'Sample Statement Savings ending 6604'
 					);
-					await expect(dialog.getByTestId('bank-balance')).toHaveText(/^Unknown\. /);
-					await expect(dialog.getByTestId('imported-since')).toHaveText('None');
-					await expect(dialog).toContainText('Unknown. Not available to Budge.');
-					await expect(dialog).toContainText("Unknown. The bank doesn't say whether");
-					const since = await dialog
-						.getByText(/^Every Transaction since .+ arrived\?$/)
-						.textContent();
-					const date = /since (.+) arrived/.exec(since ?? '')?.[1] ?? '';
+					await expect(dialog).toContainText('Bank Connection Sample Community Bank');
+					await expect(dialog.getByTestId('bank-balance')).toHaveText('Plaid: Unconfigured');
+					await expect(dialog.getByTestId('imported-since')).toHaveText('0 Transactions');
+					await expect(dialog).toContainText('Measured Unknown');
+					await expect(dialog).toContainText('Completeness Unknown');
+					const since = await dialog.getByText(/^Imported since /).textContent();
+					const date = (since ?? '').replace('Imported since ', '');
 					expect(date).toMatch(/^[A-Z][a-z]{2} 1, \d{4}$/);
 					await expect(dialog.getByLabel('Starting balance')).toHaveAccessibleName(
 						`Starting balance on ${date}`
-					);
-					await expect(dialog).toContainText(
-						`Check your bank statement for the balance at the start of ${date}.`
 					);
 				}
 			);
 
 			await step(
-				'Confirm with the field empty asks, at the field, for the balance the bank showed on the cutover date',
+				'Confirm with the field empty marks the field Required and focuses it',
 				async () => {
 					const field = dialog.getByLabel('Starting balance');
-					const asks = /^Enter the balance your bank showed on [A-Z][a-z]{2} 1, \d{4}\.$/;
+					const required = 'Starting balance: Required';
 					await dialog.getByRole('button', { name: 'Confirm' }).click();
-					await expect(dialog.getByRole('alert').filter({ hasText: asks })).toBeVisible();
+					await expect(dialog.getByRole('alert').filter({ hasText: required })).toBeVisible();
 					await expect(field).toBeFocused();
-					await expect(field).toHaveAccessibleDescription(asks);
+					await expect(field).toHaveAccessibleDescription(required);
 				}
 			);
 
@@ -529,11 +512,11 @@ export const accounts = {
 					await confirmStartingBalance(page, 'Starting balance', '1,000.00');
 					const confirmed = page.getByRole('status').filter({ hasText: /^Savings/ });
 					await expect(confirmed).toHaveText(
-						"Savings's starting balance is confirmed. Categorize its Transactions"
+						'Savings: Starting balance confirmed Categorize Transactions'
 					);
 					await expect(savings).not.toContainText(unconfirmed);
 					await expect(
-						confirmed.getByRole('link', { name: 'Categorize its Transactions' })
+						confirmed.getByRole('link', { name: 'Categorize Transactions' })
 					).toBeFocused();
 					await page.keyboard.press('Enter');
 					await expect(
@@ -566,7 +549,7 @@ export const accounts = {
 		title: 'a late bank estimate respects edits, including a cleared starting balance',
 		fixture: 'bank-sync',
 		run: async (page) => {
-			const path = 'heldAccounts:suggestStartingBalance';
+			const path = 'bank/functions:suggestStartingBalance';
 			const bank = await answerInsteadOfServer(page, path);
 			const estimate = {
 				kind: 'suggested',
@@ -597,13 +580,13 @@ export const accounts = {
 			await expect(field).toBeFocused();
 			await expect(dialog.getByRole('status')).toContainText('120.00');
 			expect(await balanceControls(dialog)).toEqual(before);
-			await dialog.getByText('What it’s based on').click();
+			await dialog.getByText('Evidence').click();
 			await expect(dialog.getByTestId('bank-balance')).toHaveText('$120.00');
-			await dialog.getByText('What it’s based on').click();
+			await dialog.getByText('Evidence').click();
 			await field.fill('75');
 			await retry.click();
 			await bank.answer(path, { kind: 'noBalance' });
-			await expect(dialog.getByRole('status')).toContainText("didn't report a balance");
+			await expect(dialog.getByRole('status')).toHaveText('Bank balance: Not reported');
 			await expect(field).toHaveValue('75');
 			expect(await balanceControls(dialog)).toEqual(before);
 			await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -611,7 +594,7 @@ export const accounts = {
 			await check.click();
 			await bank.answer(path, estimate);
 			await expect(field).toHaveValue('120.00');
-			await expect(dialog.getByRole('status')).toContainText(/estimate before confirming/);
+			await expect(dialog.getByRole('status')).toHaveText('Estimate: $120.00');
 		}
 	},
 	'setup-correct': {
@@ -625,13 +608,13 @@ export const accounts = {
 			await step(
 				'at 320 px, set Sample Savings Plus up into Savings and skip its starting balance: its Check balance takes focus',
 				async () => {
-					const current = await withholdQueryResult(page, 'accounts:startingBalance');
+					const current = await withholdQueryResult(page, 'accounts/functions:startingBalance');
 					await page.setViewportSize({ width: 320, height: 640 });
 					const stopTouch = await useATouchScreen(page);
 					await openHeld(page, 'Sample Savings Plus ending 4417');
 					const choose = page.getByRole('dialog', { name: 'Sample Savings Plus ending 4417' });
 					await choose.getByRole('radio', { name: 'Into Savings' }).check();
-					await choose.getByRole('button', { name: 'Import its transactions' }).click();
+					await choose.getByRole('button', { name: 'Import transactions' }).click();
 					const starting = page.getByRole('dialog', { name: 'Starting balance' });
 					await current.received(0);
 					await expect(starting.getByRole('button', { name: 'Suggest again' })).toBeEnabled();
@@ -639,9 +622,7 @@ export const accounts = {
 					await field.fill('75');
 					const before = await balanceControls(starting);
 					current.release();
-					await expect(starting.getByTestId('current-starting-balance')).toHaveText(
-						'Now $8,150.00'
-					);
+					await expect(starting.getByTestId('current-starting-balance')).toHaveText('$8,150.00');
 					await expect(field).toHaveValue('75');
 					await expect(field).toBeFocused();
 					expect(await balanceControls(starting)).toEqual(before);
@@ -675,24 +656,22 @@ export const accounts = {
 					.click();
 				await expect(intoSavings).toHaveCount(0);
 				await expect(creditUnion.getByRole('status')).toHaveText(
-					'Stopped syncing Sample Savings Plus ending 4417. Its Transactions stay in Savings.'
+					'Stopped syncing Sample Savings Plus ending 4417'
 				);
 				await bringBack(creditUnion, 'Sample Savings Plus ending 4417');
-				await expect(creditUnion.getByRole('status')).toHaveText(
-					'Brought back. Set it up to choose where its new transactions go.'
-				);
+				await expect(creditUnion.getByRole('status')).toHaveText('Brought back');
 				await expect(
 					creditUnion.getByRole('button', { name: 'Set up Sample Savings Plus ending 4417' })
 				).toBeFocused();
 			});
 
 			const plus = feedOf(page, 'Sample Credit Union', 'Sample Savings Plus ending 4417');
-			const stillInSavings = 'Earlier Transactions are still in Savings.';
+			const stillInSavings = 'Earlier Transactions: Savings';
 			const bankNeeds = async () => {
 				const bank = page
 					.getByRole('navigation', { name: /^Sections/ })
 					.getByRole('link', { name: /^Bank\b/ });
-				const counted = /(\d+)\s*need you/.exec((await bank.textContent()) ?? '');
+				const counted = /(\d+)\s*to review/.exec((await bank.textContent()) ?? '');
 				return Number(counted?.[1] ?? 0);
 			};
 			const colorOf = (shown: Locator) =>
@@ -700,7 +679,7 @@ export const accounts = {
 			let needsBefore = 0;
 
 			await step(
-				'set it up as a new Account and confirm its starting balance: the card and the status say its earlier Transactions are still in Savings, and its link takes focus',
+				'set it up as a new Account and confirm its starting balance: the card says its earlier Transactions are in Savings, and the status link to them takes focus',
 				async () => {
 					needsBefore = await bankNeeds();
 					await creditUnion
@@ -709,14 +688,14 @@ export const accounts = {
 					const choose = page.getByRole('dialog', { name: 'Sample Savings Plus ending 4417' });
 					await choose.getByRole('radio', { name: 'Into a new Account' }).check();
 					await choose.getByLabel('Name').fill('Savings Plus');
-					await choose.getByRole('button', { name: 'Import its transactions' }).click();
+					await choose.getByRole('button', { name: 'Import transactions' }).click();
 					await confirmStartingBalance(page, 'Starting balance', '500.00');
 					await expect(plus.getByRole('link', { name: 'Savings Plus' })).toBeVisible();
 					await expect(plus).not.toContainText(unconfirmed);
 					await expect(plus).toContainText(stillInSavings);
 					const confirmed = page.getByRole('status').filter({ hasText: /^Savings Plus/ });
 					await expect(confirmed).toHaveText(
-						"Savings Plus's starting balance is confirmed. Its bank Account's earlier Transactions are still in Savings. Open Savings"
+						'Savings Plus: Starting balance confirmed Open Savings'
 					);
 					await expect(confirmed.getByRole('link', { name: 'Open Savings' })).toBeFocused();
 					await reloadOnceSaved(page);
@@ -725,9 +704,9 @@ export const accounts = {
 			);
 
 			await step(
-				'once confirmed, the notice reads as information and counts in no "need you" count',
+				'once confirmed, the notice reads as information and leaves the Bank count to review',
 				async () => {
-					const notice = plus.getByText(/^Earlier Transactions are still in/);
+					const notice = plus.getByText(/^Earlier Transactions:/);
 					await expect(notice).toBeVisible();
 					expect(await colorOf(notice)).toBe(
 						await colorOf(plus.getByText('from Sample Savings Plus ending 4417'))
@@ -737,11 +716,9 @@ export const accounts = {
 					const needed = needsBefore - 1;
 					await expect(
 						page
-							.getByRole('region', { name: 'Needs you' })
-							.getByRole('link', { name: /^Bank: \d+ things? needs? you$/ })
-					).toHaveAccessibleName(
-						`Bank: ${String(needed)} ${needed === 1 ? 'thing needs' : 'things need'} you`
-					);
+							.getByRole('region', { name: 'To review' })
+							.getByRole('link', { name: /^Bank: \d+ to review$/ })
+					).toHaveAccessibleName(`Bank: ${String(needed)} to review`);
 					await page.goto('/bank');
 					await expect(notice).toBeVisible();
 				}
@@ -772,8 +749,8 @@ export const accounts = {
 			const held = await step('ignore Sample Holiday Club: its card takes focus', async () => {
 				const button = await openHeld(page, 'Sample Holiday Club ending 1180');
 				const choose = page.getByRole('dialog', { name: 'Sample Holiday Club ending 1180' });
-				await choose.getByRole('radio', { name: 'Nowhere: ignore this bank Account' }).check();
-				await expect(choose.getByText(/^Its waiting transactions are deleted\./)).toBeVisible();
+				await choose.getByRole('radio', { name: 'Ignore this bank Account' }).check();
+				await expect(choose).toContainText('Rows to set up Deleted');
 				await choose.getByRole('button', { name: 'Ignore' }).click();
 				await expect(choose).toBeHidden();
 				await expect(button).toBeHidden();
@@ -788,7 +765,7 @@ export const accounts = {
 					await expect(held).toBeFocused();
 					await held.click();
 					const choose = page.getByRole('dialog', { name: 'Sample Holiday Club ending 1180' });
-					await choose.getByRole('radio', { name: 'Nowhere: ignore this bank Account' }).check();
+					await choose.getByRole('radio', { name: 'Ignore this bank Account' }).check();
 					await choose.getByRole('button', { name: 'Ignore' }).click();
 					await expect(choose).toBeHidden();
 					await expect(held).toBeHidden();

@@ -1,7 +1,13 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { addDays, formatDate, localToday } from '../../src/lib/domain/dates';
-import { choose, expectNothingPastTheRightEdge, reloadOnceSaved, type Journey } from './journey';
+import { addDays, formatDate, localToday } from '../../src/lib/shared/domain/date';
+import {
+	choose,
+	expectNothingPastTheRightEdge,
+	reloadOnceSaved,
+	optionLabels,
+	type Journey
+} from './journey';
 
 async function openAllAccounts(page: Page) {
 	await page.goto('/transactions');
@@ -170,7 +176,7 @@ export const search = {
 					const category = page.getByLabel('Category', { exact: true });
 					await category.click();
 					await page.getByRole('combobox', { name: 'Search Categories' }).fill('gif');
-					await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['Gifts']);
+					await expect.poll(() => optionLabels(page.getByRole('listbox'))).toEqual(['Gifts']);
 					await page.keyboard.press('Enter');
 					await expect(category).toHaveText('Gifts');
 					await expect.poll(() => listedPayees(page)).toContain('Sample Warehouse Club');
@@ -263,7 +269,7 @@ export const search = {
 					await expect(page.getByLabel('Payee', { exact: true })).toHaveText('Any Payee');
 					await expect.poll(async () => (await listedPayees(page)).length).toBeGreaterThan(3);
 					await expect(page).toHaveURL(/\/transactions$/);
-					await expect(page.getByText("Budge couldn't load Transactions")).toHaveCount(0);
+					await expect(page.getByRole('alert')).toHaveText('');
 				}
 			);
 
@@ -282,7 +288,7 @@ export const search = {
 						.toEqual(new Set(['Sample Coffee Shop']));
 
 					await page
-						.getByRole('navigation', { name: 'Sections and Accounts' })
+						.getByRole('navigation', { name: 'Sections', exact: true })
 						.getByRole('link', { name: /^Budget/ })
 						.click();
 					await expect(

@@ -1,6 +1,5 @@
 import Close from './dialog-close.svelte';
 import Content from './dialog-content.svelte';
-import Description from './dialog-description.svelte';
 import Footer from './dialog-footer.svelte';
 import Header from './dialog-header.svelte';
 import Overlay from './dialog-overlay.svelte';
@@ -18,7 +17,6 @@ export {
 	Trigger,
 	Overlay,
 	Content,
-	Description,
 	Close,
 	Root as Dialog,
 	Title as DialogTitle,
@@ -28,6 +26,5 @@ export {
 	Trigger as DialogTrigger,
 	Overlay as DialogOverlay,
 	Content as DialogContent,
-	Description as DialogDescription,
 	Close as DialogClose
 };

@@ -1,0 +1,310 @@
+<script lang="ts">
+	import { tick } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+
+	import type { Id } from '$convex/_generated/dataModel';
+	import { getBudgetMonth } from './budget.svelte';
+	import NumericAccessoryBar from '$lib/shared/numeric-accessory-bar.svelte';
+	import { Input } from '$lib/components/ui/input';
+	import {
+		type AssignmentIntent,
+		formatAssignmentIntent,
+		formatCents,
+		insertOperator,
+		type Operator,
+		parseAssigned,
+		parseAssignmentIntent
+	} from '$lib/shared/domain/money';
+
+	let {
+		amount,
+		label,
+		quiet = false,
+		month,
+		categoryId
+	}: {
+		amount: number;
+		label: string;
+		quiet?: boolean;
+		month: string;
+		categoryId: Id<'categories'>;
+	} = $props();
+
+	const budget = getBudgetMonth();
+	const shown = (cents: number) => formatCents(cents).replace('$', '');
+	const assignment = $derived(budget.assignment(month, categoryId));
+	const base = $derived(assignment.amount ?? amount);
+	const { refused, queued } = $derived(assignment);
+	const pending = $derived(assignment.pending || queued !== undefined);
+	const busy = $derived(assignment.saving || pending);
+
+	let draft: {
+		text: string;
+		absolute?: boolean | undefined;
+		pendingBase?: string | undefined;
+		prior?: AssignmentIntent | undefined;
+	} | null = $state(null);
+	let focused = $state(false);
+	let invalid = $state(false);
+	const touch = new MediaQuery('(pointer: coarse)', false);
+	const errorId = $props.id();
+	let field: HTMLInputElement | null = $state(null);
+
+	const read = () =>
+		draft?.text ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
+	const write = (text: string) => {
+		const prior = draft === null ? queued : draft.prior;
+		if (text === '') draft = { text, prior };
+		else if (prior) draft = /^[+−-]/.test(text.trimStart()) ? { text, prior } : { text };
+		else draft = { ...draft, text };
+		if (queued !== undefined) budget.cancelQueued(month, categoryId);
+	};
+
+	const expression = $derived.by(() => {
+		if (!draft) return null;
+		const { text, pendingBase } = draft;
+		if (pendingBase && text.startsWith(pendingBase)) {
+			const suffix = text.slice(pendingBase.length);
+			if (/^[+−-]/.test(suffix)) return { text: suffix, absolute: false, prior: undefined };
+		}
+		return draft;
+	});
+	const result = $derived(
+		expression === null
+			? base
+			: parseAssigned(expression.text, base, expression.absolute, expression.prior)
+	);
+	const preview = $derived(
+		!pending && expression && /[+−-]/.test(expression.text) ? result : undefined
+	);
+
+	function beginEdit(target: HTMLInputElement, replace: boolean) {
+		if (replace) {
+			if (draft) draft = { text: target.value, prior: draft.prior };
+			return;
+		}
+		if (draft !== null) return;
+		draft = {
+			text: target.value,
+			pendingBase: assignment.pending && queued === undefined ? target.value : undefined,
+			absolute: queued === undefined ? base < 0 : queued.kind === 'set'
+		};
+	}
+
+	async function operator(op: Operator) {
+		const target = field;
+		if (!target) return;
+		beginEdit(target, false);
+		const { value, caret } = insertOperator(
+			target.value,
+			target.selectionStart ?? 0,
+			target.selectionEnd ?? 0,
+			op
+		);
+		write(value);
+		await tick();
+		target.setSelectionRange(caret, caret);
+	}
+
+	function beforeInput(event: InputEvent) {
+		const target = event.currentTarget as HTMLInputElement;
+		const allSelected = target.selectionStart === 0 && target.selectionEnd === target.value.length;
+		const op = event.data;
+		if (
+			!allSelected &&
+			event.cancelable &&
+			event.inputType === 'insertText' &&
+			(op === '+' || op === '-' || op === '−')
+		) {
+			event.preventDefault();
+			void operator(op);
+			return;
+		}
+		beginEdit(target, allSelected);
+	}
+
+	function start(event: FocusEvent) {
+		focused = true;
+		(event.currentTarget as HTMLInputElement).select();
+	}
+
+	const intent = $derived.by((): AssignmentIntent | undefined => {
+		if (expression === null) return undefined;
+		if (pending)
+			return parseAssignmentIntent(expression.text, base, expression.absolute, expression.prior);
+		return result === undefined ? undefined : { kind: 'set', amount: result };
+	});
+
+	function submit(typed: AssignmentIntent) {
+		if (!pending && refused && result === amount) {
+			budget.restore(month, categoryId);
+			return true;
+		}
+		if (!pending && !refused && result === base) return true;
+		return budget.submitAssignment(month, categoryId, typed, base);
+	}
+
+	function settle(retry = false) {
+		if (expression === null) {
+			if (!retry || !refused) return true;
+			if (pending) return false;
+			invalid = false;
+			budget.retry(month, categoryId);
+			return true;
+		}
+		invalid = intent === undefined || !submit(intent);
+		return !invalid;
+	}
+
+	function commit() {
+		focused = false;
+		if (settle()) draft = null;
+	}
+
+	function retry() {
+		if (pending) return;
+		field?.focus();
+		if (settle(true)) draft = null;
+	}
+
+	function restore() {
+		invalid = false;
+		draft = null;
+		budget.restore(month, categoryId);
+		field?.focus();
+		if (field) void reselect(field);
+	}
+
+	async function reselect(target: HTMLInputElement) {
+		await tick();
+		target.select();
+	}
+
+	function following(target: HTMLInputElement, step: 1 | -1) {
+		const scope = target.closest('table, [role="dialog"]');
+		if (scope === null) return undefined;
+		const all = [...scope.querySelectorAll<HTMLInputElement>('input[data-assigned]')].filter(
+			(other) => other.checkVisibility()
+		);
+		const index = all.indexOf(target) + step;
+		return index < 0 ? undefined : all[index];
+	}
+
+	function keydown(event: KeyboardEvent) {
+		const target = event.currentTarget as HTMLInputElement;
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			if (!settle(true)) {
+				void reselect(target);
+				return;
+			}
+			const next = following(target, 1);
+			if (next === undefined) {
+				draft = null;
+				void reselect(target);
+				return;
+			}
+			draft = null;
+			next.focus();
+		}
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			const next = following(target, event.key === 'ArrowDown' ? 1 : -1);
+			if (next === undefined) return;
+			event.preventDefault();
+			if (draft !== null) {
+				if (!settle()) return;
+				draft = null;
+			}
+			next.focus();
+		}
+		if (event.key === 'Escape' && (invalid || refused || draft !== null || queued !== undefined)) {
+			event.stopPropagation();
+			invalid = false;
+			draft = null;
+			budget.restore(month, categoryId);
+			void reselect(target);
+		}
+	}
+</script>
+
+<div class="ml-auto w-26 text-right tabular-nums sm:w-28">
+	<div class="relative">
+		<div class="*:text-right *:tabular-nums max-sm:*:px-2">
+			<Input
+				variant={quiet ? 'cell' : 'default'}
+				bind:ref={field}
+				bind:value={read, write}
+				onbeforeinput={beforeInput}
+				onfocus={start}
+				onblur={commit}
+				onkeydown={keydown}
+				aria-label={label}
+				aria-busy={busy || undefined}
+				aria-invalid={invalid || refused ? true : undefined}
+				aria-describedby={invalid || refused ? errorId : undefined}
+				inputmode="decimal"
+				placeholder="0.00"
+				autocomplete="off"
+				aria-keyshortcuts="ArrowUp ArrowDown"
+				data-assigned
+			/>
+		</div>
+		{#if busy}
+			<span
+				aria-hidden="true"
+				class="pointer-events-none absolute right-0.5 bottom-0.5 left-0.5 h-0.5 overflow-hidden rounded-full bg-muted-foreground/20"
+			>
+				<span
+					class="block h-full w-1/2 animate-pulse bg-primary motion-reduce:w-full motion-reduce:animate-none"
+				></span>
+			</span>
+		{/if}
+	</div>
+	{#if focused && touch.current && field}
+		<NumericAccessoryBar {field} onoperator={operator} {preview} />
+	{/if}
+	{#if invalid}
+		<span
+			id={errorId}
+			role="alert"
+			{@attach (node: HTMLElement) => {
+				node.scrollIntoView({ block: 'nearest' });
+			}}
+			class="mt-1 block text-xs whitespace-normal text-destructive max-sm:px-2"
+		>
+			<span class="block">Invalid amount</span>
+			<span class="block">Format: 120.00, 100+20, +5</span>
+		</span>
+	{:else if refused}
+		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive max-sm:px-2">
+			Not saved
+		</span>
+		<div
+			class="flex flex-wrap justify-end gap-x-3 max-sm:px-2 pointer-coarse:flex-col pointer-coarse:items-end"
+		>
+			<button
+				type="button"
+				aria-label="Retry {label}"
+				aria-disabled={pending || undefined}
+				class="min-h-7 rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
+				onpointerdown={(event) => {
+					event.preventDefault();
+				}}
+				onclick={retry}
+			>
+				Retry
+			</button>
+			<button
+				type="button"
+				aria-label="Restore {label}"
+				class="min-h-7 rounded-sm text-xs font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
+				onpointerdown={(event) => {
+					event.preventDefault();
+				}}
+				onclick={restore}
+			>
+				Restore
+			</button>
+		</div>
+	{/if}
+</div>

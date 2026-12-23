@@ -32,13 +32,11 @@ export const creditCards = {
 					});
 					await expect(fromTable).toBeVisible();
 					await nameButton.click();
-					const inspector = page.getByRole('region', { name: 'Card', exact: true });
+					const inspector = page.getByRole('complementary', { name: 'Card', exact: true });
 					const fromInspector = inspector.getByRole('button', { name: 'Assign $612.48' });
 					await fromInspector.focus();
 					await page.keyboard.press('Enter');
-					await expect(inspector.getByRole('status')).toHaveText(
-						'Assigned $612.48 to Card from Ready to Assign.'
-					);
+					await expect(inspector.getByRole('status')).toHaveText('Ready to Assign → Card $612.48');
 					await expect(fromInspector).toHaveCount(0);
 					await expect(fromTable).toHaveCount(0);
 					await expect(page.getByText('Unfunded debt')).toHaveCount(0);
@@ -64,7 +62,7 @@ export const creditCards = {
 					const dialog = page.getByRole('dialog', { name: 'Card', exact: true });
 					await dialog.getByRole('button', { name: /Waiting on Dining Out/ }).click();
 					const dining = page.getByRole('dialog', { name: 'Dining Out' });
-					await expect(dining.getByRole('region', { name: 'Dining Out' })).toBeFocused();
+					await expect(dining.getByRole('complementary', { name: 'Dining Out' })).toBeFocused();
 					await expect(dining).toContainText('Hidden');
 					await expect(
 						dining.getByRole('button', { name: 'Cover from another Category' })

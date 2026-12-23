@@ -30,10 +30,10 @@ if (verb === undefined) {
 		console.error(`  ${verbName.padEnd(6)}  ${summary}`);
 	process.exitCode = name === undefined || name === '--help' ? 0 : 1;
 } else {
-	try {
-		await verb.run(args);
-	} catch (error) {
-		console.error(`agent: ${redact(error instanceof Error ? error.message : String(error))}`);
-		process.exitCode = 1;
-	}
+	await Promise.resolve()
+		.then(() => verb.run(args))
+		.catch((error: unknown) => {
+			console.error(`agent: ${redact(error instanceof Error ? error.message : String(error))}`);
+			process.exitCode = 1;
+		});
 }

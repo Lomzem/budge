@@ -1,6 +1,7 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Result } from 'effect';
 import { expect, test, type TestContext } from 'vitest';
 
 import { fakeCheckout, hermeticEnv, runApp } from '../test-support';
@@ -10,12 +11,7 @@ type RegisterCleanup = TestContext['onTestFinished'];
 const fixture = new URL('owned.fixture.ts', import.meta.url).pathname;
 
 function groupAlive(leader: number) {
-	try {
-		process.kill(-leader, 0);
-		return true;
-	} catch {
-		return false;
-	}
+	return Result.isSuccess(Result.try(() => process.kill(-leader, 0)));
 }
 
 function trackGroup(onTestFinished: RegisterCleanup, leader: number | undefined) {
@@ -53,14 +49,10 @@ function recordedBackendPid(onTestFinished: RegisterCleanup, checkout: string) {
 }
 
 function childrenOf(pid: number) {
-	try {
-		return execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
-			.split('\n')
-			.filter(Boolean)
-			.map(Number);
-	} catch {
-		return [];
-	}
+	return spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
+		.stdout.split('\n')
+		.filter(Boolean)
+		.map(Number);
 }
 
 function startFixture(onTestFinished: RegisterCleanup, checkout: string, command: string[] = []) {

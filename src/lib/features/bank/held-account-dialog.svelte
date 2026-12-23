@@ -1,0 +1,281 @@
+<script lang="ts">
+	import { useConvexClient } from 'convex-svelte';
+	import { tick } from 'svelte';
+
+	import { api } from '$convex/_generated/api';
+	import type { Id } from '$convex/_generated/dataModel';
+	import { getAccounts, StartingBalanceStep } from '$lib/features/accounts';
+	import { getBankConnections, type HeldAccount } from './bankConnections.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import { Input } from '$lib/components/ui/input';
+	import { Label } from '$lib/components/ui/label';
+	import * as RadioGroup from '$lib/components/ui/radio-group';
+	import { DialogSession } from '$lib/shared/dialogSession.svelte';
+	import type { FocusReturn } from '$lib/shared/focusReturn';
+	import { errorLabel } from '$lib/shared/errorLabel';
+	import Facts from '$lib/shared/facts.svelte';
+
+	import { labelOf, waitingRows } from './held';
+
+	type AccountKind = 'cash' | 'creditCard';
+	interface MappedAccount {
+		_id: Id<'accounts'>;
+		kind: AccountKind;
+		name: string;
+	}
+	interface Choice {
+		connectionAccountId: Id<'connectionAccounts'>;
+		choice: string;
+		name: string;
+		kind: AccountKind;
+	}
+
+	let {
+		onconfirmed,
+		returnFocus
+	}: {
+		onconfirmed: (account: MappedAccount) => void;
+		returnFocus: FocusReturn;
+	} = $props();
+
+	const client = useConvexClient();
+	const accounts = getAccounts();
+	const bank = getBankConnections();
+	const fedBy = $derived(
+		new Map(
+			bank.all.flatMap((connection) =>
+				connection.feeds.map((feed) => [feed.accountId, connection.name] as const)
+			)
+		)
+	);
+	const kindName = (kind: AccountKind) => (kind === 'creditCard' ? 'Credit card' : 'Cash');
+	const dialog = new DialogSession<{
+		bankAccount: {
+			_id: Id<'connectionAccounts'>;
+			label: string;
+			waiting: string;
+			kind: AccountKind | null;
+		};
+		choice: string;
+		name: string;
+		kind: AccountKind | '';
+		error: string;
+		mapped: MappedAccount | null;
+	}>();
+
+	type Session = NonNullable<typeof dialog.current>;
+
+	function destinations(kind: AccountKind | null) {
+		return accounts.all.filter((account) => kind === null || account.kind === kind);
+	}
+
+	function sameName(account: HeldAccount) {
+		const name = account.name?.trim().toLowerCase();
+		if (name === undefined || name === '') return undefined;
+		return destinations(account.kind).find(
+			(existing) => existing.name.trim().toLowerCase() === name
+		);
+	}
+
+	export function open(account: HeldAccount) {
+		dialog.open({
+			bankAccount: {
+				_id: account._id,
+				label: labelOf(account),
+				waiting: waitingRows(account),
+				kind: account.kind
+			},
+			choice: (account.kind === null ? undefined : sameName(account)?._id) ?? 'new',
+			name: account.name ?? '',
+			kind: account.kind ?? '',
+			error: '',
+			mapped: null
+		});
+	}
+
+	async function saveChoice(request: Choice): Promise<MappedAccount | 'ignored' | null> {
+		const { connectionAccountId, choice, name, kind } = request;
+		if (choice === 'ignore') {
+			await client.mutation(api.bank.functions.ignoreHeldAccount, { connectionAccountId });
+			return 'ignored';
+		}
+		if (choice === 'new') {
+			const accountId = await client.mutation(api.bank.functions.createHeldAccount, {
+				connectionAccountId,
+				name,
+				kind
+			});
+			return { _id: accountId, kind, name };
+		}
+		const account = accounts.find(choice);
+		if (account === undefined) return null;
+		const target = { _id: account._id, kind: account.kind, name: account.name };
+		await client.mutation(api.bank.functions.mapHeldAccount, {
+			connectionAccountId,
+			accountId: target._id
+		});
+		return target;
+	}
+
+	let details: HTMLElement | null = $state(null);
+
+	async function showDetails() {
+		await tick();
+		details?.scrollIntoView({ block: 'nearest' });
+	}
+
+	async function decide(event: SubmitEvent) {
+		event.preventDefault();
+		const session = dialog.current;
+		if (session === null) return;
+		if (session.choice === '') {
+			session.error = 'Destination: Required';
+			return;
+		}
+		if (session.choice === 'new' && session.kind === '') {
+			session.error = 'Type: Required';
+			document.getElementById('held-new-cash')?.focus();
+			return;
+		}
+		const request = {
+			connectionAccountId: session.bankAccount._id,
+			choice: session.choice,
+			name: session.name.trim(),
+			kind: session.kind === '' ? 'cash' : session.kind
+		};
+		session.error = '';
+		const saved = await dialog.run('save', () => saveChoice(request));
+		if (!saved.ok) {
+			session.error = errorLabel(saved.error, 'Save');
+			return;
+		}
+		if (saved.value === 'ignored') {
+			dialog.close(session);
+			return;
+		}
+		if (saved.value === null) {
+			session.error = 'Account: Not found';
+			return;
+		}
+		session.mapped = saved.value;
+	}
+</script>
+
+{#snippet choiceForm(session: Session)}
+	{@const target = accounts.find(session.choice)}
+	{@const untyped = session.error !== '' && session.choice === 'new' && session.kind === ''}
+	<form class="flex flex-col gap-5" onsubmit={decide}>
+		<Facts facts={[{ label: 'Rows to set up', value: session.bankAccount.waiting }]} />
+		<fieldset class="flex flex-col gap-3">
+			<legend class="mb-3 font-bold">Destination</legend>
+			<RadioGroup.Root bind:value={session.choice} onValueChange={() => void showDetails()}>
+				<div class="flex min-h-9 items-center gap-2.5">
+					<RadioGroup.Item value="new" id="held-to-new" />
+					<Label for="held-to-new">Into a new Account</Label>
+				</div>
+				{#each destinations(session.bankAccount.kind) as account (account._id)}
+					{@const feeder = fedBy.get(account._id)}
+					<div class="flex min-h-9 items-center gap-2.5">
+						<RadioGroup.Item
+							value={account._id}
+							id="held-to-{account._id}"
+							aria-describedby={feeder === undefined ? undefined : `held-fed-${account._id}`}
+						/>
+						<div class="flex min-w-0 flex-col">
+							<Label for="held-to-{account._id}">Into {account.name}</Label>
+							{#if feeder !== undefined}
+								<span id="held-fed-{account._id}" class="text-sm text-muted-foreground">
+									Bank Connection: {feeder}
+								</span>
+							{/if}
+						</div>
+					</div>
+				{/each}
+				<div class="flex min-h-9 items-center gap-2.5">
+					<RadioGroup.Item value="ignore" id="held-ignore" />
+					<Label for="held-ignore">Ignore this bank Account</Label>
+				</div>
+			</RadioGroup.Root>
+		</fieldset>
+		{#if session.choice === 'new'}
+			<fieldset
+				bind:this={details}
+				class="flex scroll-mb-36 flex-col gap-4 rounded-md bg-muted p-4"
+			>
+				<div class="flex flex-col gap-2">
+					<Label for="held-new-name">Name</Label>
+					<Input id="held-new-name" bind:value={session.name} required autocomplete="off" />
+				</div>
+				<fieldset class="flex flex-col gap-2">
+					<legend class="mb-2 font-bold">Type</legend>
+					<RadioGroup.Root
+						bind:value={session.kind}
+						aria-invalid={untyped || undefined}
+						aria-describedby={untyped ? 'held-error' : undefined}
+					>
+						<div class="flex min-h-9 items-center gap-2.5">
+							<RadioGroup.Item value="cash" id="held-new-cash" />
+							<Label for="held-new-cash">Cash</Label>
+						</div>
+						<div class="flex min-h-9 items-center gap-2.5">
+							<RadioGroup.Item value="creditCard" id="held-new-credit" />
+							<Label for="held-new-credit">Credit card</Label>
+						</div>
+					</RadioGroup.Root>
+				</fieldset>
+			</fieldset>
+		{:else if target !== undefined && session.bankAccount.kind === null}
+			<div bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
+				<Facts
+					facts={[
+						{ label: 'Bank Account type', value: 'Unknown' },
+						{ label: `${target.name} type`, value: kindName(target.kind) }
+					]}
+				/>
+			</div>
+		{:else if session.choice === 'ignore'}
+			<div bind:this={details} class="scroll-mb-36 rounded-md bg-warning-tint p-4">
+				<Facts facts={[{ label: 'Rows to set up', value: 'Deleted', tone: 'destructive' }]} />
+			</div>
+		{/if}
+		<Dialog.Footer error={session.error} errorId="held-error">
+			<div class="grid min-w-40">
+				<Button type="submit" disabled={dialog.pending('save')}>
+					{session.choice === 'ignore' ? 'Ignore' : 'Import transactions'}
+				</Button>
+			</div>
+		</Dialog.Footer>
+	</form>
+{/snippet}
+
+<Dialog.Root
+	open={dialog.current !== null}
+	onOpenChange={(isOpen) => {
+		if (!isOpen) dialog.dismiss();
+	}}
+>
+	<Dialog.Content {returnFocus}>
+		{#if dialog.current !== null}
+			{@const session = dialog.current}
+			{#key session}
+				{#if session.mapped !== null}
+					<StartingBalanceStep
+						account={session.mapped}
+						skippable
+						onDone={(confirmed) => {
+							const account = session.mapped;
+							dialog.close(session);
+							if (confirmed && account !== null) onconfirmed(account);
+						}}
+					/>
+				{:else}
+					<Dialog.Header>
+						<Dialog.Title>{session.bankAccount.label}</Dialog.Title>
+					</Dialog.Header>
+					{@render choiceForm(session)}
+				{/if}
+			{/key}
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

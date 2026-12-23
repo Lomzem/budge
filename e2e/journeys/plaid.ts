@@ -5,14 +5,13 @@ import {
 	bringBack,
 	expectClearOf,
 	expectNothingPastTheRightEdge,
-	expectTapTargetHeight,
 	openAccount,
 	useATouchScreen,
 	reloadOnceSaved,
 	type Journey
 } from './journey';
 
-const notSetUp = "Bank sync isn't set up on this server.";
+const notSetUp = 'Plaid: Unconfigured';
 const syncThatHeldRowsForSetup = { kind: 'synced', added: 1, matched: 0, held: 2 };
 const largestReconnect = { kind: 'synced', added: 1000, matched: 1, held: 199 };
 const PLAID_LINK_SCRIPT = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
@@ -27,7 +26,7 @@ const syntheticPlaidLink = `window.Plaid = {
 	})
 };`;
 const SLOWER_THAN_RECENT_INPUT_MS = 1_000;
-const noLogin = 'A sample connection with no bank login, so it can’t sync or reconnect.';
+const noLogin = 'Bank login: None';
 
 function card(page: Page, name: string) {
 	return page
@@ -54,16 +53,6 @@ async function expectUnclipped(text: Locator) {
 	expect(clippedBy, `${String(text)} is clipped`).toBeNull();
 }
 
-async function tap(target: Locator) {
-	const box = await target.boundingBox();
-	if (box === null) throw new Error(`${String(target)} has no box on screen.`);
-	const touchPoints = [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }];
-	const touch = await target.page().context().newCDPSession(target.page());
-	await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
-	await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-	await touch.detach();
-}
-
 async function fakePlaidLinkOnceTheCachedPageLoaded(page: Page) {
 	await page.route(PLAID_LINK_SCRIPT, (route) =>
 		route.fulfill({ contentType: 'text/javascript', body: syntheticPlaidLink })
@@ -85,7 +74,7 @@ export const plaid = {
 
 			await step('the sandbox connection says when it last synced', async () => {
 				await openBank(page);
-				await expect(sandbox).toContainText('Last successful sync 2 hours ago.');
+				await expect(sandbox).toContainText('Synced 2 hours ago');
 			});
 
 			await step('Sync now and Reconnect are unavailable, and say why', async () => {
@@ -104,7 +93,7 @@ export const plaid = {
 			'two Sync nows that finish late each report only on their own connection, and the result moves nothing',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const sync = await holdResponseTo(page, 'bankConnections:syncNow');
+			const sync = await holdResponseTo(page, 'bank/functions:syncNow');
 			const communityBank = card(page, 'Sample Community Bank');
 			const creditUnion = card(page, 'Sample Credit Union');
 			const savings = card(page, 'Sample Savings Bank');
@@ -138,24 +127,24 @@ export const plaid = {
 					sync.release();
 					await expect(waiting.getByRole('status')).toHaveText(notSetUp);
 					await expect(savings.getByRole('status')).toHaveText('');
-					await expect(communityBank).toContainText(`${notSetUp} Last successful sync`);
+					await expect(communityBank).toContainText(`${notSetUp} Synced `);
 				}
 			);
 		}
 	},
 	'sync-waiting': {
 		title:
-			'a Sync now that leaves rows waiting for setup says so in full, Set up comes next by keyboard, and the largest Reconnect result keeps its summary whole with its matches under Details (the answers stand in for Plaid, which the local server cannot reach)',
+			'a Sync now that leaves rows waiting for setup counts them, Set up comes next by keyboard, and the largest Reconnect result stays whole (the answers stand in for Plaid, which the local server cannot reach)',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			const bank = await answerInsteadOfServer(
 				page,
-				'bankConnections:syncNow',
-				'bankConnections:reconnect',
-				'bankConnections:syncAfterReconnect'
+				'bank/functions:syncNow',
+				'bank/functions:reconnect',
+				'bank/functions:syncAfterReconnect'
 			);
 			const creditUnion = card(page, 'Sample Credit Union');
-			const waiting = '1 Transaction added. 2 wait for setup below.';
+			const waiting = '1 added, 2 to set up';
 			const tabBar = page.getByRole('navigation', { name: 'Sections', exact: true });
 
 			for (const width of [320, 390, 1280]) {
@@ -167,9 +156,9 @@ export const plaid = {
 						await openBank(page);
 						const syncNow = creditUnion.getByRole('button', { name: 'Sync now' });
 						await syncNow.click();
-						await bank.called('bankConnections:syncNow');
+						await bank.called('bank/functions:syncNow');
 						await expect(creditUnion.getByRole('button', { name: 'Syncing…' })).toBeFocused();
-						await bank.answer('bankConnections:syncNow', syncThatHeldRowsForSetup);
+						await bank.answer('bank/functions:syncNow', syncThatHeldRowsForSetup);
 						await expect(creditUnion.getByRole('status')).toHaveText(waiting);
 						const shown = creditUnion.getByRole('paragraph').getByText(waiting, { exact: true });
 						await expect(shown).toBeVisible();
@@ -195,7 +184,7 @@ export const plaid = {
 
 			for (const width of [320, 390]) {
 				await step(
-					`at ${String(width)} px on a touch screen, the largest Reconnect result reads whole, and Details takes a 44 px tall tap and opens by touch and by keyboard`,
+					`at ${String(width)} px on a touch screen, the largest Reconnect result reads whole`,
 					async () => {
 						await page.goto('about:blank');
 						await page.setViewportSize({ width, height: 740 });
@@ -204,13 +193,12 @@ export const plaid = {
 						const stopFakingPlaidLink = await fakePlaidLinkOnceTheCachedPageLoaded(page);
 						const renew = creditUnion.getByRole('button', { name: 'Renew consent', exact: true });
 						await renew.click();
-						await bank.answer('bankConnections:reconnect', {
+						await bank.answer('bank/functions:reconnect', {
 							linkToken: 'link-synthetic-not-real'
 						});
-						await bank.answer('bankConnections:syncAfterReconnect', largestReconnect);
-						const summary = 'Reconnected. 1000 Transactions added. 199 wait for setup below.';
-						const matched = '1 matched a Transaction you entered.';
-						await expect(creditUnion.getByRole('status')).toHaveText(`${summary} ${matched}`);
+						await bank.answer('bank/functions:syncAfterReconnect', largestReconnect);
+						const summary = 'Reconnected: 1,000 added, 1 matched, 199 to set up';
+						await expect(creditUnion.getByRole('status')).toHaveText(summary);
 						const shown = creditUnion.getByRole('paragraph').getByText(summary, { exact: true });
 						await expect(shown).toBeVisible();
 						await expectUnclipped(shown);
@@ -222,23 +210,7 @@ export const plaid = {
 							creditUnion.getByRole('button', { name: 'Sync now' })
 						);
 
-						const details = creditUnion.getByRole('button', { name: 'Details' });
-						const detail = creditUnion.getByText(matched, { exact: true });
-						await expect(details).toHaveAttribute('aria-expanded', 'false');
-						await expect(detail).toBeHidden();
-						await expectTapTargetHeight(details, 44);
-						await tap(details);
-						await expect(details).toHaveAttribute('aria-expanded', 'true');
-						await expect(detail).toBeVisible();
-						await detail.scrollIntoViewIfNeeded();
-						await expectClearOf(detail, tabBar);
 						await expectNothingPastTheRightEdge(page);
-
-						await details.focus();
-						await page.keyboard.press('Enter');
-						await expect(detail).toBeHidden();
-						await page.keyboard.press('Space');
-						await expect(detail).toBeVisible();
 						await stopFakingPlaidLink();
 						await stopTouching();
 					}
@@ -251,11 +223,11 @@ export const plaid = {
 			'a Sync now that finishes after a newer Stop syncing or Bring back leaves their report and focus, and its late failure still shows (the answers stand in for Plaid)',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const bank = await answerInsteadOfServer(page, 'bankConnections:syncNow');
+			const bank = await answerInsteadOfServer(page, 'bank/functions:syncNow');
 			const communityBank = card(page, 'Sample Community Bank');
 			const label = 'Sample Statement Savings ending 6604';
-			const stopped = `Stopped syncing ${label}. Its Transactions stay in Savings.`;
-			const broughtBack = 'Brought back. Set it up to choose where its new transactions go.';
+			const stopped = `Stopped syncing ${label}`;
+			const broughtBack = 'Brought back';
 			const status = communityBank.getByRole('status');
 			const syncNow = communityBank.getByRole('button', { name: /^(Sync now|Syncing…)$/ });
 			const actions = communityBank.getByRole('button', { name: 'Sample Community Bank actions' });
@@ -266,7 +238,7 @@ export const plaid = {
 			await step('Sync now, then Stop syncing while it runs', async () => {
 				await openBank(page);
 				await syncNow.click();
-				await bank.called('bankConnections:syncNow');
+				await bank.called('bank/functions:syncNow');
 				await actions.click();
 				await page.getByRole('menuitem', { name: `Stop syncing ${label}` }).click();
 				await expect(status).toHaveText(stopped);
@@ -276,7 +248,7 @@ export const plaid = {
 			await step(
 				'the older Sync now succeeds late and leaves the Stop syncing report',
 				async () => {
-					await bank.answer('bankConnections:syncNow', {
+					await bank.answer('bank/functions:syncNow', {
 						kind: 'synced',
 						added: 3,
 						matched: 0,
@@ -292,7 +264,7 @@ export const plaid = {
 
 			await step('Sync now again, then Bring back while it runs', async () => {
 				await syncNow.click();
-				await bank.called('bankConnections:syncNow');
+				await bank.called('bank/functions:syncNow');
 				await bringBack(communityBank, label);
 				await expect(status).toHaveText(broughtBack);
 				await expect(setUp).toBeFocused();
@@ -301,16 +273,17 @@ export const plaid = {
 			await step(
 				'the older Sync now fails late: the Bring back report and focus stay, and the failure shows',
 				async () => {
-					await bank.refuse('bankConnections:syncNow', {
+					await bank.refuse('bank/functions:syncNow', {
 						code: 'BANK_SYNC_UNAVAILABLE',
-						message: notSetUp
+						reason: 'plaid_unconfigured',
+						message: 'Server prose that stays on the wire.'
 					});
 					await expect(syncNow).toHaveText('Sync now');
 					await expect(status).toHaveText(broughtBack);
 					await expect(shown(broughtBack)).toBeVisible();
 					await expect(setUp).toBeFocused();
 					await expect(
-						communityBank.getByRole('listitem').filter({ hasText: `Sync now failed: ${notSetUp}` })
+						communityBank.getByRole('listitem').filter({ hasText: `Sync now → ${notSetUp}` })
 					).toBeVisible();
 				}
 			);
@@ -322,13 +295,13 @@ export const plaid = {
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
 			const savings = card(page, 'Sample Savings Bank');
-			const needsReconnect = 'Needs you to reconnect before it can sync again.';
+			const needsReconnect = 'Status: Reconnect required';
 
-			await step('the Budget says the Bank needs you and links there', async () => {
+			await step('the Budget counts what the Bank has to review and links there', async () => {
 				await page.goto('/');
 				await page
-					.getByRole('region', { name: 'Needs you' })
-					.getByRole('link', { name: /^Bank: \d+ things? needs? you$/ })
+					.getByRole('region', { name: 'To review' })
+					.getByRole('link', { name: /^Bank: \d+ to review$/ })
 					.click();
 				await expect(
 					page.getByRole('heading', { level: 1, name: 'Bank', exact: true })
@@ -338,7 +311,7 @@ export const plaid = {
 			await step('only Sample Savings Bank asks for a reconnect', async () => {
 				await expect(savings).toContainText(needsReconnect);
 				await expect(savings.getByRole('list', { name: /^Where .+ goes$/ })).toHaveCount(0);
-				await expect(savings).not.toContainText('choose where they go');
+				await expect(savings).not.toContainText('Waiting:');
 				await expect(card(page, 'Sample Credit Union')).not.toContainText(needsReconnect);
 			});
 
@@ -349,9 +322,7 @@ export const plaid = {
 					await expect(syncNow).toHaveAttribute('aria-disabled', 'true');
 					await expect(syncNow).toHaveAccessibleDescription(new RegExp(`^${needsReconnect}`));
 					await syncNow.click({ force: true });
-					await expect(savings.getByRole('status')).toHaveText(
-						'Reconnect first. The bank paused syncing until you do.'
-					);
+					await expect(savings.getByRole('status')).toHaveText(needsReconnect);
 				}
 			);
 
@@ -408,7 +379,7 @@ export const plaid = {
 			);
 
 			await step('the card says when consent ends', async () => {
-				await expect(creditUnion).toContainText(/Consent at the bank ends .+?\./);
+				await expect(creditUnion).toContainText(/Consent ends: \w+/);
 				await expect(creditUnion).not.toContainText('Reconnect to');
 			});
 
@@ -416,7 +387,7 @@ export const plaid = {
 				await creditUnion.getByRole('button', { name: 'Renew consent', exact: true }).click();
 				await expect(creditUnion.getByRole('status')).toHaveText(notSetUp);
 				await reloadOnceSaved(page);
-				await expect(creditUnion).toContainText(/Consent at the bank ends .+\./);
+				await expect(creditUnion).toContainText(/Consent ends: \w+/);
 			});
 		}
 	},
@@ -425,7 +396,7 @@ export const plaid = {
 			'a held renew blocks every other Reconnect but not Sync now, and reports on its own connection',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const reconnect = await holdResponseTo(page, 'bankConnections:reconnect');
+			const reconnect = await holdResponseTo(page, 'bank/functions:reconnect');
 			const creditUnion = card(page, 'Sample Credit Union');
 			const savings = card(page, 'Sample Savings Bank');
 			const communityBank = card(page, 'Sample Community Bank');
@@ -457,7 +428,7 @@ export const plaid = {
 			'Reconnect in the healthy bank menu reports a Plaid error but stays quiet on cancellation',
 		fixture: 'bank-sync',
 		run: async (page, { step }) => {
-			const bank = await answerInsteadOfServer(page, 'bankConnections:reconnect');
+			const bank = await answerInsteadOfServer(page, 'bank/functions:reconnect');
 			const communityBank = card(page, 'Sample Community Bank');
 			const actions = communityBank.getByRole('button', { name: 'Sample Community Bank actions' });
 			const sync = communityBank.getByRole('button', { name: 'Sync now' });
@@ -467,7 +438,7 @@ export const plaid = {
 				await expect(sync).toBeDisabled();
 				await expect(actions).toHaveAttribute('aria-expanded', 'false');
 				await expect(actions).toBeFocused();
-				await bank.answer('bankConnections:reconnect', { linkToken: `link-synthetic-${exit}` });
+				await bank.answer('bank/functions:reconnect', { linkToken: `link-synthetic-${exit}` });
 				await expect(sync).toBeEnabled();
 				await expect(actions).toBeFocused();
 			};
@@ -476,14 +447,14 @@ export const plaid = {
 			await step('a failed verification offers a retry', async () => {
 				await expect(communityBank.getByRole('button', { name: 'Reconnect' })).toHaveCount(0);
 				await reconnect('error');
-				const failure = "Plaid couldn't finish bank verification. Try again.";
+				const failure = 'Plaid verification failed';
 				await expect(communityBank.getByRole('status')).toHaveText(failure);
 				await expect(communityBank.getByRole('paragraph').getByText(failure)).toBeVisible();
 			});
 			await step('cancelling the retry restores the last sync with no error', async () => {
 				await reconnect('cancel');
 				await expect(communityBank.getByRole('status')).toHaveText('');
-				await expect(communityBank).toContainText('Last successful sync 3 hours ago.');
+				await expect(communityBank).toContainText('Synced 3 hours ago');
 			});
 			await stopFakingPlaidLink();
 		}
@@ -497,20 +468,21 @@ export const plaid = {
 			const sandbox = card(page, 'Sample Bank (Sandbox)');
 			const actionsOf = (name: string) =>
 				card(page, name).getByRole('button', { name: `${name} actions` });
-			const confirmOf = (name: string) =>
-				page.getByRole('alertdialog', { name: `Remove ${name}?` });
+			const confirmOf = (name: string) => page.getByRole('alertdialog', { name: `Remove ${name}` });
 			const removeConnection = async (name: string) => {
 				await actionsOf(name).click();
 				await page.getByRole('menuitem', { name: 'Remove connection…' }).click();
-				await confirmOf(name).getByRole('button', { name: 'Remove connection' }).click();
+				await confirmOf(name).getByRole('button', { name: 'Remove permanently' }).click();
 			};
 
-			await step('Keep it closes the confirm and leaves the card', async () => {
+			await step('Cancel closes the confirm and leaves the card', async () => {
 				await openBank(page);
 				await actionsOf('Sample Community Bank').click();
 				await page.getByRole('menuitem', { name: 'Remove connection…' }).click();
-				await expect(confirmOf('Sample Community Bank')).toContainText('Imported ones stay');
-				await confirmOf('Sample Community Bank').getByRole('button', { name: 'Keep it' }).click();
+				await expect(confirmOf('Sample Community Bank')).toContainText(
+					'Imported Transactions Kept'
+				);
+				await confirmOf('Sample Community Bank').getByRole('button', { name: 'Cancel' }).click();
 				await expect(confirmOf('Sample Community Bank')).toBeHidden();
 				await expect(actionsOf('Sample Community Bank')).toBeFocused();
 				await expect(communityBank).toBeVisible();
@@ -520,21 +492,19 @@ export const plaid = {
 				'without bank sync set up, a connection with a bank login stays and says why',
 				async () => {
 					await removeConnection('Sample Community Bank');
-					await expect(communityBank.getByRole('status')).toHaveText(
-						"Bank sync isn't set up on this server, so Budge can't sign out of this bank yet. Set it up, then remove the connection."
-					);
+					await expect(communityBank.getByRole('status')).toHaveText('Plaid: Unconfigured');
 					await expect(communityBank).toBeVisible();
 					await expect(communityBank.getByRole('link', { name: 'Savings' })).toBeVisible();
 				}
 			);
 
 			await step('a connection with no bank login is removed and reported', async () => {
-				const staleAnchor = await sandbox.getByRole('heading').getAttribute('id');
+				const staleAnchor = await sandbox.getAttribute('id');
 				if (staleAnchor === null) throw new Error('The connection has no anchor.');
 				await removeConnection('Sample Bank (Sandbox)');
 				await expect(sandbox).toHaveCount(0);
 				await expect(page.getByRole('status').filter({ hasText: /^Sample Bank/ })).toHaveText(
-					'Sample Bank (Sandbox): Removed. Its Transactions stay in your Accounts.'
+					'Sample Bank (Sandbox): Removed'
 				);
 				await expect(page.locator('article:focus')).toHaveCount(1);
 				await page.goto(`/bank#${staleAnchor}`);
@@ -561,7 +531,7 @@ export const plaid = {
 					.getByRole('menuitem', { name: 'Stop syncing Sample Statement Savings ending 6604' })
 					.click();
 				await expect(page.getByRole('status').filter({ hasText: /^Stopped/ })).toHaveText(
-					'Stopped syncing Sample Statement Savings ending 6604. Its Transactions stay in Savings. Bring it back from the Bank page.'
+					'Stopped syncing Sample Statement Savings ending 6604'
 				);
 				await expect(page.getByTestId('account-sync')).toHaveCount(0);
 			});
@@ -576,9 +546,7 @@ export const plaid = {
 
 			await step('Bring back offers it for setup and focuses Set up', async () => {
 				await bringBack(communityBank, 'Sample Statement Savings ending 6604');
-				await expect(communityBank.getByRole('status')).toHaveText(
-					'Brought back. Set it up to choose where its new transactions go.'
-				);
+				await expect(communityBank.getByRole('status')).toHaveText('Brought back');
 				await expect(
 					communityBank.getByRole('region', { name: 'Ignored bank Accounts' })
 				).toHaveCount(0);
@@ -587,7 +555,7 @@ export const plaid = {
 				).toBeFocused();
 				await expect(
 					communityBank.getByRole('region', { name: 'New bank Accounts' })
-				).toContainText('0 transactions waiting');
+				).toContainText('Waiting: 0');
 			});
 		}
 	}

@@ -166,7 +166,7 @@ export async function answerInsteadOfServer(page: Page, ...udfPaths: string[]) {
 		async answer(udfPath: string, result: unknown) {
 			await respond(udfPath, { success: true, result });
 		},
-		async refuse(udfPath: string, error: { code: string; message: string }) {
+		async refuse(udfPath: string, error: { code: string; reason?: string; message: string }) {
 			await respond(udfPath, { success: false, result: error.message, errorData: error });
 		}
 	};

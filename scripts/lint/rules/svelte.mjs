@@ -4,6 +4,8 @@ import { reactivity, styleDirectives, unusedIgnores } from './reactivity.mjs';
 import { parse } from 'svelte/compiler';
 import { parseSync } from 'oxc-parser';
 import { BUDGET_MUTATION_OWNER, DIRECTIVE, GENERATED_UI_PATHS, GUARDED_RULES } from '../policy.ts';
+import { templateDepth } from './depth.mjs';
+import { reachesSvelteEffect, NO_SVELTE_EFFECT } from './no-svelte-effect.js';
 import { lintStyle } from './shadcn.mjs';
 import { template } from './template.mjs';
 import { attr, attrTexts } from './variants.mjs';
@@ -153,6 +155,7 @@ function expressionRules(nodes, start, file, scopes, report) {
 	};
 	let inTemplate = false;
 	const entries = [
+		['no-try-catch', []],
 		['result-errors', []],
 		['no-effect-defects', []],
 		['budget-mutation-owner', [BUDGET_MUTATION_OWNER]]
@@ -203,6 +206,7 @@ function syntax(nodes, source, file, report, templateStart) {
 			.map((n) => n.expression.name)
 	);
 	for (const node of nodes) {
+		if (reachesSvelteEffect(node)) report('local/no-svelte-effect', node.start, NO_SVELTE_EFFECT);
 		switch (node.type) {
 			case 'EachBlock':
 				checkEach(node, warn);
@@ -291,6 +295,7 @@ function lintComponent(source, file, report, locate, comment) {
 		report
 	);
 	syntax(nodes, source, file, report, templateStart);
+	templateDepth(nodes.slice(templateStart), report);
 	template(nodes, source, file, report);
 	if (!file.startsWith('src/lib/components/ui/') || GENERATED_UI_PATHS.includes('!' + file))
 		lintStyle(root, source, file, locate, report);

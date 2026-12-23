@@ -2,13 +2,13 @@ import { defineConfig } from 'oxlint';
 import { BUDGET_MUTATION_OWNER } from './scripts/lint/policy.ts';
 import typed from './scripts/lint/typed-rules.json' with { type: 'json' };
 const sharedOwners = [
-	'convex/migrations.ts',
-	'convex/seed.ts',
+	'convex/maintenance/migrations.ts',
+	'convex/maintenance/seed.ts',
 	'convex/**/*.test.ts',
 	'convex/test.helper.ts'
 ];
-const transactionOwners = ['convex/lib/transactions.ts', 'convex/lib/monthlyTotals.ts'];
-const assignmentOwners = ['convex/lib/budget.ts'];
+const transactionOwners = ['convex/transactions/ledger.ts', 'convex/transactions/totals.ts'];
+const assignmentOwners = ['convex/budget/model.ts'];
 const transactionTables = ['transactions', 'transactionSplits', 'imports', 'monthlyTotals'];
 const assignmentTables = ['assignments'];
 export default defineConfig({
@@ -212,7 +212,21 @@ export default defineConfig({
 			'no-nested-ternary': 'error',
 			'max-nested-callbacks': ['error', 3]
 		},
-		'local/no-comments': 'error'
+		'local/no-comments': 'error',
+		'local/no-try-catch': 'error',
+		'local/no-svelte-effect': 'error',
+		'no-restricted-imports': [
+			'error',
+			{
+				paths: [
+					{
+						name: 'svelte/legacy',
+						importNames: ['run'],
+						message: 'It is $effect.pre under another name.'
+					}
+				]
+			}
+		]
 	},
 	overrides: [
 		{ files: ['**/*.svelte'], rules: { 'no-inner-declarations': 'error' } },
@@ -270,7 +284,6 @@ export default defineConfig({
 				}
 			}
 		},
-		{ files: ['**/*.test.{ts,js}'], rules: { 'max-nested-callbacks': 'off' } },
 		{
 			files: ['convex/**', 'src/**'],
 			rules: {
@@ -280,7 +293,7 @@ export default defineConfig({
 					{
 						allow: [
 							{
-								file: 'convex/lib/plaidClient.ts',
+								file: 'convex/bank/plaidClient.ts',
 								className: 'PlaidClient',
 								method: 'layerTest',
 								reason: 'Unexpected fake calls violate the test contract.'
@@ -300,7 +313,31 @@ export default defineConfig({
 				'local/no-top-of-hour-crons': 'warn',
 				'local/no-schema-import-cycle': 'error',
 				'local/no-duplicate-indexes': 'error',
-				'local/no-process-env': 'error'
+				'local/no-process-env': 'error',
+				'local/no-convex-reexports': 'error'
+			}
+		},
+		{
+			files: ['convex/shared/**', 'convex/schema.ts', 'src/lib/shared/domain/errorCodes.ts'],
+			rules: {
+				'no-restricted-imports': [
+					'error',
+					{
+						patterns: [
+							{
+								group: ['effect', 'effect/*', '@effect/*'],
+								message:
+									'Most Convex functions load convex/shared, so Effect here slows each call. Import it in the feature that runs it, as convex/bank/service.ts does.'
+							},
+							{
+								group: ['**/domain/errors', '**/agent/parsers', '**/bank/plaidWebhook'],
+								allowTypeImports: true,
+								message:
+									'This module loads Effect, which slows each call to most Convex functions. Take constants from src/lib/shared/domain/errorCodes.ts and validators from convex/shared/validators.ts.'
+							}
+						]
+					}
+				]
 			}
 		},
 		{
@@ -329,7 +366,7 @@ export default defineConfig({
 			rules: {
 				'local/keep-in-url': 'error',
 				'local/dialog-attempt': 'error',
-				'local/shell-queries': ['error', { owner: 'src/lib/shellQueries.svelte.ts' }]
+				'local/shell-queries': ['error', { owner: 'src/lib/features/shell/shellQueries.svelte.ts' }]
 			}
 		},
 		{
@@ -341,7 +378,14 @@ export default defineConfig({
 				'local/budget-mutation-owner': ['error', BUDGET_MUTATION_OWNER]
 			}
 		},
-		{ files: ['src/lib/domain/**'], rules: { 'local/domain': 'error' } },
+		{
+			files: ['src/lib/features/*/domain/**', 'src/lib/shared/domain/**'],
+			rules: { 'local/domain': 'error' }
+		},
+		{
+			files: ['src/**', 'convex/**', 'scripts/**', 'e2e/**', '*.ts'],
+			rules: { 'local/feature-boundaries': 'error' }
+		},
 		{ files: ['e2e/**/*.ts'], rules: { 'local/e2e-imports': 'error' } }
 	]
 });

@@ -2,6 +2,9 @@ import path from 'node:path';
 
 const API_IMPORT = /(?:^|\/)_generated\/api(?:\.[cm]?[jt]s)?$/;
 
+const BUDGET_PATH = ['budget', 'functions'];
+const MODULE_DEPTH = BUDGET_PATH.length;
+
 const keyName = (node, computed) => {
 	if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
 	return !computed && node.type === 'Identifier' ? node.name : undefined;
@@ -33,7 +36,7 @@ export default {
 		],
 		messages: {
 			useOwner:
-				'Use BudgetMonth in {{owner}} instead of calling api.budget.{{mutation}} directly, so optimistic projections, pending-edit queues, and undo history stay consistent.'
+				'Use BudgetMonth in {{owner}} instead of calling api.budget.functions.{{mutation}} directly, so optimistic projections, pending-edit queues, and undo history stay consistent.'
 		}
 	},
 	create(context) {
@@ -41,48 +44,33 @@ export default {
 		if (path.resolve(context.filename) === path.resolve(context.cwd, owner)) return {};
 		const allowed = new Set(allowQueries);
 		const sourceCode = context.sourceCode;
-		const apiAliases = new Set();
+		const depthOfAlias = new Map();
 		const apiModuleAliases = new Set();
-		const budgetAliases = new Set();
 
 		const variableOf = (node) =>
 			node.type === 'Identifier' ? findVariable(sourceCode.getScope(node), node.name) : undefined;
-
-		const remember = (set, identifier) => {
-			const variable = variableOf(identifier);
-			if (variable) set.add(variable);
-		};
 
 		const isApiModule = (node) => {
 			const variable = variableOf(node);
 			return variable !== undefined && apiModuleAliases.has(variable);
 		};
 
-		const isApiRoot = (node) => {
+		const depthOf = (node) => {
 			if (node.type === 'Identifier') {
 				const variable = variableOf(node);
-				if (variable !== undefined) return apiAliases.has(variable);
-				return node.name === 'api';
+				if (variable !== undefined) return depthOfAlias.get(variable);
+				return node.name === 'api' ? 0 : undefined;
 			}
-			return (
-				node.type === 'MemberExpression' && isApiModule(node.object) && propertyName(node) === 'api'
-			);
+			if (node.type !== 'MemberExpression') return undefined;
+			if (isApiModule(node.object)) return propertyName(node) === 'api' ? 0 : undefined;
+			const depth = depthOf(node.object);
+			const onPath = depth < MODULE_DEPTH && propertyName(node) === BUDGET_PATH[depth];
+			return onPath ? depth + 1 : undefined;
 		};
 
-		const isBudgetApi = (node) => {
-			const variable = variableOf(node);
-			if (variable !== undefined && budgetAliases.has(variable)) return true;
-			return (
-				node.type === 'MemberExpression' &&
-				isApiRoot(node.object) &&
-				propertyName(node) === 'budget'
-			);
-		};
-
-		const kindOfSource = (source) => {
-			if (isBudgetApi(source)) return 'budget';
-			if (isApiRoot(source)) return 'api';
-			return undefined;
+		const isForbidden = (depth, key) => {
+			if (key === undefined) return depth > 0;
+			return depth === MODULE_DEPTH && !allowed.has(key);
 		};
 
 		const reportForbidden = (node, mutation) => {
@@ -93,22 +81,23 @@ export default {
 			});
 		};
 
-		const checkPattern = (pattern, kind) => {
+		const checkPattern = (pattern, depth) => {
 			if (pattern.type === 'AssignmentPattern') {
-				checkPattern(pattern.left, kind);
+				checkPattern(pattern.left, depth);
 				return;
 			}
 			if (pattern.type === 'Identifier') {
-				remember(kind === 'api' ? apiAliases : budgetAliases, pattern);
+				const variable = variableOf(pattern);
+				if (variable) depthOfAlias.set(variable, depth);
 				return;
 			}
 			if (pattern.type !== 'ObjectPattern') return;
 			for (const property of pattern.properties) {
 				if (property.type !== 'Property') continue;
 				const key = keyName(property.key, property.computed);
-				if (kind === 'api' && key === 'budget') checkPattern(property.value, 'budget');
-				if (kind === 'budget' && (key === undefined || !allowed.has(key))) {
-					reportForbidden(property, key);
+				if (isForbidden(depth, key)) reportForbidden(property, key);
+				else if (depth < MODULE_DEPTH && key === BUDGET_PATH[depth]) {
+					checkPattern(property.value, depth + 1);
 				}
 			}
 		};
@@ -119,32 +108,32 @@ export default {
 				if (typeof node.source.value !== 'string' || !API_IMPORT.test(node.source.value)) return;
 				for (const specifier of node.specifiers) {
 					if (specifier.type === 'ImportNamespaceSpecifier') {
-						remember(apiModuleAliases, specifier.local);
+						apiModuleAliases.add(variableOf(specifier.local));
 					} else if (
 						specifier.type === 'ImportSpecifier' &&
 						specifier.importKind !== 'type' &&
 						specifier.imported.type === 'Identifier' &&
 						specifier.imported.name === 'api'
 					) {
-						remember(apiAliases, specifier.local);
+						depthOfAlias.set(variableOf(specifier.local), 0);
 					}
 				}
 			},
 			VariableDeclarator(node) {
 				if (!node.init) return;
-				const kind = kindOfSource(node.init);
-				if (kind) checkPattern(node.id, kind);
+				const depth = depthOf(node.init);
+				if (depth !== undefined) checkPattern(node.id, depth);
 			},
 			AssignmentExpression(node) {
 				if (node.operator !== '=') return;
-				const kind = kindOfSource(node.right);
-				if (kind) checkPattern(node.left, kind);
+				const depth = depthOf(node.right);
+				if (depth !== undefined) checkPattern(node.left, depth);
 			},
 			MemberExpression(node) {
-				if (!isBudgetApi(node.object)) return;
+				const depth = depthOf(node.object);
+				if (depth === undefined) return;
 				const mutation = propertyName(node);
-				if (mutation !== undefined && allowed.has(mutation)) return;
-				reportForbidden(node, mutation);
+				if (isForbidden(depth, mutation)) reportForbidden(node, mutation);
 			}
 		};
 	}

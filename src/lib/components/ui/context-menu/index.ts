@@ -1,9 +1,7 @@
 import CheckboxItem from './context-menu-checkbox-item.svelte';
 import Content from './context-menu-content.svelte';
-import GroupHeading from './context-menu-group-heading.svelte';
 import Group from './context-menu-group.svelte';
 import Item from './context-menu-item.svelte';
-import Label from './context-menu-label.svelte';
 import Portal from './context-menu-portal.svelte';
 import RadioGroup from './context-menu-radio-group.svelte';
 import RadioItem from './context-menu-radio-item.svelte';
@@ -20,8 +18,6 @@ export {
 	Sub,
 	Portal,
 	Item,
-	GroupHeading,
-	Label,
 	Group,
 	Trigger,
 	Content,
@@ -36,7 +32,6 @@ export {
 	Sub as ContextMenuSub,
 	Portal as ContextMenuPortal,
 	Item as ContextMenuItem,
-	GroupHeading as ContextMenuGroupHeading,
 	Group as ContextMenuGroup,
 	Content as ContextMenuContent,
 	Trigger as ContextMenuTrigger,
@@ -46,6 +41,5 @@ export {
 	RadioGroup as ContextMenuRadioGroup,
 	SubContent as ContextMenuSubContent,
 	SubTrigger as ContextMenuSubTrigger,
-	CheckboxItem as ContextMenuCheckboxItem,
-	Label as ContextMenuLabel
+	CheckboxItem as ContextMenuCheckboxItem
 };

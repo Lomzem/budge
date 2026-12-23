@@ -136,19 +136,19 @@ export const cases: [string, string, string, number][] = [
 	],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'import * as E from "effect/Effect";{ class PlaidClient { static layerTest() { return E.die("unexpected"); } } }',
 		0
 	],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'import { die as fatal } from "effect/Effect";{ class PlaidClient { static layerTest() { return fatal("unexpected"); } } }',
 		0
 	],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'import * as Fx from "effect";{ class PlaidClient { static layerTest() { return Fx.Effect.die("unexpected"); } } }',
 		0
 	],
@@ -179,7 +179,7 @@ export const cases: [string, string, string, number][] = [
 	['no-effect-defects', 'src/case42.ts', 'Effect.fail("retryable");', 0],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'{ class PlaidClient { static layerTest() { return Effect.die("unexpected"); } } }',
 		0
 	],
@@ -256,7 +256,7 @@ export const cases: [string, string, string, number][] = [
 	],
 	[
 		'no-effect-defects',
-		'convex/lib/plaidClient.ts',
+		'convex/bank/plaidClient.ts',
 		'{ class PlaidClient { static layerLive() { return Effect.die("unexpected"); } } }',
 		1
 	],
@@ -539,76 +539,76 @@ export const cases: [string, string, string, number][] = [
 	[
 		'shell-queries',
 		'src/case162.svelte',
-		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst accounts = useQuery(api.accounts.list, {});</script>',
+		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst accounts = useQuery(api.accounts.functions.list, {});</script>',
 		0
 	],
 	[
 		'shell-queries',
 		'src/case163.svelte',
-		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst one = useQuery(api.categories.get, { id });</script>',
+		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst one = useQuery(api.categories.functions.get, { id });</script>',
 		0
 	],
 	[
 		'shell-queries',
 		'src/case164.svelte',
-		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.unapprovedCount, () => (ready ? { accountId } : 'skip'));</script>",
+		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.functions.unapprovedCount, () => (ready ? { accountId } : 'skip'));</script>",
 		0
 	],
 	[
 		'shell-queries',
 		'src/case165.svelte',
-		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.unapprovedCount, () => { if (ready) { return { accountId }; } return 'skip'; });</script>",
+		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.functions.unapprovedCount, () => { if (ready) { return { accountId }; } return 'skip'; });</script>",
 		0
 	],
 	[
 		'shell-queries',
 		'src/case166.svelte',
-		'<script lang="ts">function useQuery() {}\nconst settings = useQuery(api.settings.get, {});</script>',
+		'<script lang="ts">function useQuery() {}\nconst settings = useQuery(api.cutover.functions.get, {});</script>',
 		0
 	],
 	[
 		'shell-queries',
-		'src/lib/shellQueries.svelte.ts',
-		'this.settings = useQuery(api.settings.get, args);',
+		'src/lib/features/shell/shellQueries.svelte.ts',
+		'this.settings = useQuery(api.cutover.functions.get, args);',
 		0
 	],
 	[
 		'shell-queries',
 		'src/case168.svelte',
-		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst settings = useQuery(api.settings.get, {});</script>',
+		'<script lang="ts">import { useQuery } from \'convex-svelte\';\nconst settings = useQuery(api.cutover.functions.get, {});</script>',
 		1
 	],
 	[
 		'shell-queries',
 		'src/case169.svelte',
-		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst list = useQuery(api.categories.list, () => (open ? {} : 'skip'));</script>",
+		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst list = useQuery(api.categories.functions.list, () => (open ? {} : 'skip'));</script>",
 		1
 	],
 	[
 		'shell-queries',
 		'src/case170.ts',
-		"import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.unapprovedCount, {});",
+		"import { useQuery } from 'convex-svelte';\nconst count = useQuery(api.transactions.functions.unapprovedCount, {});",
 		1
 	],
 	[
 		'shell-queries',
 		'src/case171.svelte',
-		'<script lang="ts">import { useQuery as subscribe } from \'convex-svelte\';\nconst list = subscribe(api.payees.list, () => { return {}; });</script>',
+		'<script lang="ts">import { useQuery as subscribe } from \'convex-svelte\';\nconst list = subscribe(api.payees.functions.list, () => { return {}; });</script>',
 		1
 	],
 	[
 		'shell-queries',
 		'src/case172.svelte',
-		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst list = useQuery(api.categories.list, () => { if (open) { return {}; } return 'skip'; });</script>",
+		"<script lang=\"ts\">import { useQuery } from 'convex-svelte';\nconst list = useQuery(api.categories.functions.list, () => { if (open) { return {}; } return 'skip'; });</script>",
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case173.svelte',
-		'<h2>Export</h2><div><button>Download CSV</button></div>',
+		'<h1>Export</h1><div><button>Download CSV</button></div>',
 		0
 	],
-	['no-ui-prose', 'src/case174.svelte', '<h2>Export</h2><ul><li>CSV</li></ul>', 0],
+	['no-ui-prose', 'src/case174.svelte', '<h1>Export</h1><ul><li>CSV</li></ul>', 0],
 	[
 		'no-ui-prose',
 		'src/case175.svelte',
@@ -618,13 +618,13 @@ export const cases: [string, string, string, number][] = [
 	[
 		'no-ui-prose',
 		'src/case176.svelte',
-		'<h2>Export</h2><div></div><p class="text-muted-foreground">Download CSV or JSON.</p>',
+		'<h1>Export</h1><div></div><p class="text-muted-foreground">Download CSV or JSON.</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case177.svelte',
-		'<div><h2>Export</h2></div><p class="text-muted-foreground">Download CSV or JSON.</p>',
+		'<div><h1>Export</h1></div><p class="text-muted-foreground">Download CSV or JSON.</p>',
 		1
 	],
 	[
@@ -642,20 +642,20 @@ export const cases: [string, string, string, number][] = [
 	[
 		'no-ui-prose',
 		'src/case180.svelte',
-		'<h2>Warning</h2><p class="text-destructive">Its Transactions move, permanently.</p>',
-		0
+		'<h1>Warning</h1><p class="text-destructive">Its Transactions move, permanently.</p>',
+		1
 	],
 	[
 		'no-ui-prose',
 		'src/case181.svelte',
-		'<h4>Remove</h4><p class="text-muted-foreground">Imported ones stay.</p>',
+		'<h1>Remove</h1><p class="text-muted-foreground">Imported ones stay.</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case182.svelte',
 		"<AlertDialog.Title>Delete Groceries?</AlertDialog.Title><AlertDialog.Description>This can't be undone.</AlertDialog.Description>",
-		0
+		2
 	],
 	[
 		'no-ui-prose',
@@ -666,43 +666,57 @@ export const cases: [string, string, string, number][] = [
 	[
 		'no-ui-prose',
 		'src/case184.svelte',
-		'<h2>Your data</h2>\n<p class="text-sm text-muted-foreground">Download CSV or JSON.</p>',
-		1
+		'<h1>Your data</h1>\n<p class="text-sm text-muted-foreground">Download CSV or JSON.</p>',
+		2
 	],
 	[
 		'no-ui-prose',
 		'src/case185.svelte',
-		'<h3>Start date</h3>\n<!-- help -->\n<p class="text-muted-foreground">Budge tracks money from <time>{date}</time>.</p>',
+		'<h1>Start date</h1>\n<!-- help -->\n<p class="text-muted-foreground">Budge tracks money from <time>{date}</time>.</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case186.svelte',
-		'<h2>Bills</h2><p class="text-muted-foreground">{#if bills}{:else}Nothing needs you right now.{/if}</p>',
+		'<h1>Bills</h1><p class="text-muted-foreground">{#if bills}{:else}Nothing needs you right now.{/if}</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case187.svelte',
-		"<h2>Export</h2><p class=\"text-muted-foreground\">{busy ? 'Saving' : 'Download CSV or JSON.'}</p>",
+		"<h1>Export</h1><p class=\"text-muted-foreground\">{busy ? 'Saving' : 'Download CSV or JSON.'}</p>",
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case188.svelte',
-		'<h2>Balance</h2><p class="text-muted-foreground">Your balance expires on day 1.</p>',
+		'<h1>Balance</h1><p class="text-muted-foreground">Your balance expires on day 1.</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case189.svelte',
-		'<h2>Bills</h2><p class="text-muted-foreground">{\'Budge pays bills for you.\'}</p>',
+		'<h1>Bills</h1><p class="text-muted-foreground">{\'Budge pays bills for you.\'}</p>',
 		1
 	],
 	[
 		'no-ui-prose',
 		'src/case190.svelte',
-		'<h2>Bills</h2><p class:text-muted-foreground={quiet}>Budge pays bills for you.</p>',
+		'<h1>Bills</h1><p class:text-muted-foreground={quiet}>Budge pays bills for you.</p>',
 		1
+	],
+	['no-ui-prose', 'src/case191.svelte.ts', "export const error = 'Enter a name.';", 1],
+	[
+		'no-ui-prose',
+		'src/case192.svelte.ts',
+		'export const kept = (payee: string) => `Kept your ${payee}`;',
+		1
+	],
+	['no-ui-prose', 'src/case193.svelte.ts', "export const error = 'Name: Required';", 0],
+	[
+		'no-ui-prose',
+		'src/case194.ts',
+		"export const date = (row: { 'Trans. Date': string }) => row['Trans. Date'];",
+		0
 	]
 ];

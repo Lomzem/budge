@@ -1,11 +1,15 @@
 import { defineSchema, defineTable } from 'convex/server';
 import { v } from 'convex/values';
 
-import { accountKind } from './lib/accountKind';
-import { proposalOutcome, transferOutcome } from './lib/agentProposal';
-import { assignedMoney } from './lib/assignOperations';
-import { webhookKeyValidator } from './lib/plaidWebhook';
-import { targetValidator } from './lib/targets';
+import {
+	accountKind,
+	assignedMoney,
+	bankLastError,
+	proposalOutcome,
+	transferOutcome,
+	webhookKeyValidator
+} from './shared/validators';
+import { targetValidator } from './budget/model';
 
 const clearedState = v.union(v.literal('uncleared'), v.literal('cleared'), v.literal('reconciled'));
 
@@ -154,7 +158,7 @@ export default defineSchema({
 		status: v.union(v.literal('ok'), v.literal('needsAttention')),
 		lastSyncedAt: v.optional(v.number()),
 
-		lastError: v.optional(v.object({ at: v.number(), message: v.string() })),
+		lastError: v.optional(bankLastError),
 
 		syncLeaseUntil: v.optional(v.number()),
 		syncRequestedDuringLease: v.optional(v.boolean()),

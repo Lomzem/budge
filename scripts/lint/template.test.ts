@@ -166,27 +166,27 @@ test.each([
 	[
 		'no-ui-prose',
 		'<AlertDialog.Description>Choose a file.</AlertDialog.Description>',
-		'<AlertDialog.Description>{amount}</AlertDialog.Description>'
+		'<AlertDialog.Content><dl><dt>Amount</dt><dd>{amount}</dd></dl></AlertDialog.Content>'
 	],
 	[
 		'no-ui-prose',
 		'<AlertDialog.Content><AlertDialog.Description>Choose a file.</AlertDialog.Description><AlertDialog.Cancel/><AlertDialog.Content><AlertDialog.Action/></AlertDialog.Content></AlertDialog.Content>',
-		'<script>import * as Confirm from "$lib/components/ui/alert-dialog";</script><Confirm.Content><Confirm.Description>Deletes all Transactions.</Confirm.Description><Confirm.Cancel/><Confirm.Action/></Confirm.Content>'
+		'<script>import * as Confirm from "$lib/components/ui/alert-dialog";</script><Confirm.Content><Confirm.Title>Delete Transaction</Confirm.Title><Confirm.Cancel/><Confirm.Action>Delete permanently</Confirm.Action></Confirm.Content>'
 	],
 	[
 		'no-ui-prose',
 		'<Dialog.Content><Dialog.Title>Delete Account</Dialog.Title><Dialog.Description>Choose an account.</Dialog.Description><Menu.Item variant="destructive"/></Dialog.Content>',
-		'<Dialog.Header><Dialog.Title>Move date?</Dialog.Title><Dialog.Description>Removes earlier assignments.</Dialog.Description></Dialog.Header><Dialog.Footer><Button>Cancel</Button><Button onclick={move}>Move</Button></Dialog.Footer>'
+		'<Dialog.Header><Dialog.Title>Move date</Dialog.Title></Dialog.Header><dl><dt>Removed assignments</dt><dd>{total}</dd></dl><Dialog.Footer><Button>Cancel</Button><Button onclick={move}>Move</Button></Dialog.Footer>'
 	],
 	[
 		'no-ui-prose',
 		'<p class="text-muted-foreground">Choose an account. Start here.</p>',
-		'<p>Deleting this account removes its transactions. This cannot be undone.</p>'
+		'<p>Transactions: {count} → 0</p>'
 	],
 	[
 		'no-ui-prose',
-		'<h2>Export</h2><p>Choose the file type below</p>',
-		'<h2>Export</h2><button>Download CSV</button>'
+		'<h1>Export</h1><p>Choose the file type below</p>',
+		'<h1>Export</h1><button>Download CSV</button>'
 	],
 	[
 		'no-ui-prose',
@@ -195,8 +195,8 @@ test.each([
 	],
 	[
 		'no-ui-prose',
-		'<h3>Spending</h3>{#if open}<small>Where your money goes</small>{/if}',
-		'<h3>Spending</h3><small>Last saved totals</small>'
+		'<h1>Spending</h1>{#if open}<small>Where your money goes</small>{/if}',
+		'<h1>Spending</h1><small>Last saved totals</small>'
 	],
 	[
 		'no-ui-prose',
@@ -206,68 +206,44 @@ test.each([
 	[
 		'no-ui-prose',
 		'<p>{ready ? "Select an account to continue" : "Loading…"}</p>',
-		'<p role="alert">Select an account to continue.</p>'
+		'<p role="alert">Account: Required</p>'
 	],
 	[
 		'no-ui-prose',
 		'<div>Use the filters to narrow the results.</div>',
 		'<Button><span>Use the filters to narrow the results</span></Button>'
 	],
-	[
-		'no-ui-prose',
-		'<small>Pick a date.</small>',
-		'<small>Pick a date between {start} and {end}.</small>'
-	],
+	['no-ui-prose', '<small>Pick a date.</small>', '<small>Date: {start}–{end}</small>'],
 	[
 		'no-ui-prose',
 		'<p>Choose between your accounts to get started.</p>',
-		'<p>Select between 1 and 3 transactions.</p>'
+		'<p>Transactions: 1–3</p>'
 	],
 	[
 		'no-ui-prose',
 		'<p>Choose between accounts and categories to continue.</p>',
-		'<p>Enter an amount between $1 and $10.</p>'
+		'<p>Amount: $1.00–$10.00</p>'
 	],
 	[
 		'no-ui-prose',
 		'<p>Choose between {firstAccount} and {secondAccount}.</p>',
-		'<p>Enter between {formatCents(min)} and {formatCents(max)}.</p>'
+		'<p>Amount: {formatCents(min)}–{formatCents(max)}</p>'
 	],
-	[
-		'no-ui-prose',
-		'<p>Review your budget before the due date.</p>',
-		'<p>Enter a date before the due date.</p>'
-	],
-	[
-		'no-ui-prose',
-		'<p>Add a memo before the import date.</p>',
-		'<p>Pick a date after the import date.</p>'
-	],
+	['no-ui-prose', '<p>Review your budget before the due date.</p>', '<p>Date: up to {dueDate}</p>'],
+	['no-ui-prose', '<p>Add a memo before the import date.</p>', '<p>Date: from {importDate}</p>'],
 	[
 		'no-ui-prose',
 		'<p>Choose between {firstAccount} and {secondAccount} to continue.</p>',
-		'<p>Enter an amount between {min} and {max}.</p>'
+		'<p>Amount: {min}–{max}</p>'
 	],
-	[
-		'no-ui-prose',
-		'<p>Enter the amount to continue.</p>',
-		'<p>Enter an amount between ${min} and ${max}.</p>'
-	],
+	['no-ui-prose', '<p>Enter the amount to continue.</p>', '<p>Invalid amount: above $0.00</p>'],
 	[
 		'no-ui-prose',
 		'<label>Date</label><p>Enter a date to continue.</p>',
-		'<label>Date</label><p>Enter a date after the cutover date.</p>'
+		'<label>Date</label><p>Date: from {cutoverDate}</p>'
 	],
-	[
-		'no-ui-prose',
-		'<p>Pick a date before you start.</p>',
-		'<p>Pick a date before the statement date.</p>'
-	],
-	[
-		'no-ui-prose',
-		'<p>Review categories before changing the date.</p>',
-		'<p>Enter a date after your last payment date.</p>'
-	],
+	['no-ui-prose', '<p>Pick a date before you start.</p>', '<p>Invalid date</p>'],
+	['no-ui-prose', '<p>Review categories before changing the date.</p>', '<p>Date: Required</p>'],
 	['no-ui-prose', '<p>Save after picking a date.</p>', '<button>Save</button>'],
 	[
 		'no-ui-prose',
@@ -277,23 +253,23 @@ test.each([
 	[
 		'no-ui-prose',
 		'<p>Choose an account</p>',
-		'<h2>Accounts</h2><p class="text-muted-foreground">Your current balance is {amount}</p>'
+		'<h1>Accounts</h1><p class="text-muted-foreground">Current balance: {amount}</p>'
 	],
 	[
 		'no-ui-prose',
-		'<h2>Activity</h2><p>A breakdown of recent transactions</p>',
-		'<h2>Activity</h2><span>Start date</span>'
+		'<h1>Activity</h1><p>A breakdown of recent transactions</p>',
+		'<h1>Activity</h1><span>Start date</span>'
 	],
 	[
 		'no-ui-prose',
-		'<h2>Accounts</h2><p>Everything you need to manage accounts</p>',
-		'<h2>Delete</h2><p>Deletes the account and all its transactions</p>'
+		'<h1>Accounts</h1><p>Everything you need to manage accounts</p>',
+		'<h1>Delete</h1><p>Transactions: {count}</p>'
 	],
-	['no-ui-prose', '<p>Enter an amount.</p>', '<p>Enter an amount greater than zero.</p>'],
+	['no-ui-prose', '<p>Enter an amount.</p>', '<p>Format: 120.00, 100+20, +5</p>'],
 	[
 		'no-ui-prose',
 		'<label>Amount</label><p>Enter an amount.</p>',
-		'<label>Amount</label><p>Enter an amount greater than zero.</p>'
+		'<label>Amount</label><p>Invalid amount</p>'
 	],
 	[
 		'no-ui-prose',
@@ -303,38 +279,38 @@ test.each([
 	[
 		'no-ui-prose',
 		'<aside>Choose an account before you start.</aside>',
-		'<aside role="alert">Choose an account before saving.</aside>'
+		'<aside role="alert">Save failed</aside>'
 	],
 	[
 		'no-ui-prose',
-		'<h2>Budget</h2><p>Your positive balances at a glance</p>',
-		'<label>Amount</label><p>Enter a positive amount.</p>'
+		'<h1>Budget</h1><p>Your positive balances at a glance</p>',
+		'<label>Amount</label><p>Minimum: $0.01</p>'
 	],
 	[
 		'no-ui-prose',
-		'<Card.Description>Monthly totals</Card.Description>',
+		'<h1>Totals</h1><p>Shows monthly totals for all Categories</p>',
 		'<p class="text-muted-foreground">Net balance {total}</p>'
 	],
 	[
 		'no-ui-prose',
-		'<script>import {Description as Help} from "$lib/components/ui/dialog";</script><Help>Choose an option</Help>',
-		'<Dialog.Description>{waiting}</Dialog.Description>'
+		'<script>import {Title} from "$lib/components/ui/dialog";</script><Title>Options</Title><p>Choose one of these</p>',
+		'<p>{waiting}</p>'
 	],
 	[
 		'no-ui-prose',
 		'<Label>Payee</Label><small>Type a name.</small>',
-		'<p role="alert">Save failed. Try again.</p>'
+		'<p role="alert">Save failed</p>'
 	],
 	[
 		'no-ui-prose',
 		'<p>{#if ready}Enter amounts to see what’s left.{:else}{amount}{/if}</p>',
-		'<p class="text-muted-foreground">Categorize at most {limit} at once.</p>'
+		'<p class="text-muted-foreground">Limit: {limit} Categories</p>'
 	],
 	['no-ui-prose', '<p role="status">No Accounts yet.</p>', '<p role="status">0 matches</p>'],
 	[
 		'no-ui-prose',
 		'<p>It has no Categories.</p>',
-		'<Dialog.Content><Dialog.Title>Delete {name}</Dialog.Title><Dialog.Description>Moves all Transactions.</Dialog.Description><Button variant="destructive">Delete</Button></Dialog.Content>'
+		'<Dialog.Content><Dialog.Title>Delete {name}</Dialog.Title><p>Categories: 0</p><Button variant="destructive">Delete permanently</Button></Dialog.Content>'
 	],
 	[
 		'no-ui-prose',
@@ -373,6 +349,92 @@ test.each([
 	expect(rules(invalid)).toContain('local/' + id);
 	expect(rules(valid)).not.toContain('local/' + id);
 });
+const dialog = (parts: string) =>
+	`<script>import * as Dialog from "$lib/components/ui/dialog";import * as AlertDialog from "$lib/components/ui/alert-dialog";</script>${parts}`;
+
+test.each([
+	['a warning', '<p class="text-warning">Removed bank Transactions stay here.</p>'],
+	['a destructive note', '<p class="text-destructive">Its history moves, permanently.</p>'],
+	['an alert', '<p role="alert">Enter an amount greater than zero.</p>'],
+	['a status', '<p role="status">Reconciled. The balances matched.</p>'],
+	['a disclosure', '<details><summary>More</summary>The bank removed it.</details>'],
+	[
+		'a confirmation',
+		dialog(
+			'<AlertDialog.Content><AlertDialog.Title>Delete Transaction</AlertDialog.Title><p>This permanently deletes it.</p><AlertDialog.Cancel>Cancel</AlertDialog.Cancel><AlertDialog.Action>Delete</AlertDialog.Action></AlertDialog.Content>'
+		)
+	],
+	[
+		'a question as a title',
+		dialog('<Dialog.Header><Dialog.Title>Move date?</Dialog.Title></Dialog.Header>')
+	],
+	['a button that talks', '<button>Keep your version</button>'],
+	['a placeholder', '<input placeholder="Looking up the Category. Wait" />'],
+	['a title attribute', '<span title="Ask your bank">{name}</span>'],
+	['an expression', "<p>{failed ? 'Save failed. Try again' : total}</p>"],
+	['a contraction', '<p>Accounts won’t sync</p>'],
+	['the app as narrator', '<p>Budge checks banks daily</p>'],
+	['an example', '<label>Amount such as 12.50</label>'],
+	['a hint prop', '<OptInChoice label="Remember" hint={detail} />'],
+	['a description prop', '<Panel description="Bank Accounts" />']
+])('prose fails lint in %s', (_, source) => {
+	expect(rules(source)).toContain('local/no-ui-prose');
+});
+
+test.each([
+	'<h1>Budge</h1>',
+	'<span>Ready to Assign</span>',
+	'<button>Add Category Group</button>',
+	'<button aria-label="Close. Your changes stay">{icon}</button>',
+	'<input aria-label="Amount" placeholder="0.00" />',
+	'<p>Format: 120.00, 100+20, +5</p>',
+	'<p>{from} → {to} {amount}</p>',
+	'<dl><dt>Bank status</dt><dd>Removed</dd></dl>',
+	'<p role="alert">Invalid amount</p>',
+	'<p role="status">Loading…</p>'
+])('labels, values and actions pass lint: %s', (source) => {
+	expect(rules(source).filter((rule) => rule.startsWith('local/'))).toEqual([]);
+});
+
+test.each([
+	...[2, 3, 4, 5, 6].map((level) => `<h${String(level)}>Export</h${String(level)}>`),
+	...[2, 3, 4, 5, 6].flatMap((level) => [
+		`<svelte:element this="h${String(level)}">Export</svelte:element>`,
+		`<svelte:element this={'h${String(level)}'}>Export</svelte:element>`
+	]),
+	"<svelte:element this={nested ? 'h3' : 'h1'}>Export</svelte:element>",
+	"<script>const tag = 'h2';</script><svelte:element this={tag}>Export</svelte:element>",
+	'<svelte:element this="div" role="heading">Export</svelte:element>',
+	'<div role="heading" aria-level="2">Export</div>',
+	dialog('<Dialog.Description>{amount}</Dialog.Description>'),
+	dialog('<AlertDialog.Description>{amount}</AlertDialog.Description>'),
+	'<Card.Description>{amount}</Card.Description>',
+	'<Select.GroupHeading>Bills</Select.GroupHeading>',
+	'<Select.Label>Bills</Select.Label>',
+	'<Command.Group heading="Bills"><Command.Item /></Command.Group>',
+	'<DropdownMenu.Label>Actions</DropdownMenu.Label>',
+	'<ContextMenu.GroupHeading>Actions</ContextMenu.GroupHeading>',
+	'<script>import {Description as Help} from "$lib/components/ui/dialog";</script><Help>{amount}</Help>',
+	'<script>import * as Menu from "$lib/components/ui/dropdown-menu";</script><Menu.Label>Actions</Menu.Label>',
+	'<script>import {SelectGroupHeading as Name} from "$lib/components/ui/select";</script><Name>Bills</Name>',
+	'<script>import Note from "$lib/components/ui/dialog/dialog-description.svelte";</script><Note>{amount}</Note>'
+])('a second heading fails lint: %s', (source) => {
+	expect(rules(source)).toContain('local/no-subheadings');
+});
+
+test.each([
+	'<h1>Settings</h1>',
+	'<svelte:element this="h1">Settings</svelte:element>',
+	"<svelte:element this={href ? 'a' : 'button'}>Settings</svelte:element>",
+	'<fieldset><legend>Theme</legend><button>Dark</button></fieldset>',
+	'<section aria-label="Hidden"><button aria-expanded={open}>Hidden</button></section>',
+	dialog('<Dialog.Title>Rename Payee</Dialog.Title>'),
+	'<Label for="date">Date</Label>',
+	'<Command.Group label="Bills"><Command.Item /></Command.Group>'
+])('one title with labelled regions passes lint: %s', (source) => {
+	expect(rules(source)).not.toContain('local/no-subheadings');
+});
+
 test.each([
 	[
 		'no-restyle',
@@ -531,11 +593,6 @@ test.each([
 		'prefer-svelte-reactivity',
 		'<script>const m=new Map();m.set(0,1)</script>',
 		'<script>const m=new SvelteMap();m.set(0,1)</script>'
-	],
-	[
-		'prefer-writable-derived',
-		'<script>let x=$state(0);$effect(()=>{x=y})</script>',
-		'<script>let x=$derived(y)</script>'
 	],
 	[
 		'no-unused-props',

@@ -1,7 +1,13 @@
 import { expect } from '@playwright/test';
 
-import { addDays, localToday, ordinal } from '../../src/lib/domain/dates';
-import { formatCents } from '../../src/lib/domain/money';
+import {
+	addDays,
+	formatMonth,
+	localToday,
+	monthOf,
+	ordinal
+} from '../../src/lib/shared/domain/date';
+import { formatCents } from '../../src/lib/shared/domain/money';
 import {
 	cents,
 	centsIn,
@@ -24,7 +30,7 @@ export const targets = {
 			const name = 'Emergency Fund';
 			const assigned = async () =>
 				cents(await page.getByRole('textbox', { name: `Assigned for ${name}` }).inputValue());
-			const region = page.getByRole('region', { name });
+			const region = page.getByRole('complementary', { name });
 			const dialog = page.getByRole('dialog');
 			const targetAmount = dialog.getByLabel('Amount', { exact: true });
 			const categoryRow = page.getByRole('row').filter({
@@ -200,7 +206,7 @@ export const targets = {
 				const yesterday = addDays(localToday(), -1);
 				const vacation = page.getByRole('button', { name: 'Vacation', exact: true });
 				await vacation.click();
-				const detail = page.getByRole('region', { name: 'Vacation', exact: true });
+				const detail = page.getByRole('complementary', { name: 'Vacation', exact: true });
 				await detail.getByRole('button', { name: 'Add Target' }).click();
 				await dialog.getByLabel('By date', { exact: true }).check();
 				await targetAmount.fill('500.00');
@@ -227,6 +233,7 @@ export const targets = {
 				await page.getByRole('button', { name: 'Savings Goals actions' }).click();
 				await page.getByRole('menuitem', { name: 'Fund targets…' }).click();
 				await expect(dialog.getByRole('definition')).toHaveText([
+					formatMonth(monthOf(localToday())),
 					'$50.00',
 					'$25.00',
 					'$75.00',

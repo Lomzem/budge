@@ -2,16 +2,13 @@ import { CLEAR_LIMIT } from './clear-limit';
 import { requireLocalAnonymousDeployment } from './deployment';
 import { sleep } from './processes';
 
-export async function setupWrite<T>(write: () => Promise<T>): Promise<T> {
-	for (let retry = 0; ; retry++) {
-		try {
-			return await write();
-		} catch (error) {
-			if (retry >= 3 || !(error instanceof Error) || !/\bTooManyWrites\b/.test(error.message))
-				throw error;
-			await sleep(1000 * (retry + 1));
-		}
-	}
+export function setupWrite<T>(write: () => Promise<T>, retry = 0): Promise<T> {
+	return write().catch(async (error: unknown) => {
+		if (retry >= 3 || !(error instanceof Error) || !/\bTooManyWrites\b/.test(error.message))
+			throw error;
+		await sleep(1000 * (retry + 1));
+		return setupWrite(write, retry + 1);
+	});
 }
 
 function parseResetReceipt(value: unknown): { deleted: number; seeded: boolean } {

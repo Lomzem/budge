@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
 	existsSync,
 	mkdirSync,
@@ -11,7 +11,9 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import type { Writable } from 'node:stream';
 
+import { withCleanup } from './cleanup';
 import type { Credentials } from './credentials';
 import {
 	checkLocalAnonymousDeployment,
@@ -23,7 +25,7 @@ import {
 import { inheritedEnvWithoutDeploymentSettings } from './env-file';
 import { spawnLogged } from './logged';
 import { exitCode, freePort, reachable, waitFor } from './processes';
-import { redactInto } from './redaction';
+import { redact, redactInto } from './redaction';
 
 export interface BackendPorts {
 	cloud: number;
@@ -46,7 +48,15 @@ export interface TestRuntime {
 	track: (child: ChildProcess) => void;
 }
 
-export function runLocalCommand(
+function captureInputFailure(input: Writable) {
+	let failure: Error | undefined;
+	input.on('error', (error: NodeJS.ErrnoException) => {
+		if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_DESTROYED') failure ??= error;
+	});
+	return () => failure;
+}
+
+export async function runLocalCommand(
 	dir: string,
 	command: string[],
 	env: NodeJS.ProcessEnv,
@@ -64,15 +74,19 @@ export function runLocalCommand(
 	test?.track(child);
 	redactInto(child.stdout, process.stdout);
 	redactInto(child.stderr, process.stderr);
+	const inputFailure = captureInputFailure(child.stdin);
 	child.stdin.end(stdin);
-	return exitCode(child);
+	const code = await exitCode(child);
+	const failure = inputFailure();
+	if (failure === undefined) return code;
+	process.stderr.write(`Command input failed: ${redact(failure.message)}\n`);
+	return code || 1;
 }
 
-export async function runConvex(
+export function runConvex(
 	deployment: LocalDeployment,
 	dir: string,
 	args: string[],
-	stdin?: string,
 	test?: TestRuntime
 ) {
 	const binding = mkdtempSync(join(test ? join(dir, '.local-app') : tmpdir(), 'budge-convex-'));
@@ -82,17 +96,18 @@ export async function runConvex(
 		`CONVEX_SELF_HOSTED_URL=${deployment.url}\nCONVEX_SELF_HOSTED_ADMIN_KEY=${deployment.adminKey}\n`,
 		{ mode: 0o600 }
 	);
-	try {
-		return await runLocalCommand(
-			dir,
-			[...noAutomaticEnvFile(), convexCli, ...args, '--env-file', envFile],
-			inheritedEnvWithoutDeploymentSettings(),
-			test,
-			stdin
-		);
-	} finally {
-		rmSync(binding, { recursive: true, force: true });
-	}
+	return withCleanup(
+		() =>
+			runLocalCommand(
+				dir,
+				[...noAutomaticEnvFile(), convexCli, ...args, '--env-file', envFile],
+				inheritedEnvWithoutDeploymentSettings(),
+				test
+			),
+		() => {
+			rmSync(binding, { recursive: true, force: true });
+		}
+	);
 }
 
 function noAutomaticEnvFile() {
@@ -100,18 +115,8 @@ function noAutomaticEnvFile() {
 }
 
 function backendStillRunning(dir: string) {
-	try {
-		execFileSync(
-			'pgrep',
-			['-f', '--', join(dirname(localConfigPath(dir)), 'convex_local_backend')],
-			{
-				stdio: 'ignore'
-			}
-		);
-		return true;
-	} catch {
-		return false;
-	}
+	const pattern = join(dirname(localConfigPath(dir)), 'convex_local_backend');
+	return spawnSync('pgrep', ['-f', '--', pattern], { stdio: 'ignore' }).status === 0;
 }
 
 function moveLocalConfig(dir: string, ports: BackendPorts) {
@@ -185,12 +190,8 @@ function repushAfterEnvVarsChange(dir: string) {
 }
 
 function startupFailure(logPath: string) {
-	let log: string;
-	try {
-		log = readFileSync(logPath, 'utf8');
-	} catch {
-		return '';
-	}
+	if (!existsSync(logPath)) return '';
+	const log = readFileSync(logPath, 'utf8');
 	if (/Requested port \d+ is not available|EADDRINUSE|Address already in use/i.test(log))
 		return ', port unavailable';
 	if (log.includes('Failed to run backend binary')) return ', backend binary failed';
@@ -229,11 +230,7 @@ export async function waitForAnonymousBackend(
 	if (deployment === undefined) throw new Error('the anonymous backend did not start');
 	stillRunning();
 
-	const code = await setBackendEnvironment(deployment, dir, credentials, test);
-	stillRunning();
-	if (code !== 0) {
-		throw new Error('setting the backend env vars failed');
-	}
+	await setBackendEnvironment(deployment, credentials, test !== undefined).finally(stillRunning);
 	repushAfterEnvVarsChange(dir);
 	await waitFor(
 		'Convex functions',
@@ -247,16 +244,23 @@ export async function waitForAnonymousBackend(
 	return deployment;
 }
 
-export function setBackendEnvironment(
-	deployment: LocalDeployment,
-	dir: string,
+export async function setBackendEnvironment(
+	{ url, adminKey }: Pick<LocalDeployment, 'url' | 'adminKey'>,
 	credentials: Pick<Credentials, 'CLERK_JWT_ISSUER_DOMAIN' | 'E2E_CLERK_USER_ID'>,
-	test?: TestRuntime
+	allowTestReset: boolean
 ) {
-	const variables = [
-		...(test ? [`BUDGE_TEST_ORIGIN=${deployment.url}`] : []),
-		`CLERK_JWT_ISSUER_DOMAIN=${credentials.CLERK_JWT_ISSUER_DOMAIN}`,
-		`BUDGE_OWNER_SUBJECT=${credentials.E2E_CLERK_USER_ID}`
-	].join('\n');
-	return runConvex(deployment, dir, ['env', 'set', '--force'], variables, test);
+	const changes = [
+		...(allowTestReset ? [{ name: 'BUDGE_TEST_ORIGIN', value: url }] : []),
+		{ name: 'CLERK_JWT_ISSUER_DOMAIN', value: credentials.CLERK_JWT_ISSUER_DOMAIN },
+		{ name: 'BUDGE_OWNER_SUBJECT', value: credentials.E2E_CLERK_USER_ID }
+	];
+	const response = await fetch(url + '/api/update_environment_variables', {
+		method: 'POST',
+		redirect: 'error',
+		signal: AbortSignal.timeout(30_000),
+		headers: { Authorization: 'Convex ' + adminKey, 'Content-Type': 'application/json' },
+		body: JSON.stringify({ changes })
+	});
+	if (!response.ok)
+		throw new Error(`Setting the backend environment failed: HTTP ${String(response.status)}.`);
 }

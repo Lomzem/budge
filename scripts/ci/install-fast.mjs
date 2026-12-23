@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { withCleanup } from '../local/cleanup.ts';
 
 if (existsSync('node_modules'))
 	throw new Error(
@@ -35,25 +36,28 @@ const fast = {
 
 install('.', '--offline', '--lockfile-only', '--frozen-lockfile');
 const dir = mkdtempSync('.fast-');
-try {
-	copyFileSync('bun.lock', dir + '/bun.lock');
-	await Bun.write(dir + '/package.json', JSON.stringify(fast));
-	install(dir, '--offline', '--lockfile-only');
+await withCleanup(
+	async () => {
+		copyFileSync('bun.lock', dir + '/bun.lock');
+		await Bun.write(dir + '/package.json', JSON.stringify(fast));
+		install(dir, '--offline', '--lockfile-only');
 
-	const locked = Object.values(root.packages);
-	const subset = Bun.JSONC.parse(await Bun.file(dir + '/bun.lock').text());
-	for (const entry of Object.values(subset.packages)) {
-		const [id, , , integrity] = entry;
-		if (
-			!integrity?.startsWith('sha512-') ||
-			root.patchedDependencies?.[id] ||
-			!locked.some((original) => Bun.deepEquals(original, entry))
-		)
-			throw new Error('Fast cannot install the original locked package ' + id);
+		const locked = Object.values(root.packages);
+		const subset = Bun.JSONC.parse(await Bun.file(dir + '/bun.lock').text());
+		for (const entry of Object.values(subset.packages)) {
+			const [id, , , integrity] = entry;
+			if (
+				!integrity?.startsWith('sha512-') ||
+				root.patchedDependencies?.[id] ||
+				!locked.some((original) => Bun.deepEquals(original, entry))
+			)
+				throw new Error('Fast cannot install the original locked package ' + id);
+		}
+
+		install(dir, '--frozen-lockfile');
+		renameSync(dir + '/node_modules', 'node_modules');
+	},
+	() => {
+		rmSync(dir, { recursive: true, force: true });
 	}
-
-	install(dir, '--frozen-lockfile');
-	renameSync(dir + '/node_modules', 'node_modules');
-} finally {
-	rmSync(dir, { recursive: true, force: true });
-}
+);

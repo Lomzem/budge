@@ -2,7 +2,8 @@ import { createServer, type Server } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { freePort, processGroupAlive, stopProcessGroup } from './processes';
+import { processGroupAlive, stopProcessGroup } from './process-groups';
+import { freePort } from './processes';
 
 test.each(['ESRCH', 'EPERM'])(
 	'stopping a process group accepts only a vanished group on %s',

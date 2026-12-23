@@ -12,9 +12,9 @@ import { resetTestData, setupWrite } from '../local/test-data.ts';
 import { writeReport } from './report.js';
 import { capacityPassed, limits } from './limits.ts';
 import { loadavg, cpus, freemem } from 'node:os';
-import { MAX_FILE_ROWS } from '../../convex/lib/imports.ts';
-import { LATER_CUTOVER_READS } from '../../convex/lib/laterCutover.ts';
-import { BULK_CATEGORIZE_LIMIT } from '../../src/lib/domain/bulkCategorize.ts';
+import { MAX_FILE_ROWS } from '../../convex/imports/model.ts';
+import { LATER_CUTOVER_READS } from '../../convex/cutover/laterCutover.ts';
+import { BULK_CATEGORIZE_LIMIT } from '../../src/lib/features/transactions/domain/limits.ts';
 
 const checkMode = process.argv[2] === '--check';
 const started = performance.now();
@@ -92,13 +92,10 @@ async function seed(count, history, diverse = false) {
 }
 
 async function measured(name, args, scenario, count, run, query = false) {
-	let result;
-	let error;
-	try {
-		result = await call(name, args, query);
-	} catch (cause) {
-		error = String(cause);
-	}
+	const { result, error } = await call(name, args, query).then(
+		(value) => ({ result: value, error: undefined }),
+		(cause) => ({ result: undefined, error: String(cause) })
+	);
 	const entries = await logs();
 	const completion = entries.findLast(
 		(entry) => entry.identifier === `capacity.js:${name}` || entry.identifier === `capacity:${name}`

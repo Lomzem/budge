@@ -20,7 +20,7 @@ export const FIXTURES = [
 		name: 'bank-sync',
 		summary:
 			'budget-with-accounts plus two Bank Connections built through the sync mutations, no Plaid: Sample Credit Union with three held bank Accounts, a changed and a removed Bank Row and consent ending in 5 days; Sample Savings Bank needing a reconnect.',
-		convexFunctionsToRun: ['seed:run', 'seedBankSync:run']
+		convexFunctionsToRun: ['seed:run', 'maintenance/seedBankSync:run']
 	}
 ] as const satisfies readonly Fixture[];
 

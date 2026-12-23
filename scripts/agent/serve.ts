@@ -4,17 +4,20 @@ import { z } from 'zod';
 
 import {
 	MAX_APPROVAL_TRANSACTIONS,
-	MAX_ASSIGN_OPERATIONS,
 	MAX_ASSIGN_REQUEST_ID_LENGTH,
 	MAX_CATEGORY_OPERATIONS,
 	MAX_TARGETS,
-	MIN_BATCH_ITEMS
-} from '../../convex/lib/agentLimits';
-import { isWholeCents, MAX_DOLLARS } from '../../convex/lib/agentBody';
-import { NEW_NAME_LIMIT, PROPOSAL_CHANGE_LIMIT, PROPOSAL_ID } from '../../convex/lib/agentProposal';
-import { TRANSACTIONS_LIMIT } from '../../convex/lib/agentQuery';
-import { MAX_REPEAT_MONTHS } from '../../src/lib/domain/budget';
-import { MATCH_WINDOW_DAYS } from '../../src/lib/domain/matcher';
+	MIN_BATCH_ITEMS,
+	isWholeCents,
+	MAX_DOLLARS,
+	NEW_NAME_LIMIT,
+	PROPOSAL_CHANGE_LIMIT,
+	PROPOSAL_ID,
+	TRANSACTIONS_LIMIT
+} from '../../convex/agent/parsers';
+import { MAX_ASSIGN_OPERATIONS } from '../../convex/budget/model';
+import { MAX_REPEAT_MONTHS } from '../../src/lib/features/budget/domain/budget';
+import { MATCH_WINDOW_DAYS } from '../../src/lib/features/imports/domain/matcher';
 
 import { agentCommand, readAgentConfig } from './config';
 

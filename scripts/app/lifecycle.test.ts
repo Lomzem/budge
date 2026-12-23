@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Result } from 'effect';
 import { afterEach, expect, test } from 'vitest';
 
 import { app, fakeCheckout, hermeticEnv, removeFakeCheckouts, runApp } from '../test-support';
@@ -46,12 +47,7 @@ async function until(condition: () => boolean) {
 }
 
 function alive(pid: number) {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
+	return Result.isSuccess(Result.try(() => process.kill(pid, 0)));
 }
 
 test('simultaneous startups leave one instance and one already-up message', async () => {

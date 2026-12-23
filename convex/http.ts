@@ -12,8 +12,8 @@ import {
 	setTargetsRoute,
 	transactionsRoute,
 	undoProposalRoute
-} from './agent';
-import { webhook } from './bankConnections';
+} from './agent/http';
+import { webhook } from './bank/http';
 
 const http = httpRouter();
 

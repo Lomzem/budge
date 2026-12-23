@@ -2,8 +2,8 @@ import { v } from 'convex/values';
 import type { TableNames } from '../../convex/_generated/dataModel';
 import { internalMutation, type MutationCtx } from '../../convex/_generated/server';
 import schema from '../../convex/schema';
-import { runSeed } from '../../convex/seed';
-import { runSeedBankSync } from '../../convex/seedBankSync';
+import { runSeed } from '../../convex/maintenance/seed';
+import { runSeedBankSync } from '../../convex/maintenance/seedBankSync';
 import { CLEAR_LIMIT } from './clear-limit';
 
 function requireTestOrigin(origin: string) {
@@ -39,7 +39,7 @@ export const clear = internalMutation({
 
 const INLINE_SEEDS = new Map<string, (ctx: MutationCtx) => Promise<void>>([
 	['seed:run', runSeed],
-	['seedBankSync:run', runSeedBankSync]
+	['maintenance/seedBankSync:run', runSeedBankSync]
 ]);
 
 export const reset = internalMutation({

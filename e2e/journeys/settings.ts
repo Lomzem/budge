@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 import {
 	addDays,
@@ -7,7 +7,7 @@ import {
 	formatMonth,
 	localToday,
 	monthOf
-} from '../../src/lib/domain/dates';
+} from '../../src/lib/shared/domain/date';
 import {
 	centsIn,
 	chooseBankFile,
@@ -31,7 +31,7 @@ function inventedCapitalOneCheckingCsv(rows: { date: string; description: string
 }
 
 function cutoverRegion(page: Page) {
-	return page.getByRole('region', { name: 'Cutover date', exact: true });
+	return page.getByRole('group', { name: 'Cutover date', exact: true });
 }
 
 async function expectCutover(page: Page, date: string) {
@@ -39,7 +39,14 @@ async function expectCutover(page: Page, date: string) {
 }
 
 function previewDialog(page: Page, date: string) {
-	return page.getByRole('dialog', { name: `Start on ${formatDate(date)}?` });
+	return page.getByRole('dialog', { name: `Start on ${formatDate(date)}` });
+}
+
+function cellsOf(preview: Locator, account: string) {
+	return preview
+		.getByRole('region', { name: 'Starting Balances' })
+		.getByRole('row', { name: new RegExp(`^${account} `) })
+		.getByRole('cell');
 }
 
 async function saveCutover(page: Page, date: string) {
@@ -85,7 +92,7 @@ export const settings = {
 				await page.getByRole('main').getByRole('button', { name: 'Add Account' }).click();
 				const addAccount = page.getByRole('dialog', { name: 'Add Account' });
 				await addAccount.getByLabel('Name').fill('Start Checking');
-				await addAccount.getByLabel('Cash, such as checking or savings').check();
+				await addAccount.getByRole('radio', { name: 'Cash', exact: true }).check();
 				await addAccount
 					.getByLabel(`Starting balance on ${formatDate(start)}`, { exact: true })
 					.fill('100');
@@ -111,7 +118,7 @@ export const settings = {
 						{ date: start, description: 'SAMPLE E2E ON START' }
 					])
 				);
-				await expect(importing.getByRole('status')).toHaveText(/^1 new Transaction, 0 Matches/);
+				await expect(importing.getByRole('status')).toHaveText(/^1 new, 0 matched, 0 skipped/);
 				await expect(importing.getByText('SAMPLE E2E BEFORE START')).toHaveCount(0);
 				await importing.getByText('1 file row excluded', { exact: true }).click();
 				await expect(importing.getByText('1 before cutover', { exact: true })).toBeVisible();
@@ -119,7 +126,7 @@ export const settings = {
 				await expect(importing).toBeHidden();
 				await expect(
 					page
-						.getByRole('navigation', { name: 'Sections and Accounts' })
+						.getByRole('navigation', { name: 'Sections', exact: true })
 						.getByRole('link', { name: 'Transactions 1 Unapproved' })
 				).toBeVisible();
 			});
@@ -186,25 +193,25 @@ export const settings = {
 					await expect(region.getByLabel('Cutover date')).toBeVisible();
 					await expect(region.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
 					await page
-						.getByRole('navigation', { name: 'Sections and Accounts' })
+						.getByRole('navigation', { name: 'Accounts', exact: true })
 						.getByRole('button', { name: 'Add Account' })
 						.click();
 					const dialog = page.getByRole('dialog', { name: 'Add Account' });
 					await expect(
-						dialog.getByRole('heading', { level: 3, name: 'Cutover date', exact: true })
+						dialog.getByRole('group', { name: 'Cutover date', exact: true })
 					).toBeVisible();
 					await expect(
-						dialog.getByRole('region', { name: 'Cutover date' }).getByLabel('Cutover date')
+						dialog.getByRole('group', { name: 'Cutover date' }).getByLabel('Cutover date')
 					).toHaveValue(dayOfMonth(monthOf(localToday()), 1));
 					await expect(
-						dialog.getByRole('region', { name: 'Cutover date' }).getByLabel('Cutover date')
+						dialog.getByRole('group', { name: 'Cutover date' }).getByLabel('Cutover date')
 					).toBeFocused();
 					await expect(dialog.getByLabel('Name')).toHaveCount(0);
 					await page.keyboard.press('Escape');
 					await expect(dialog).toBeHidden();
 					await expect(
 						page
-							.getByRole('navigation', { name: 'Sections and Accounts' })
+							.getByRole('navigation', { name: 'Accounts', exact: true })
 							.getByRole('button', { name: 'Add Account' })
 					).toBeFocused();
 				}
@@ -220,7 +227,7 @@ export const settings = {
 					.click();
 				await add.click();
 				const field = dialog
-					.getByRole('region', { name: 'Cutover date' })
+					.getByRole('group', { name: 'Cutover date' })
 					.getByLabel('Cutover date');
 				await expect(field).toBeFocused();
 				await field.fill(cutover);
@@ -295,8 +302,9 @@ export const settings = {
 					await region.getByRole('button', { name: 'Change' }).click();
 					await saveCutover(page, cutover);
 					const preview = previewDialog(page, cutover);
-					await expect(preview).toContainText('Balances and Transactions stay the same.');
-					await expect(preview).not.toContainText('is after today');
+					await expect(preview).toContainText('Balances Unchanged');
+					await expect(preview).toContainText('Transactions Unchanged');
+					await expect(preview).not.toContainText('Bank imports before');
 					await preview.getByRole('button', { name: 'Move cutover date' }).click();
 					await expect(preview).toBeHidden();
 					await expectCutover(page, cutover);
@@ -307,15 +315,13 @@ export const settings = {
 			);
 
 			await step(
-				'a date after today with nothing dated before it says Budge skips bank transactions before it',
+				'a date after today with nothing dated before it lists the bank imports it skips',
 				async () => {
 					const future = addDays(localToday(), 17);
 					await region.getByRole('button', { name: 'Change' }).click();
 					await saveCutover(page, future);
 					const preview = previewDialog(page, future);
-					await expect(preview).toContainText(
-						`${formatDate(future)} is after today. Budge skips bank transactions before it.`
-					);
+					await expect(preview).toContainText(`Bank imports before ${formatDate(future)} Skipped`);
 					await expect(preview.getByRole('button', { name: 'Cancel' })).toBeFocused();
 					await preview.getByRole('button', { name: 'Cancel' }).click();
 					await expect(preview).toBeHidden();
@@ -342,33 +348,44 @@ export const settings = {
 				expect(saved < firstOfThisMonth).toBe(true);
 				await region.getByRole('button', { name: 'Change' }).click();
 				await saveCutover(page, firstOfThisMonth);
-				await expect(preview).toContainText(`Currently ${formatDate(saved)}.`);
-				await expect(
-					preview.getByRole('heading', {
-						name: `Starting Balances on ${formatDate(firstOfThisMonth)}`
-					})
-				).toBeVisible();
+				await expect(preview).toContainText(
+					`Cutover date ${formatDate(saved)} → ${formatDate(firstOfThisMonth)}`
+				);
+				const startingBalances = preview.getByRole('region', { name: 'Starting Balances' });
+				await expect(startingBalances.getByRole('columnheader')).toHaveText([
+					'Account',
+					'Date',
+					'Starting Balance',
+					'Folded',
+					'Uncleared delta',
+					'Reconciled'
+				]);
 				for (const name of ['Checking', 'Savings', 'Card']) {
-					await expect(preview.getByRole('region', { name, exact: true })).toBeVisible();
+					await expect(cellsOf(preview, name).nth(1)).toHaveText(formatDate(firstOfThisMonth));
 				}
 				await expect(preview.getByRole('button', { name: 'Cancel' })).toBeFocused();
-				const checking = preview.getByRole('region', { name: 'Checking', exact: true });
-				await expect(checking).toContainText(
-					new RegExp(`Its Starting Balance of \\$[\\d,.]+ on ${formatDate(saved)}, plus`)
+				await expect(cellsOf(preview, 'Checking').nth(2)).toHaveText(
+					new RegExp(`\\$[\\d,.]+ Now \\$[\\d,.]+, ${formatDate(saved)}$`)
 				);
-				await checking.getByText(/Transactions? that fold in/).click();
-				await expect(checking.getByRole('listitem').first()).toBeVisible();
+				const folded = startingBalances
+					.getByRole('group')
+					.filter({ has: page.getByText(/Checking: \d+ Transactions?$/) });
+				await folded.getByText(/Checking: \d+ Transactions?$/).click();
+				await expect(folded.getByRole('listitem').first()).toBeVisible();
 				const budget = preview.getByRole('region', {
 					name: `${formatMonth(monthOf(firstOfThisMonth))} budget`
 				});
 				await expect(budget.getByRole('row', { name: /^Ready to Assign/ })).toBeVisible();
-				await expect(budget).toContainText('Nothing carries over into');
+				await expect(budget).toContainText('Removed assignments $');
+				await expect(budget).toContainText(
+					`Carryover into ${formatMonth(monthOf(firstOfThisMonth))} None`
+				);
 			});
 
 			await step(
-				'Tab reads the preview top to bottom: Close, the lists that fold in, Cancel, then Move',
+				'Tab reads the preview top to bottom: Close, the folded Transactions, Cancel, then Move',
 				async () => {
-					const lists = preview.getByText(/Transactions? that fold in$/);
+					const lists = preview.getByText(/: \d+ Transactions?$/);
 					const cancel = preview.getByRole('button', { name: 'Cancel' });
 					await cancel.focus();
 					await page.keyboard.press('Tab');
@@ -412,14 +429,12 @@ export const settings = {
 				await expectCutover(page, saved);
 			});
 
-			await step('a date after today says why it has no preview', async () => {
+			await step('a date after today names the latest date it accepts', async () => {
 				const tomorrow = addDays(today, 1);
 				await region.getByRole('button', { name: 'Change' }).click();
 				await saveCutover(page, tomorrow);
 				const unsupported = previewDialog(page, tomorrow);
-				await expect(unsupported).toContainText(
-					'Pick today or an earlier date. Budge can only work out a Starting Balance for a day that has come.'
-				);
+				await expect(unsupported).toContainText(`Date: up to ${formatDate(today)}`);
 				await unsupported.getByRole('button', { name: 'Cancel' }).click();
 				await expect(unsupported).toBeHidden();
 				await page.keyboard.press('Escape');
@@ -467,7 +482,7 @@ export const settings = {
 				const cleared = reconcile.getByTestId('cleared-balance');
 				await expect(cleared).toHaveText(/\$/);
 				const owed = await centsIn(cleared);
-				await reconcile.getByLabel('Amount owed, per the bank').fill(typed(owed));
+				await reconcile.getByLabel('Bank amount owed').fill(typed(owed));
 				await reconcile.getByRole('button', { name: 'Reconcile', exact: true }).click();
 				await expect(reconcile).toBeHidden();
 				await openAccount(page, 'Checking');
@@ -480,26 +495,26 @@ export const settings = {
 				await expect(earlier).not.toBeChecked();
 			});
 
-			await step(
-				'the preview names the cleared-balance change and asks for the unlock',
-				async () => {
-					await page.goto('/settings');
-					saved = (await region.locator('time').getAttribute('datetime')) ?? '';
-					await region.getByRole('button', { name: 'Change' }).click();
-					await saveCutover(page, firstOfThisMonth);
-					await expect(preview).toContainText(
-						/Checking: 1 Transaction \((\S+)\) that hasn't cleared counts in the Starting Balance as if it had, so the cleared balance changes by \1\./
-					);
-					await expect(preview).toContainText(/Card: \d+ Transactions \(\S+\) you reconciled/);
-					const move = preview.getByRole('button', { name: 'Move cutover date' });
-					await expect(move).toBeDisabled();
-					const unlock = preview.getByRole('checkbox', { name: 'Unlock the Reconciled history' });
-					await unlock.focus();
-					await page.keyboard.press('Space');
-					await expect(unlock).toBeChecked();
-					await expect(move).toBeEnabled();
-				}
-			);
+			await step('the preview shows the uncleared delta and asks for the unlock', async () => {
+				await page.goto('/settings');
+				saved = (await region.locator('time').getAttribute('datetime')) ?? '';
+				await region.getByRole('button', { name: 'Change' }).click();
+				await saveCutover(page, firstOfThisMonth);
+				const unclearedDelta = await centsIn(cellsOf(preview, 'Checking').nth(4));
+				expect(unclearedDelta).not.toBe(0);
+				const reconciled = await cellsOf(preview, 'Card').nth(5).textContent();
+				expect(Number(reconciled)).toBeGreaterThan(0);
+				const move = preview.getByRole('button', { name: 'Move cutover date' });
+				await expect(move).toBeDisabled();
+				const unlock = preview.getByRole('checkbox', { name: 'Unlock Reconciled history' });
+				await expect(unlock).toHaveAccessibleDescription(
+					`Reconciled → Cleared: ${reconciled ?? ''}`
+				);
+				await unlock.focus();
+				await page.keyboard.press('Space');
+				await expect(unlock).toBeChecked();
+				await expect(move).toBeEnabled();
+			});
 
 			for (const width of [320, 390]) {
 				await step(
@@ -509,7 +524,7 @@ export const settings = {
 						await page.goto('/settings');
 						await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
 						const pinned = preview.locator('[data-slot="dialog-bar"]');
-						const unlock = preview.getByRole('checkbox', { name: 'Unlock the Reconciled history' });
+						const unlock = preview.getByRole('checkbox', { name: 'Unlock Reconciled history' });
 						const move = preview.getByRole('button', { name: 'Move cutover date' });
 						await region.getByRole('button', { name: 'Change' }).click();
 						await saveCutover(page, firstOfThisMonth);

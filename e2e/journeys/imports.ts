@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 
-import { localToday } from '../../src/lib/domain/dates';
+import { localToday } from '../../src/lib/shared/domain/date';
 import { holdResponseTo } from '../heldResponse';
 import {
 	centsIn,
@@ -24,7 +24,7 @@ function inventedCapitalOneCheckingAndSavingsCsv(description: string, amount: st
 async function chooseFile(page: Page, csv: string) {
 	const dialog = page.getByRole('dialog', { name: 'Import a bank file' });
 	await chooseBankFile(page, 'savings.csv', csv);
-	await expect(dialog.getByRole('status')).toHaveText(/^1 new Transaction, 0 Matches/);
+	await expect(dialog.getByRole('status')).toHaveText(/^1 new, 0 matched, 0 skipped/);
 }
 
 export const imports = {
@@ -58,7 +58,7 @@ export const imports = {
 					'savings.csv',
 					inventedCapitalOneCheckingAndSavingsCsv(bankText, '23.45')
 				);
-				await expect(dialog.getByRole('status')).toHaveText(/^0 new Transactions, 1 Match,/);
+				await expect(dialog.getByRole('status')).toHaveText(/^0 new, 1 matched,/);
 				const preview = dialog.getByRole('region', { name: 'Preview' });
 				const picker = preview.getByRole('combobox', { name: 'Match with' });
 				await expect(picker).toContainText(manual);
@@ -72,7 +72,7 @@ export const imports = {
 				await expectNothingPastTheRightEdge(page);
 				await choose(picker, 'None, add as new');
 				await expect(picker).toHaveText('None, add as new');
-				await expect(dialog.getByRole('status')).toHaveText(/^1 new Transaction, 0 Matches,/);
+				await expect(dialog.getByRole('status')).toHaveText(/^1 new, 0 matched,/);
 				await submit.click();
 				await expect(dialog).toBeHidden();
 			});
@@ -110,7 +110,7 @@ export const imports = {
 		run: async (page, { step }) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
 			const dialog = page.getByRole('dialog', { name: 'Import a bank file' });
-			const twin = dialog.getByRole('combobox', { name: /^Likely already here/ });
+			const twin = dialog.getByRole('combobox', { name: /^Possible duplicate: SAMPLE E2E TWIN, / });
 
 			await step('import one row into Savings', async () => {
 				await page.goto('/');
@@ -129,13 +129,13 @@ export const imports = {
 					inventedCapitalOneCheckingAndSavingsCsv('SAMPLE E2E TWIN RELABELLED', '12.34')
 				);
 				await expect(twin).toBeVisible();
-				await expect(twin).toHaveText('Skip this row');
+				await expect(twin).toHaveText('Skip');
 			});
 
 			await step('adding it as new imports both rows', async () => {
 				await twin.click();
-				await page.getByRole('option', { name: 'Add it as new' }).click();
-				await expect(twin).toHaveText('Add it as new');
+				await page.getByRole('option', { name: 'Add as new', exact: true }).click();
+				await expect(twin).toHaveText('Add as new');
 				await dialog.getByRole('button', { name: /^Import \d+ rows?$/ }).click();
 				await expect(dialog).toBeHidden();
 				await expect(
@@ -154,7 +154,7 @@ export const imports = {
 
 			await step('the sidebar counts Unapproved Transactions; open Savings', async () => {
 				await page.goto('/');
-				const sidebar = page.getByRole('navigation', { name: 'Sections and Accounts' });
+				const sidebar = page.getByRole('navigation', { name: 'Sections', exact: true });
 				await expect(
 					sidebar.getByRole('link', { name: /^Transactions \d+ Unapproved$/ })
 				).toBeVisible();
@@ -167,7 +167,7 @@ export const imports = {
 					await page.getByRole('button', { name: 'Import file' }).click();
 					await expect(dialog.getByLabel('Account')).toHaveText('Savings');
 					await expect(dialog.getByLabel('File')).toBeFocused();
-					await expect(dialog.getByText('Set the cutover date before importing')).toBeHidden();
+					await expect(dialog.getByRole('alert')).toHaveText('');
 					await chooseFile(
 						page,
 						inventedCapitalOneCheckingAndSavingsCsv('SAMPLE E2E BOOKSHOP', '23.45')
@@ -239,7 +239,7 @@ export const imports = {
 		title: 'an import save that finishes after the dialog was closed leaves the next opening alone',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
-			const commit = await holdResponseTo(page, 'imports:commit');
+			const commit = await holdResponseTo(page, 'imports/functions:commit');
 			const dialog = page.getByRole('dialog', { name: 'Import a bank file' });
 
 			await step('save an import into Savings, hold its response, and cancel', async () => {

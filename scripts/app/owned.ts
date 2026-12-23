@@ -3,7 +3,10 @@ import { execFileSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { processGroupAlive, sleep, stopProcessGroup } from '../local/processes';
+import * as Result from 'effect/Result';
+
+import { processGroupAlive, stopProcessGroup } from '../local/process-groups';
+import { sleep } from '../local/processes';
 import { redact } from '../local/redaction';
 import { withLifecycleLock } from './lock';
 import { stateDir } from './state';
@@ -52,11 +55,9 @@ function ps(pid: number, field: string) {
 }
 
 function identify(pid: number): OwnedProcess | undefined {
-	try {
-		return { pid, started: ps(pid, 'lstart'), command: ps(pid, 'args') };
-	} catch {
-		return undefined;
-	}
+	return Result.getOrUndefined(
+		Result.try(() => ({ pid, started: ps(pid, 'lstart'), command: ps(pid, 'args') }))
+	);
 }
 
 function pids(lines: string) {
@@ -64,11 +65,8 @@ function pids(lines: string) {
 }
 
 function pgrep(flag: '-P' | '-g', pid: number) {
-	try {
-		return pids(execFileSync('pgrep', [flag, String(pid)], { encoding: 'utf8' }));
-	} catch {
-		return [];
-	}
+	const found = Result.try(() => execFileSync('pgrep', [flag, String(pid)], { encoding: 'utf8' }));
+	return Result.isSuccess(found) ? pids(found.success) : [];
 }
 
 function isOwnedProcess(value: unknown): value is OwnedProcess {
@@ -113,12 +111,12 @@ function writeRunningApp(checkout: string, app: RunningApp) {
 	const path = runningAppPath(checkout);
 	stateDir(checkout);
 	const temporary = `${path}.${randomUUID()}.tmp`;
-	try {
+	const written = Result.try(() => {
 		writeFileSync(temporary, `${JSON.stringify(app, null, '\t')}\n`, { mode: 0o600, flag: 'wx' });
 		renameSync(temporary, path);
-	} finally {
-		rmSync(temporary, { force: true });
-	}
+	});
+	rmSync(temporary, { force: true });
+	Result.getOrThrow(written);
 }
 
 export function liveApp(checkout: string): RunningApp | undefined {
@@ -238,14 +236,14 @@ export async function withAppStartup(checkout: string, start: () => Promise<AppU
 		}
 		if (readRunningApp(checkout) !== undefined) await stopRecordedApp(checkout);
 		const uninstall = stopOnInterrupt(checkout);
-		try {
-			const urls = await start();
-			console.log(`app: up at ${urls.appUrl} (backend ${urls.backendUrl}).`);
-		} catch (error) {
-			await stopRecordedApp(checkout);
-			throw error;
-		} finally {
-			uninstall();
-		}
+		await start()
+			.then((urls) => {
+				console.log(`app: up at ${urls.appUrl} (backend ${urls.backendUrl}).`);
+			})
+			.catch(async (error: unknown) => {
+				await stopRecordedApp(checkout);
+				throw error;
+			})
+			.finally(uninstall);
 	});
 }

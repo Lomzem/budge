@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 
-import { returnPath } from '$lib/signIn';
+import { returnPath } from '$lib/features/auth/domain/signIn';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ locals, url }) => {
