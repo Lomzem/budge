@@ -14,7 +14,7 @@ const TLC =
 
 const SOURCES: Readonly<Record<string, string>> = {
 	ctl: 'src/lib/features/budget/budget.svelte.ts',
-	inp: 'src/lib/features/budget/assigned-input.svelte',
+	inp: 'src/lib/features/budget/assignment-editor.svelte.ts',
 	dom: 'src/lib/features/budget/domain/budget.ts',
 	mon: 'src/lib/shared/domain/money.ts',
 	srv: 'convex/budget/functions.ts',

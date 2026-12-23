@@ -3,18 +3,11 @@
 	import { MediaQuery } from 'svelte/reactivity';
 
 	import type { Id } from '$convex/_generated/dataModel';
+	import { AssignmentEditor } from './assignment-editor.svelte';
 	import { getBudgetMonth } from './budget.svelte';
 	import NumericAccessoryBar from '$lib/shared/numeric-accessory-bar.svelte';
 	import { Input } from '$lib/components/ui/input';
-	import {
-		type AssignmentIntent,
-		formatAssignmentIntent,
-		formatCents,
-		insertOperator,
-		type Operator,
-		parseAssigned,
-		parseAssignmentIntent
-	} from '$lib/shared/domain/money';
+	import { insertOperator, type Operator } from '$lib/shared/domain/money';
 
 	let {
 		amount,
@@ -30,78 +23,23 @@
 		categoryId: Id<'categories'>;
 	} = $props();
 
-	const budget = getBudgetMonth();
-	const shown = (cents: number) => formatCents(cents).replace('$', '');
-	const assignment = $derived(budget.assignment(month, categoryId));
-	const base = $derived(assignment.amount ?? amount);
-	const { refused, queued } = $derived(assignment);
-	const pending = $derived(assignment.pending || queued !== undefined);
-	const busy = $derived(assignment.saving || pending);
-
-	let draft: {
-		text: string;
-		absolute?: boolean | undefined;
-		pendingBase?: string | undefined;
-		prior?: AssignmentIntent | undefined;
-	} | null = $state(null);
+	const editor = new AssignmentEditor(getBudgetMonth(), () => ({ amount, month, categoryId }));
 	let focused = $state(false);
-	let invalid = $state(false);
 	const touch = new MediaQuery('(pointer: coarse)', false);
 	const errorId = $props.id();
 	let field: HTMLInputElement | null = $state(null);
 
-	const read = () =>
-		draft?.text ?? (queued === undefined ? shown(base) : formatAssignmentIntent(queued));
-	const write = (text: string) => {
-		const prior = draft === null ? queued : draft.prior;
-		if (text === '') draft = { text, prior };
-		else if (prior) draft = /^[+−-]/.test(text.trimStart()) ? { text, prior } : { text };
-		else draft = { ...draft, text };
-		if (queued !== undefined) budget.cancelQueued(month, categoryId);
-	};
-
-	const expression = $derived.by(() => {
-		if (!draft) return null;
-		const { text, pendingBase } = draft;
-		if (pendingBase && text.startsWith(pendingBase)) {
-			const suffix = text.slice(pendingBase.length);
-			if (/^[+−-]/.test(suffix)) return { text: suffix, absolute: false, prior: undefined };
-		}
-		return draft;
-	});
-	const result = $derived(
-		expression === null
-			? base
-			: parseAssigned(expression.text, base, expression.absolute, expression.prior)
-	);
-	const preview = $derived(
-		!pending && expression && /[+−-]/.test(expression.text) ? result : undefined
-	);
-
-	function beginEdit(target: HTMLInputElement, replace: boolean) {
-		if (replace) {
-			if (draft) draft = { text: target.value, prior: draft.prior };
-			return;
-		}
-		if (draft !== null) return;
-		draft = {
-			text: target.value,
-			pendingBase: assignment.pending && queued === undefined ? target.value : undefined,
-			absolute: queued === undefined ? base < 0 : queued.kind === 'set'
-		};
-	}
-
 	async function operator(op: Operator) {
 		const target = field;
 		if (!target) return;
-		beginEdit(target, false);
+		editor.beginAppending(target.value);
 		const { value, caret } = insertOperator(
 			target.value,
 			target.selectionStart ?? 0,
 			target.selectionEnd ?? 0,
 			op
 		);
-		write(value);
+		editor.type(value);
 		await tick();
 		target.setSelectionRange(caret, caret);
 	}
@@ -120,7 +58,8 @@
 			void operator(op);
 			return;
 		}
-		beginEdit(target, allSelected);
+		if (allSelected) editor.beginReplacing(target.value);
+		else editor.beginAppending(target.value);
 	}
 
 	function start(event: FocusEvent) {
@@ -128,49 +67,19 @@
 		(event.currentTarget as HTMLInputElement).select();
 	}
 
-	const intent = $derived.by((): AssignmentIntent | undefined => {
-		if (expression === null) return undefined;
-		if (pending)
-			return parseAssignmentIntent(expression.text, base, expression.absolute, expression.prior);
-		return result === undefined ? undefined : { kind: 'set', amount: result };
-	});
-
-	function submit(typed: AssignmentIntent) {
-		if (!pending && refused && result === amount) {
-			budget.restore(month, categoryId);
-			return true;
-		}
-		if (!pending && !refused && result === base) return true;
-		return budget.submitAssignment(month, categoryId, typed, base);
-	}
-
-	function settle(retry = false) {
-		if (expression === null) {
-			if (!retry || !refused) return true;
-			if (pending) return false;
-			invalid = false;
-			budget.retry(month, categoryId);
-			return true;
-		}
-		invalid = intent === undefined || !submit(intent);
-		return !invalid;
-	}
-
 	function commit() {
 		focused = false;
-		if (settle()) draft = null;
+		editor.settle();
 	}
 
 	function retry() {
-		if (pending) return;
+		if (editor.pending) return;
 		field?.focus();
-		if (settle(true)) draft = null;
+		editor.retry();
 	}
 
 	function restore() {
-		invalid = false;
-		draft = null;
-		budget.restore(month, categoryId);
+		editor.restore();
 		field?.focus();
 		if (field) void reselect(field);
 	}
@@ -194,34 +103,19 @@
 		const target = event.currentTarget as HTMLInputElement;
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			if (!settle(true)) {
-				void reselect(target);
-				return;
-			}
-			const next = following(target, 1);
-			if (next === undefined) {
-				draft = null;
-				void reselect(target);
-				return;
-			}
-			draft = null;
-			next.focus();
+			const next = editor.settle(true) ? following(target, 1) : undefined;
+			if (next === undefined) void reselect(target);
+			else next.focus();
 		}
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 			const next = following(target, event.key === 'ArrowDown' ? 1 : -1);
 			if (next === undefined) return;
 			event.preventDefault();
-			if (draft !== null) {
-				if (!settle()) return;
-				draft = null;
-			}
-			next.focus();
+			if (editor.settle()) next.focus();
 		}
-		if (event.key === 'Escape' && (invalid || refused || draft !== null || queued !== undefined)) {
+		if (event.key === 'Escape' && editor.restorable) {
 			event.stopPropagation();
-			invalid = false;
-			draft = null;
-			budget.restore(month, categoryId);
+			editor.restore();
 			void reselect(target);
 		}
 	}
@@ -233,15 +127,20 @@
 			<Input
 				variant={quiet ? 'cell' : 'default'}
 				bind:ref={field}
-				bind:value={read, write}
+				bind:value={
+					() => editor.text,
+					(text: string) => {
+						editor.type(text);
+					}
+				}
 				onbeforeinput={beforeInput}
 				onfocus={start}
 				onblur={commit}
 				onkeydown={keydown}
 				aria-label={label}
-				aria-busy={busy || undefined}
-				aria-invalid={invalid || refused ? true : undefined}
-				aria-describedby={invalid || refused ? errorId : undefined}
+				aria-busy={editor.busy || undefined}
+				aria-invalid={editor.invalid || editor.refused ? true : undefined}
+				aria-describedby={editor.invalid || editor.refused ? errorId : undefined}
 				inputmode="decimal"
 				placeholder="0.00"
 				autocomplete="off"
@@ -249,7 +148,7 @@
 				data-assigned
 			/>
 		</div>
-		{#if busy}
+		{#if editor.busy}
 			<span
 				aria-hidden="true"
 				class="pointer-events-none absolute right-0.5 bottom-0.5 left-0.5 h-0.5 overflow-hidden rounded-full bg-muted-foreground/20"
@@ -261,9 +160,9 @@
 		{/if}
 	</div>
 	{#if focused && touch.current && field}
-		<NumericAccessoryBar {field} onoperator={operator} {preview} />
+		<NumericAccessoryBar {field} onoperator={operator} preview={editor.preview} />
 	{/if}
-	{#if invalid}
+	{#if editor.invalid}
 		<span
 			id={errorId}
 			role="alert"
@@ -275,7 +174,7 @@
 			<span class="block">Invalid amount</span>
 			<span class="block">Format: 120.00, 100+20, +5</span>
 		</span>
-	{:else if refused}
+	{:else if editor.refused}
 		<span id={errorId} role="alert" class="mt-1 block text-xs text-destructive max-sm:px-2">
 			Not saved
 		</span>
@@ -285,7 +184,7 @@
 			<button
 				type="button"
 				aria-label="Retry {label}"
-				aria-disabled={pending || undefined}
+				aria-disabled={editor.pending || undefined}
 				class="min-h-7 rounded-sm text-xs font-semibold text-destructive underline underline-offset-4 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:min-h-11 pointer-coarse:w-full pointer-coarse:text-right"
 				onpointerdown={(event) => {
 					event.preventDefault();
