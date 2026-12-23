@@ -18,6 +18,9 @@
 		children,
 		showCloseButton = true,
 		size = 'default',
+		side = 'top',
+		layout = 'default',
+		bar,
 		returnFocus,
 		onOpenAutoFocus,
 		onfocusin,
@@ -28,6 +31,9 @@
 		showCloseButton?: boolean;
 
 		size?: 'default' | 'wide';
+		side?: 'top' | 'bottom';
+		layout?: 'default' | 'sheet';
+		bar?: Snippet;
 		returnFocus: FocusReturn;
 	} = $props();
 
@@ -49,13 +55,78 @@
 	}
 </script>
 
+{#snippet closeButton()}
+	<DialogPrimitive.Close data-slot="dialog-close">
+		{#snippet child({ props })}
+			<div
+				class="pointer-events-auto rounded-md bg-popover group-data-closed/dialog-content:pointer-events-none!"
+			>
+				<Button variant="ghost" size="icon" {...props}>
+					<XIcon />
+					<span class="sr-only">Close</span>
+				</Button>
+			</div>
+		{/snippet}
+	</DialogPrimitive.Close>
+{/snippet}
+
+{#snippet scrollingBody()}
+	<ScrollAreaPrimitive.Root data-slot="scroll-area" class="relative flex min-h-0 flex-1 flex-col">
+		<ScrollAreaPrimitive.Viewport
+			bind:ref={body}
+			{onscroll}
+			data-slot="dialog-body"
+			class={[
+				'min-h-0 flex-1 scroll-pb-40 overscroll-contain sm:scroll-pb-24',
+				showCloseButton && 'scroll-pt-20 pointer-coarse:scroll-pt-24'
+			]}
+		>
+			<div class="grid gap-5 p-5 sm:p-6">{@render children()}</div>
+		</ScrollAreaPrimitive.Viewport>
+		<Scrollbar orientation="vertical" />
+	</ScrollAreaPrimitive.Root>
+	{#if showCloseButton}
+		<div
+			data-slot="dialog-bar"
+			class={[
+				'pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-3 rounded-t-xl border-b py-3 pr-3 pl-5 sm:pl-6',
+				scrolled ? 'border-border bg-popover' : 'border-transparent'
+			]}
+		>
+			<p
+				aria-hidden="true"
+				class={['line-clamp-2 min-w-0 flex-1 text-base font-bold', !scrolled && 'invisible']}
+			>
+				{heading}
+			</p>
+			{@render closeButton()}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet pinnedSections()}
+	{#if bar || showCloseButton}
+		<div
+			data-slot="dialog-bar"
+			class="flex shrink-0 items-center gap-3 border-b py-1 pr-2 pl-4 text-base"
+		>
+			<div class="min-w-0 flex-1">{@render bar?.()}</div>
+			{#if showCloseButton}{@render closeButton()}{/if}
+		</div>
+	{/if}
+	{@render children()}
+{/snippet}
+
 <DialogPortal {...portalProps}>
 	<Dialog.Overlay />
 	<DialogPrimitive.Content
 		bind:ref
 		data-slot="dialog-content"
 		class={cn(
-			'group/dialog-content fixed top-4 left-1/2 z-50 flex max-h-dialog-height w-full max-w-dialog-width -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-border duration-150 outline-none sm:top-16 sm:max-h-dialog-height-sm sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:pointer-events-none! data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+			'group/dialog-content fixed z-50 flex w-full flex-col overflow-hidden bg-popover text-sm text-popover-foreground shadow-xl ring-1 ring-border duration-150 outline-none data-open:animate-in data-closed:pointer-events-none!',
+			side === 'bottom'
+				? 'inset-x-0 bottom-0 max-h-sheet rounded-t-xl pb-safe data-open:slide-in-from-bottom'
+				: 'top-4 left-1/2 max-h-dialog-height max-w-dialog-width -translate-x-1/2 rounded-xl sm:top-16 sm:max-h-dialog-height-sm sm:max-w-md data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
 			size === 'wide' && 'sm:max-w-3xl',
 			className
 		)}
@@ -75,47 +146,10 @@
 			restoreFocus(returnFocus, opened, ref, focusEntered);
 		}}
 	>
-		<ScrollAreaPrimitive.Root data-slot="scroll-area" class="relative flex min-h-0 flex-1 flex-col">
-			<ScrollAreaPrimitive.Viewport
-				bind:ref={body}
-				{onscroll}
-				data-slot="dialog-body"
-				class={[
-					'min-h-0 flex-1 scroll-pb-40 overscroll-contain sm:scroll-pb-24',
-					showCloseButton && 'scroll-pt-20 pointer-coarse:scroll-pt-24'
-				]}
-			>
-				<div class="grid gap-5 p-5 sm:p-6">{@render children()}</div>
-			</ScrollAreaPrimitive.Viewport>
-			<Scrollbar orientation="vertical" />
-		</ScrollAreaPrimitive.Root>
-		{#if showCloseButton}
-			<div
-				data-slot="dialog-bar"
-				class={[
-					'pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-3 rounded-t-xl border-b py-3 pr-3 pl-5 sm:pl-6',
-					scrolled ? 'border-border bg-popover' : 'border-transparent'
-				]}
-			>
-				<p
-					aria-hidden="true"
-					class={['line-clamp-2 min-w-0 flex-1 text-base font-bold', !scrolled && 'invisible']}
-				>
-					{heading}
-				</p>
-				<DialogPrimitive.Close data-slot="dialog-close">
-					{#snippet child({ props })}
-						<div
-							class="pointer-events-auto rounded-md bg-popover group-data-closed/dialog-content:pointer-events-none!"
-						>
-							<Button variant="ghost" size="icon" {...props}>
-								<XIcon />
-								<span class="sr-only">Close</span>
-							</Button>
-						</div>
-					{/snippet}
-				</DialogPrimitive.Close>
-			</div>
+		{#if layout === 'sheet'}
+			{@render pinnedSections()}
+		{:else}
+			{@render scrollingBody()}
 		{/if}
 	</DialogPrimitive.Content>
 </DialogPortal>

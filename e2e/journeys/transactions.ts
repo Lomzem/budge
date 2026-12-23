@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { addDays, formatDate, localToday } from '../../src/lib/shared/domain/date';
+import { formatCents } from '../../src/lib/shared/domain/money';
 import {
 	failFirstCallTo,
 	holdRequestsTo,
@@ -10,6 +11,7 @@ import {
 } from '../heldResponse';
 import { withCleanup } from '../../scripts/local/cleanup';
 import {
+	balanceOf,
 	centerOf,
 	centsIn,
 	choicesOf,
@@ -17,7 +19,9 @@ import {
 	chooseBankFile,
 	expectClearOf,
 	expectNothingPastTheRightEdge,
+	expectOnTop,
 	openAccount,
+	openBudget,
 	reloadOnceSaved,
 	tap,
 	touchscreen,
@@ -395,10 +399,19 @@ export const transactions = {
 				page.getByRole('button', { name: new RegExp(`^${payee}, edit Transaction`) });
 			const listbox = page.getByRole('listbox');
 			const options = () => optionLabels(listbox);
+			const groceriesOnBudget = async () => {
+				await openBudget(page);
+				const row = page
+					.getByRole('row')
+					.filter({ has: page.getByRole('button', { name: 'Groceries', exact: true }) });
+				return centsIn(row.getByRole('cell').nth(3));
+			};
+			let groceriesBefore = 0;
 
 			await step(
 				'typing on an Unapproved row’s Category opens a search that finds Groceries, and Enter saves and approves it, moving to the next Unapproved row',
 				async () => {
+					groceriesBefore = await groceriesOnBudget();
 					await page.goto('/transactions');
 					const category = categoryOf('SAMPLE HARDWARE 2208');
 					await expect(category).toHaveAccessibleName(/^Uncategorized, /);
@@ -428,11 +441,22 @@ export const transactions = {
 				}
 			);
 
-			await step('after reload the row keeps Groceries and stays Approved', async () => {
-				await reloadOnceSaved(page);
-				await expect(categoryOf('SAMPLE HARDWARE 2208')).toHaveAccessibleName(/^Groceries, /);
-				await expect(approved('SAMPLE HARDWARE 2208')).toBeVisible();
-			});
+			await step(
+				'after reload the row keeps Groceries and stays Approved, and the open Category shows what the Budget has left in Groceries',
+				async () => {
+					await reloadOnceSaved(page);
+					const category = categoryOf('SAMPLE HARDWARE 2208');
+					await expect(category).toHaveAccessibleName(/^Groceries, /);
+					await expect(approved('SAMPLE HARDWARE 2208')).toBeVisible();
+					await category.click();
+					const groceries = listbox.getByRole('option', { name: 'Groceries', exact: true });
+					const left = await balanceOf(groceries);
+					expect(left).toBeLessThan(groceriesBefore);
+					await expect(groceries).toContainText(formatCents(left));
+					await page.keyboard.press('Escape');
+					expect(await groceriesOnBudget()).toBe(left);
+				}
+			);
 
 			await step(
 				'a Checking outflow offers Ready to Assign with the Categories and its Transfers in their own section, and Transfer: Card pays the card',
@@ -467,7 +491,7 @@ export const transactions = {
 			);
 
 			await step(
-				'on a 320 px phone the Category opens above the tab bar, fits the screen, and saves a search',
+				'on a 320 px phone the Category opens on top of the tab bar, fits the screen, and saves a search',
 				async () => {
 					await page.setViewportSize({ width: 320, height: 640 });
 					await page.goto('/transactions');
@@ -481,10 +505,8 @@ export const transactions = {
 						page.getByRole('navigation', { name: 'Sections', exact: true })
 					);
 					await category.click();
-					await expectClearOf(
-						listbox,
-						page.getByRole('navigation', { name: 'Sections', exact: true })
-					);
+					await expectOnTop(listbox.getByRole('option').first());
+					await expectOnTop(page.getByRole('checkbox', { name: /^Remember for / }));
 					await expectNothingPastTheRightEdge(page);
 					await page.getByRole('combobox', { name: 'Search Categories' }).fill('coff');
 					await listbox.getByRole('option', { name: 'Coffee', exact: true }).click();
@@ -1363,7 +1385,8 @@ export const transactions = {
 					await expectNothingPastTheRightEdge(page);
 					await bulk.click();
 					const listbox = page.getByRole('listbox');
-					await expectClearOf(listbox, tabBar);
+					await expectOnTop(listbox.getByRole('option').first());
+					await expectOnTop(page.getByRole('checkbox', { name: 'Approve them too' }));
 					await expectNothingPastTheRightEdge(page);
 					await page.getByRole('combobox', { name: 'Search Categories' }).fill('dini');
 					await listbox.getByRole('option', { name: 'Dining Out', exact: true }).click();

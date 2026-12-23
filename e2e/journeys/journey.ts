@@ -15,6 +15,11 @@ export async function optionLabels(listbox: Locator) {
 	return texts.map((text) => text.split('\n')[0]?.trim() ?? '');
 }
 
+export async function balanceOf(option: Locator) {
+	const spoken = await option.getAttribute('aria-description');
+	return cents((spoken ?? '').replace(/^Available /, ''));
+}
+
 export async function choicesOf(field: Locator) {
 	await field.click();
 	const listbox = field.page().getByRole('listbox');
@@ -100,6 +105,18 @@ export async function expectClearOf(subject: Locator, ...others: Locator[]) {
 			false
 		);
 	}
+}
+
+export async function expectOnTop(target: Locator) {
+	await expect(target).toBeInViewport({ ratio: 1 });
+	const coveredAt = () =>
+		target.evaluate((element) => {
+			const { left, top, width, height } = element.getBoundingClientRect();
+			return [top + 2, top + height / 2, top + height - 2].filter(
+				(y) => !element.contains(document.elementFromPoint(left + width / 2, y))
+			);
+		});
+	await expect.poll(coveredAt, `${String(target)} has covered touch points`).toEqual([]);
 }
 
 export async function expectNothingPastTheRightEdge(page: Page) {

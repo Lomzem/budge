@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
 	import { formatCents, type Operator } from './domain/money';
+	import { bottomPadding } from './viewportPadding';
 
 	let {
 		field,
@@ -16,41 +17,10 @@
 		| { onoperator?: never; preview?: never; ontoggle: () => Promise<void> }
 	) = $props();
 
-	function holdPaddingDuringPress(body: HTMLElement) {
-		const padding = body.style.paddingBottom;
-		const listeners = new AbortController();
-		const options = { capture: true, signal: listeners.signal };
-		let pressing = false;
-		let detached = false;
-
-		function restore() {
-			listeners.abort();
-			body.style.paddingBottom = padding;
-		}
-
-		function press({ button, target }: MouseEvent) {
-			pressing = button === 0 && target instanceof Element && target.closest('button') !== null;
-		}
-
-		function release() {
-			pressing = false;
-			if (detached) restore();
-		}
-
-		body.addEventListener('mousedown', press, options);
-		window.addEventListener('mouseup', release, options);
-		window.addEventListener('pointercancel', release, options);
-		window.addEventListener('blur', release, { signal: listeners.signal });
-		return () => {
-			detached = true;
-			if (!pressing) restore();
-		};
-	}
-
 	function dock(bar: HTMLElement) {
 		const viewport = window.visualViewport;
 		const body = field.closest<HTMLElement>('[data-slot="dialog-body"]');
-		const restorePadding = body && holdPaddingDuringPress(body);
+		const padding = body && bottomPadding(body);
 		if ('showPopover' in bar) bar.showPopover();
 		function position() {
 			if (!viewport) return;
@@ -61,8 +31,7 @@
 		function reveal() {
 			position();
 			const limit = bar.getBoundingClientRect().top - 8;
-			if (body)
-				body.style.paddingBottom = `${String(Math.max(0, body.getBoundingClientRect().bottom - limit))}px`;
+			if (body) padding?.set(body.getBoundingClientRect().bottom - limit);
 			const over = field.getBoundingClientRect().bottom - limit;
 			if (over > 0) (body ?? window).scrollBy(0, over);
 		}
@@ -74,7 +43,7 @@
 			viewport?.removeEventListener('resize', reveal);
 			viewport?.removeEventListener('scroll', position);
 			window.removeEventListener('scroll', position);
-			restorePadding?.();
+			padding?.release();
 		};
 	}
 

@@ -185,10 +185,7 @@ export const optimisticBudget = {
 						async () => {
 							await tap(page, page.getByRole('button', { name: 'Phone', exact: true }));
 							await tap(page, dialog.getByRole('button', { name: 'Move money', exact: true }));
-							await choose(
-								dialog.getByRole('button', { name: 'From', exact: true }),
-								/^Internet \(/
-							);
+							await choose(dialog.getByRole('button', { name: 'From', exact: true }), 'Internet');
 							await dialog.getByLabel('Amount', { exact: true }).fill('10');
 							await dialog.getByLabel('Amount', { exact: true }).press('Enter');
 							await writes.called(move);

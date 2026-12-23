@@ -455,6 +455,7 @@
 				shown={pick.picked === undefined ? category : undefined}
 				choices={register.choicesFor(row)}
 				optIn={register.rememberingFor(row)}
+				context={{ title: payee, amount: formatCents(row.amount) }}
 				onValueChange={(option: string, remember: boolean) => {
 					register.pickCategory(row, option, remember);
 				}}

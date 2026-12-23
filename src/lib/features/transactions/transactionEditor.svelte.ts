@@ -6,6 +6,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { getAccounts } from '$lib/features/accounts';
+import { getAvailableNow } from '$lib/features/budget';
 import { getShellQueries } from '$lib/features/shell';
 import type { Choices } from '$lib/shared/choices';
 import { DialogSession } from '$lib/shared/dialogSession.svelte';
@@ -70,6 +71,7 @@ const NO_PROBLEM: Problem = { message: '' };
 export class TransactionEditor {
 	readonly #accounts = getAccounts();
 	readonly #categories = getShellQueries().categories;
+	readonly #available = getAvailableNow();
 	readonly #create = useMutation(api.transactions.functions.create);
 	readonly #update = useMutation(api.transactions.functions.update);
 	readonly #remove = useMutation(api.transactions.functions.remove);
@@ -335,7 +337,11 @@ export class TransactionEditor {
 	}
 
 	lineChoices(categoryId: string): Choices {
-		return categoryChoices(this.#categories.data, savedCategoryOf(this.transaction, categoryId));
+		return categoryChoices(
+			this.#categories.data,
+			this.#available,
+			savedCategoryOf(this.transaction, categoryId)
+		);
 	}
 
 	memoShown(lineKey?: number) {

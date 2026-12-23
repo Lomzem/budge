@@ -248,7 +248,7 @@ export const budget = {
 				const saves = writes.callsTo(save);
 				await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 				await inspector.getByRole('button', { name: 'Move money' }).click();
-				await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+				await choose(inspector.getByRole('button', { name: 'From', exact: true }), 'Coffee');
 				await inspector.getByLabel('Amount').fill('5.00');
 				await inspector.getByLabel('Amount').press('Enter');
 				await writes.called(move);
@@ -598,7 +598,7 @@ export const budget = {
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('complementary', { name: 'Groceries', exact: true });
 					await inspector.getByRole('button', { name: 'Move money' }).click();
-					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+					await choose(inspector.getByRole('button', { name: 'From', exact: true }), 'Coffee');
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
 					await expect(inspector.getByRole('status')).toHaveText('Coffee → Groceries $5.00');
@@ -623,7 +623,7 @@ export const budget = {
 					const inspector = page.getByRole('complementary', { name: 'Groceries', exact: true });
 					const inspectorAssigned = inspector.locator('dt:has-text("Assigned this month") + dd');
 					await inspector.getByRole('button', { name: 'Move money' }).click();
-					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+					await choose(inspector.getByRole('button', { name: 'From', exact: true }), 'Coffee');
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
 					await moving.held;
@@ -674,7 +674,7 @@ export const budget = {
 					await page.getByRole('button', { name: 'Groceries', exact: true }).click();
 					const inspector = page.getByRole('complementary', { name: 'Groceries', exact: true });
 					await inspector.getByRole('button', { name: 'Move money' }).click();
-					await choose(inspector.getByRole('button', { name: 'From', exact: true }), /^Coffee \(/);
+					await choose(inspector.getByRole('button', { name: 'From', exact: true }), 'Coffee');
 					await inspector.getByLabel('Amount').fill('5.00');
 					await inspector.getByLabel('Amount').press('Enter');
 					await moving.held;

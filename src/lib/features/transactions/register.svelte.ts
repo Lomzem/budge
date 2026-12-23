@@ -5,6 +5,7 @@ import { MediaQuery, SvelteMap } from 'svelte/reactivity';
 import { api } from '$convex/_generated/api';
 import type { Id } from '$convex/_generated/dataModel';
 import { getAccounts } from '$lib/features/accounts';
+import { getAvailableNow } from '$lib/features/budget';
 import { getShellQueries } from '$lib/features/shell';
 import { attempt } from '$lib/shared/attempt';
 import type { Choices } from '$lib/shared/choices';
@@ -96,6 +97,7 @@ function keptText(label: string, kept: number, restored: number) {
 export class RegisterController {
 	readonly #accounts = getAccounts();
 	readonly #categories = getShellQueries().categories;
+	readonly #available = getAvailableNow();
 	readonly #client = useConvexClient();
 	readonly #setCleared = useMutation(api.transactions.functions.setCleared);
 	readonly #approve = useMutation(api.transactions.functions.approve);
@@ -217,7 +219,7 @@ export class RegisterController {
 	});
 	readonly bulkChoices: Choices = $derived.by(() => [
 		{ value: optionOf({ kind: 'uncategorized' }), label: 'Uncategorized' },
-		...categoryChoices(this.#categories.data)
+		...categoryChoices(this.#categories.data, this.#available)
 	]);
 
 	readonly undoable = $derived.by(() => this.#undo.shown);
@@ -506,7 +508,7 @@ export class RegisterController {
 			row.categoryId === null ? undefined : { id: row.categoryId, name: row.categoryName ?? '' };
 		return [
 			{ value: optionOf({ kind: 'uncategorized' }), label: 'Uncategorized' },
-			...categoryChoices(this.#categories.data, saved),
+			...categoryChoices(this.#categories.data, this.#available, saved),
 			...(row.startingBalance ? [] : transferChoices(rowTransferAccounts(row, this.#accounts.all)))
 		];
 	}

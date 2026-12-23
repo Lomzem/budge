@@ -4,8 +4,8 @@ import type { Page } from '@playwright/test';
 
 import {
 	choose,
-	expectClearOf,
 	expectNothingPastTheRightEdge,
+	expectOnTop,
 	openAccount,
 	type Journey
 } from './journey';
@@ -184,7 +184,7 @@ export const payees = {
 			);
 
 			await step(
-				'on a 320 px phone Remember sits in the open Category above the tab bar',
+				'on a 320 px phone the Category opens as a sheet naming the Transaction, with its options and Remember on top of everything and tappable',
 				async () => {
 					await page.setViewportSize({ width: 320, height: 640 });
 					await page.goto('/transactions');
@@ -193,10 +193,46 @@ export const payees = {
 						.first();
 					await category.scrollIntoViewIfNeeded();
 					await category.click();
-					const tabBar = page.getByRole('navigation', { name: 'Sections', exact: true });
-					await expectClearOf(remember('Sample Coffee Shop'), tabBar);
-					await expectClearOf(listbox, tabBar);
+					const sheet = page.getByRole('dialog', { name: /Category of Sample Coffee Shop on / });
+					await expect(sheet).toContainText(/^Sample Coffee Shop\s*−\$\d/);
+					await expectOnTop(listbox.getByRole('option').first());
+					await expectOnTop(sheet.getByRole('button', { name: 'Close' }));
+					await expectOnTop(remember('Sample Coffee Shop'));
 					await expectNothingPastTheRightEdge(page);
+					await remember('Sample Coffee Shop').uncheck();
+					await expect(remember('Sample Coffee Shop')).not.toBeChecked();
+					await sheet.getByRole('button', { name: 'Close' }).click();
+					await expect(sheet).toBeHidden();
+					await expect(category).toBeFocused();
+				}
+			);
+
+			await step(
+				'a phone keyboard that covers the lower half leaves the search, an option and Remember above it',
+				async () => {
+					await page.evaluate(() => {
+						const keyboardOpen = Object.assign(new EventTarget(), {
+							width: 320,
+							height: 340,
+							offsetLeft: 0,
+							offsetTop: 0,
+							scale: 1
+						});
+						Object.defineProperty(window, 'visualViewport', { value: keyboardOpen });
+					});
+					await page
+						.getByRole('button', { name: /Category of Sample Coffee Shop on / })
+						.first()
+						.click();
+					const keyboardTop = 340;
+					await expectOnTop(search);
+					await expectOnTop(listbox.getByRole('option').first());
+					await expect
+						.poll(async () => {
+							const box = await remember('Sample Coffee Shop').boundingBox();
+							return box && box.y + box.height;
+						})
+						.toBeLessThanOrEqual(keyboardTop);
 				}
 			);
 		}

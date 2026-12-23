@@ -72,7 +72,8 @@
 					.filter((item) => item.id !== category.id)
 					.map((item) => ({
 						value: item.id,
-						label: `${item.name} (${formatCents(item.available)})`
+						label: item.name,
+						cents: item.available
 					}))
 			})),
 			{
@@ -81,7 +82,8 @@
 					.filter((item) => item.id !== category.id)
 					.map((item) => ({
 						value: item.id,
-						label: `${item.name} (${formatCents(item.available)})`
+						label: item.name,
+						cents: item.available
 					}))
 			}
 		].filter((group) => group.choices.length > 0);
