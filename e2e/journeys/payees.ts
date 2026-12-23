@@ -7,11 +7,12 @@ import {
 	expectNothingPastTheRightEdge,
 	expectOnTop,
 	openAccount,
+	openAddTransaction,
 	type Journey
 } from './journey';
 
 async function filledInFor(page: Page, payee: string) {
-	await page.getByRole('button', { name: 'Add Transaction' }).click();
+	await openAddTransaction(page);
 	const dialog = page.getByRole('dialog', { name: 'Add Transaction' });
 	await dialog.getByLabel('Payee').fill(payee);
 	const category = dialog.getByLabel('Category or Transfer');
@@ -38,7 +39,7 @@ export const payees = {
 			await step('open Add Transaction on Checking', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Checking');
-				await page.getByRole('button', { name: 'Add Transaction' }).click();
+				await openAddTransaction(page);
 			});
 
 			await step("a known Payee fills in its remembered Category; a new one doesn't", async () => {
@@ -162,7 +163,7 @@ export const payees = {
 					const dialog = page.getByRole('dialog', { name: 'Add Transaction' });
 					const florist = 'Sample Verification Florist';
 					const add = async (checked: boolean) => {
-						await page.getByRole('button', { name: 'Add Transaction' }).click();
+						await openAddTransaction(page);
 						await dialog.getByLabel('Payee').fill(florist);
 						await dialog.getByLabel('Amount').fill('12.50');
 						await choose(dialog.getByLabel('Category or Transfer'), 'Groceries');
@@ -176,7 +177,7 @@ export const payees = {
 					expect(await filledInFor(page, florist)).toBe('Uncategorized');
 					await add(true);
 					expect(await filledInFor(page, florist)).toBe('Groceries');
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await dialog.getByLabel('Payee').fill(florist);
 					await expect(dialog.getByText(`Remembered for ${florist}: Groceries`)).toBeVisible();
 					await expect(remember(florist)).toHaveCount(0);

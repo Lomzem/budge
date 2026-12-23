@@ -16,6 +16,7 @@ import {
 	expectClearOf,
 	expectNothingPastTheRightEdge,
 	openAccount,
+	openAddTransaction,
 	openBudget,
 	reloadOnceSaved,
 	typed,
@@ -124,7 +125,7 @@ export const accounts = {
 
 			await step('transfer $25 from Savings to Checking', async () => {
 				await openAccount(page, 'Savings');
-				await page.getByRole('button', { name: 'Add Transaction', exact: true }).click();
+				await openAddTransaction(page);
 				const dialog = page.getByRole('dialog', { name: 'Add Transaction', exact: true });
 				await choose(dialog.getByLabel('Category or Transfer'), 'Transfer: Checking');
 				await dialog.getByRole('radio', { name: 'Outflow', exact: true }).check();

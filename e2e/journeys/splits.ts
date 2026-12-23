@@ -6,6 +6,7 @@ import {
 	centsIn,
 	choose,
 	openAccount,
+	openAddTransaction,
 	reloadOnceSaved,
 	tap,
 	useATouchScreen,
@@ -26,7 +27,7 @@ export const splits = {
 					const balance = page.getByTestId('account-balance');
 					const before = await centsIn(balance);
 					const dialog = page.getByRole('dialog');
-					await page.getByRole('button', { name: 'Add Transaction', exact: true }).click();
+					await openAddTransaction(page);
 					await dialog.getByLabel('Payee').fill('Sample Manual Split');
 					await dialog.getByLabel('Amount', { exact: true }).fill('10.00');
 					await choose(dialog.getByLabel('Category or Transfer'), 'Split across Categories');
@@ -72,7 +73,7 @@ export const splits = {
 					const lookup = await withholdQueryResult(page, 'payees/functions:lastCategory');
 					await page.goto('/');
 					await openAccount(page, 'Card');
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await dialog.getByLabel('Payee').fill('Smoke Test Warehouse');
 					const minusSignTheDirectionOverridesInTheLines = '-50.00';
 					await dialog.getByLabel('Amount').fill(minusSignTheDirectionOverridesInTheLines);
@@ -172,13 +173,13 @@ export const splits = {
 			);
 
 			await step(
-				'the direct Split path saves a $6 and $4 split in eight clicks including Add',
+				'the direct Split path saves a $6 and $4 split in nine clicks including the menu and Add',
 				async () => {
 					await page.keyboard.press('Escape');
 					await expect(dialog).toBeHidden();
 					const balance = page.getByTestId('account-balance');
 					const before = await centsIn(balance);
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await expect(dialog.getByLabel('Amount', { exact: true })).toBeFocused();
 					await page.keyboard.type('10');
 					await dialog.getByLabel('Payee').click();
@@ -210,7 +211,7 @@ export const splits = {
 			await step('split $50.00 into a noted Gifts line and a second line', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Card');
-				await page.getByRole('button', { name: 'Add Transaction' }).click();
+				await openAddTransaction(page);
 				await dialog.getByLabel('Amount').fill('50.00');
 				await dialog.getByRole('button', { name: 'Split', exact: true }).click();
 				await page.getByRole('option', { name: 'Gifts', exact: true }).click();

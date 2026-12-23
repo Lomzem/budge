@@ -22,6 +22,7 @@ import {
 	expectOnTop,
 	groupByPayee,
 	openAccount,
+	openAddTransaction,
 	openBudget,
 	openImport,
 	reloadOnceSaved,
@@ -120,7 +121,7 @@ export const transactions = {
 			await step(
 				'Add Transaction on an Account opens on Amount, Enter moves to Payee and then Category, and Save without an amount says why until one is typed',
 				async () => {
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await expect(dialog.getByLabel('Amount')).toBeFocused();
 					await page.keyboard.press('Enter');
 					await expect(dialog.getByLabel('Payee')).toBeFocused();
@@ -146,14 +147,18 @@ export const transactions = {
 				await expect(dialog.getByLabel('Payee')).toHaveValue('Smoke Test Bakery');
 			});
 
-			await step('save the $12.34 outflow, and the balance drops by it', async () => {
-				await dialog.getByRole('button', { name: 'Save', exact: true }).click();
-				await expect(dialog).toBeHidden();
-				await expect(
-					page.getByRole('button', { name: /^Smoke Test Bakery/ }).first()
-				).toBeVisible();
-				await expect.poll(balance).toBe(before - 1234);
-			});
+			await step(
+				'save the $12.34 outflow, focus returns to the actions menu, and the balance drops by it',
+				async () => {
+					await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+					await expect(dialog).toBeHidden();
+					await expect(page.getByRole('button', { name: 'Checking actions' })).toBeFocused();
+					await expect(
+						page.getByRole('button', { name: /^Smoke Test Bakery/ }).first()
+					).toBeVisible();
+					await expect.poll(balance).toBe(before - 1234);
+				}
+			);
 
 			await step(
 				'columns drop as the list narrows, so nothing scrolls sideways at the narrowest width',
@@ -181,7 +186,7 @@ export const transactions = {
 			await step('save a new split, hold its response, and close the locked dialog', async () => {
 				await page.goto('/');
 				await openAccount(page, 'Checking');
-				await page.getByRole('button', { name: 'Add Transaction' }).click();
+				await openAddTransaction(page);
 				await adding.getByLabel('Payee').fill(slowPayee);
 				await adding.getByLabel('Amount').fill('7.00');
 				await choose(adding.getByLabel('Category or Transfer'), 'Split across Categories');
@@ -221,7 +226,7 @@ export const transactions = {
 			await step('a keyboard save locks a split until the server rejects its date', async () => {
 				const split = await holdResponseTo(page, 'transactions/functions:create');
 				await page.goto('/transactions');
-				await page.getByRole('button', { name: 'Add Transaction' }).click();
+				await openAddTransaction(page);
 				const account = adding.getByRole('combobox', { name: 'Account' });
 				const date = adding.getByLabel('Date');
 				const category = adding.getByLabel('Line 1 Category');
@@ -266,7 +271,7 @@ export const transactions = {
 					const plain = await holdResponseTo(page, 'transactions/functions:create');
 					const quickPayee = 'Smoke Test Quick Bakery';
 					await page.goto('/transactions');
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await adding.getByLabel('Amount').fill('3.00');
 					await adding.getByLabel('Payee').fill(quickPayee);
 					await adding.getByRole('button', { name: 'Save', exact: true }).click();
@@ -278,7 +283,7 @@ export const transactions = {
 					await expect(listed.getByRole('button')).toHaveCount(0);
 					await expect(listed.getByRole('checkbox')).toHaveCount(0);
 
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await adding.getByLabel('Amount').fill('4.00');
 					await adding.getByLabel('Payee').fill('Smoke Test Next Bakery');
 					plain.release();
@@ -295,14 +300,14 @@ export const transactions = {
 	},
 	'refused-draft': {
 		title:
-			'on a phone, a refused Transaction added from Budget, and a refused edit, each wait behind Review with the draft',
+			'on a phone, a Transaction refused after moving on to Budget, and a refused edit, each wait behind Review with the draft',
 		fixture: 'budget-with-accounts',
 		run: async (page, { step }) => {
 			const create = 'transactions/functions:create';
 			const update = 'transactions/functions:update';
 			const calls = await failFirstCallTo(page, create, update);
 			const payee = 'Smoke Test Refused Florist';
-			const add = page.getByRole('button', { name: 'Add Transaction' });
+			const actions = page.getByRole('button', { name: 'Transactions actions' });
 			const adding = page.getByRole('dialog', { name: 'Add Transaction' });
 			const refusal = page.getByRole('alert').filter({ hasText: payee });
 			const tabs = page.getByRole('navigation', {
@@ -310,10 +315,10 @@ export const transactions = {
 				exact: true
 			});
 
-			await step('add from Budget with the tab bar, which takes focus back at once', async () => {
+			await step('add from the actions menu, which takes focus back at once', async () => {
 				await page.setViewportSize({ width: 390, height: 844 });
-				await page.goto('/');
-				await add.click();
+				await page.goto('/transactions');
+				await openAddTransaction(page);
 				await expect(adding.getByLabel('Amount')).toBeFocused();
 				await adding.getByLabel('Amount').fill('18.25');
 				await adding.getByLabel('Payee').fill(payee);
@@ -322,11 +327,15 @@ export const transactions = {
 				await adding.getByLabel('Memo', { exact: true }).fill('Sample refused note');
 				await adding.getByRole('button', { name: 'Save', exact: true }).click();
 				await expect(adding).toBeHidden();
-				await expect(add).toBeFocused();
+				await expect(actions).toBeFocused();
 				await calls.called(create);
 			});
 
 			await step('the refusal shows on Budget and stays through a page change', async () => {
+				await tabs.getByRole('link', { name: /^Budget/ }).click();
+				await expect(
+					page.getByRole('heading', { level: 1, name: 'Budget', exact: true })
+				).toBeVisible();
 				calls.failWithServerError(create);
 				await expect(refusal).toHaveText(`${payee}: Save failed`);
 				await expect(adding).toBeHidden();
@@ -419,7 +428,7 @@ export const transactions = {
 					await openAccount(page, 'Savings');
 					const before = await balance();
 					await openAccount(page, 'Checking');
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await expect(dialog.getByLabel('Amount')).toBeFocused();
 					await expect(dialog.getByText('Account Checking', { exact: true })).toBeVisible();
 					await expect(changeAccount).toBeVisible();
@@ -462,7 +471,7 @@ export const transactions = {
 				async () => {
 					await page.keyboard.press('Escape');
 					await expect(dialog).toBeHidden();
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await expect(dialog.getByText('Account Checking', { exact: true })).toBeVisible();
 					await dialog.getByLabel('Payee').fill('Sample E2E Kettle Two');
 					create.release();
@@ -546,7 +555,7 @@ export const transactions = {
 				'on All Accounts, Add Transaction still picks the Account in the form',
 				async () => {
 					await page.goto('/transactions');
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await expect(dialog.getByRole('combobox', { name: 'Account' })).toBeVisible();
 					await expect(changeAccount).toHaveCount(0);
 					await expect(saveAndAdd).toBeVisible();
@@ -562,7 +571,7 @@ export const transactions = {
 					const filters = page.getByRole('button', { name: /^Filters\b/ });
 					if ((await filters.getAttribute('aria-expanded')) !== 'true') await filters.click();
 					await choose(page.getByLabel('Account', { exact: true }), 'Savings');
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await expect(dialog.getByText('Account Savings', { exact: true })).toBeVisible();
 					await expect(dialog.getByLabel('Amount')).toBeFocused();
 					await changeAccount.click();

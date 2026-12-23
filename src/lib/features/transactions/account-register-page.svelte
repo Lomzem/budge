@@ -140,6 +140,7 @@
 										variant="ghost"
 										size="icon-lg"
 										aria-label="{account.name} actions"
+										data-register-actions
 										{...props}
 									>
 										<EllipsisIcon aria-hidden="true" />

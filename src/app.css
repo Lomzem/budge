@@ -283,12 +283,6 @@
 	}
 }
 
-@utility grid-cols-tab-bar {
-	grid-template-columns:
-		minmax(3.5rem, 1fr) minmax(5rem, 1.35fr) 3.25rem minmax(3.5rem, 1fr)
-		minmax(3.75rem, 1fr);
-}
-
 /* Messages float above whatever is fixed to the bottom of the screen; a second one floats above the first. */
 @utility bottom-clear {
 	bottom: 5rem;

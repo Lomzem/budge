@@ -8,6 +8,7 @@ import {
 	choose,
 	chooseBankFile,
 	openAccount,
+	openAddTransaction,
 	openImport,
 	reloadOnceSaved,
 	type Journey
@@ -71,7 +72,7 @@ export const transfers = {
 			});
 
 			await step('a $12.34 Transfer to Savings has no Payee and leaves Checking', async () => {
-				await page.getByRole('button', { name: 'Add Transaction' }).click();
+				await openAddTransaction(page);
 				await choose(dialog.getByLabel('Category or Transfer'), 'Transfer: Savings');
 				await expect(dialog.getByLabel('Payee')).toBeHidden();
 				await dialog.getByLabel('Amount').fill('12.34');
@@ -142,7 +143,7 @@ export const transfers = {
 			await step(
 				'a memo changed in another tab keeps the Transfer locked until reviewed',
 				async () => {
-					await page.getByRole('button', { name: 'Add Transaction' }).click();
+					await openAddTransaction(page);
 					await choose(dialog.getByLabel('Category or Transfer'), 'Transfer: Savings');
 					await dialog.getByLabel('Amount').fill('9');
 					await dialog.getByRole('button', { name: 'Add memo', exact: true }).click();

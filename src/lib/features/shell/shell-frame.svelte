@@ -8,13 +8,11 @@
 	let {
 		counts,
 		accounts,
-		onadd,
 		showTabBar = true,
 		children
 	}: {
 		counts?: SectionCounts | undefined;
 		accounts?: Snippet | undefined;
-		onadd?: (() => void) | undefined;
 		showTabBar?: boolean;
 		children?: Snippet | undefined;
 	} = $props();
@@ -44,4 +42,4 @@
 		{/if}
 	</main>
 </div>
-{#if showTabBar}<TabBar {counts} {onadd} />{/if}
+{#if showTabBar}<TabBar {counts} />{/if}
