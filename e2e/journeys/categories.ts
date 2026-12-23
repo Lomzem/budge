@@ -532,13 +532,16 @@ export const categories = {
 						.getByRole('textbox', { name: 'Assigned for Transit' })
 						.click({ button: 'right' });
 					await expect(page.getByRole('menu')).toHaveCount(0);
-					await page.getByRole('button', { name: 'Bills actions' }).click();
+					await groupOf(page, 'Bills').evaluate((element) => {
+						element.scrollIntoView({ block: 'start' });
+					});
+					const bills = page.getByRole('button', { name: 'Bills actions' });
+					await bills.click();
 					await expect(page.getByRole('menu')).toBeVisible();
 					await clickTheSpotOf(page, page.getByRole('button', { name: 'Coffee', exact: true }));
 					await expect(page.getByRole('menu')).toHaveCount(0);
 					await expect(rowOf(page, 'Coffee')).not.toHaveAttribute('data-state', 'selected');
 					await expect(page.getByRole('complementary', { name: 'Coffee' })).toHaveCount(0);
-					const bills = page.getByRole('button', { name: 'Bills actions' });
 					await expect(bills).toBeFocused();
 					await bills.click();
 					await expect(page.getByRole('menu')).toBeVisible();
